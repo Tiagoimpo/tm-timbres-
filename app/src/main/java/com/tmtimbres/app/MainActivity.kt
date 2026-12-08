@@ -2,8 +2,14 @@ package com.tmtimbres.app
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiManager
+import android.media.midi.MidiReceiver
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +20,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -46,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -93,6 +103,18 @@ data class LayerSfLoadResult(
     val presets: List<String>
 )
 
+data class MidiDeviceEntry(
+    val id: Int,
+    val name: String,
+    val info: MidiDeviceInfo
+)
+
+data class AudioDeviceEntry(
+    val id: Int,
+    val label: String,
+    val typeName: String
+)
+
 class MainActivity : ComponentActivity() {
 
     private external fun nativeStartAudio(): Boolean
@@ -119,8 +141,15 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var midiManager: MidiManager? = null
     private var connectedDeviceCallback: MidiManager.DeviceCallback? = null
-    private val connectedMidiNames = mutableStateListOf<String>()
+    private val availableMidiDevices = mutableStateListOf<MidiDeviceEntry>()
+    private val activeMidiDeviceIds = mutableStateSetOf<Int>()
+    private val openedMidiDevices = mutableMapOf<Int, MidiDevice>()
     private var onIncomingMidiAction: ((String) -> Unit)? = null
+    private var onMidiDeviceDetectedCallback: ((MidiDeviceEntry) -> Unit)? = null
+
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val availableAudioDevices = mutableStateListOf<AudioDeviceEntry>()
 
     companion object {
         init {
@@ -133,19 +162,45 @@ class MainActivity : ComponentActivity() {
         private const val KEY_MASTER_VOL = "master_volume_01"
         private const val KEY_BASE_OCTAVE = "base_octave"
         private const val KEY_MIDI_MAP = "midi_control_map_v1"
+        private const val KEY_SELECTED_AUDIO_ID = "selected_audio_device_id"
+        private const val KEY_CONCURRENT_AUDIO = "concurrent_audio_mode"
         private val SF_CATEGORIES = listOf("pianos", "strings", "pad", "outros")
     }
 
+    private fun hideSystemBarsImmersive() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hideSystemBarsImmersive()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        hideSystemBarsImmersive()
+
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val concurrentMode = prefs.getBoolean(KEY_CONCURRENT_AUDIO, true)
+        requestSharedAudioFocus(concurrentMode)
+
         nativeStartAudio()
         setupMidiListener()
+        refreshAudioDevices()
         ensureSfFoldersExist()
 
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedChords = prefs.getString(KEY_CHORDS_TEXT, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: ""
         val savedMasterVol = prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
         val savedOctave = prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
+        val savedAudioId = prefs.getInt(KEY_SELECTED_AUDIO_ID, -1)
         val savedLayers = loadLayersFromPrefs(prefs)
         val savedMidiMap = loadMidiMapFromPrefs(prefs)
 
@@ -172,13 +227,29 @@ class MainActivity : ComponentActivity() {
                 initialOctave = savedOctave,
                 initialLayers = savedLayers,
                 initialMidiMap = savedMidiMap,
-                midiDevices = connectedMidiNames,
+                initialSelectedAudioId = savedAudioId,
+                initialConcurrentAudio = concurrentMode,
+                midiDevices = availableMidiDevices,
+                activeMidiIds = activeMidiDeviceIds,
+                audioDevices = availableAudioDevices,
+                onToggleMidiDevice = { entry, enable ->
+                    setMidiDeviceEnabled(entry, enable)
+                },
+                onRegisterMidiDetected = { cb -> onMidiDeviceDetectedCallback = cb },
+                onRefreshAudioDevices = { refreshAudioDevices() },
+                onSelectAudioDevice = { devId, concurrent ->
+                    prefs.edit()
+                        .putInt(KEY_SELECTED_AUDIO_ID, devId)
+                        .putBoolean(KEY_CONCURRENT_AUDIO, concurrent)
+                        .apply()
+                    applyAudioRouting(devId, concurrent)
+                },
                 onListSavedSoundFonts = { listSavedSoundFonts() },
                 onLoadLayerSfPath = { layerIdx, path, label, onResult ->
                     loadSoundFontForLayer(layerIdx, path, label, onResult)
                 },
                 onRegisterMidiHandler = { handler -> onIncomingMidiAction = handler },
-                onRefreshMidi = { refreshConnectedMidiDevices() },
+                onRefreshMidi = { refreshConnectedMidiDevices(notifyNew = false) },
                 onPickSoundFontForLayer = { layerIdx, uri, onResult ->
                     importAndLoadSoundFontForLayer(layerIdx, uri, onResult)
                 },
@@ -214,6 +285,84 @@ class MainActivity : ComponentActivity() {
                     prefs.edit().putString(KEY_CHORDS_TEXT, text).apply()
                 }
             )
+        }
+    }
+
+    private fun requestSharedAudioFocus(concurrent: Boolean) {
+        val am = audioManager ?: return
+        am.mode = AudioManager.MODE_NORMAL
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val focusType = if (concurrent) {
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            } else {
+                AudioManager.AUDIOFOCUS_GAIN
+            }
+            val req = AudioFocusRequest.Builder(focusType)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener { }
+                .build()
+            audioFocusRequest = req
+            am.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(
+                null,
+                AudioManager.STREAM_MUSIC,
+                if (concurrent) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK else AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+    }
+
+    private fun refreshAudioDevices() {
+        val am = audioManager ?: return
+        mainHandler.post {
+            availableAudioDevices.clear()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                outputs.forEach { dev ->
+                    val typeLabel = when (dev.type) {
+                        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
+                        AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Headset / DAC"
+                        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
+                        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
+                        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
+                        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Celular"
+                        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Cápsula do Celular"
+                        else -> "Saída de Áudio (${dev.type})"
+                    }
+                    val prodName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: typeLabel
+                    availableAudioDevices.add(
+                        AudioDeviceEntry(
+                            id = dev.id,
+                            label = if (prodName == typeLabel) typeLabel else "$prodName ($typeLabel)",
+                            typeName = typeLabel
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyAudioRouting(selectedDeviceId: Int, concurrent: Boolean) {
+        requestSharedAudioFocus(concurrent)
+        val am = audioManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (selectedDeviceId > 0) {
+                val target = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == selectedDeviceId }
+                if (target != null) {
+                    am.setCommunicationDevice(target)
+                }
+            } else {
+                am.clearCommunicationDevice()
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = (selectedDeviceId <= 0)
         }
     }
 
@@ -407,19 +556,34 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString(KEY_LAYERS_STATE, serialized).apply()
     }
 
+    private fun makeMidiEntry(info: MidiDeviceInfo): MidiDeviceEntry {
+        val label = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
+            ?: "Teclado MIDI #${info.id}"
+        return MidiDeviceEntry(id = info.id, name = label, info = info)
+    }
+
     private fun setupMidiListener() {
         val manager = getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
         midiManager = manager
 
         val callback = object : MidiManager.DeviceCallback() {
             override fun onDeviceAdded(device: MidiDeviceInfo) {
-                openMidiDevice(device)
-                refreshConnectedMidiDevices()
+                val entry = makeMidiEntry(device)
+                mainHandler.post {
+                    if (availableMidiDevices.none { it.id == entry.id }) {
+                        availableMidiDevices.add(entry)
+                    }
+                    onMidiDeviceDetectedCallback?.invoke(entry)
+                }
             }
 
             override fun onDeviceRemoved(device: MidiDeviceInfo) {
-                nativeAllNotesOff()
-                refreshConnectedMidiDevices()
+                mainHandler.post {
+                    activeMidiDeviceIds.remove(device.id)
+                    openedMidiDevices.remove(device.id)?.close()
+                    availableMidiDevices.removeAll { it.id == device.id }
+                    nativeAllNotesOff()
+                }
             }
         }
         connectedDeviceCallback = callback
@@ -432,40 +596,57 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             manager.registerDeviceCallback(callback, mainHandler)
         }
-        refreshConnectedMidiDevices()
+        refreshConnectedMidiDevices(notifyNew = false)
     }
 
-    private fun refreshConnectedMidiDevices() {
+    private fun refreshConnectedMidiDevices(notifyNew: Boolean) {
         val manager = midiManager ?: return
         mainHandler.post {
-            connectedMidiNames.clear()
             @Suppress("DEPRECATION")
             val infos = manager.devices
+            val currentIds = infos.map { it.id }.toSet()
+            availableMidiDevices.removeAll { it.id !in currentIds }
+            activeMidiDeviceIds.removeAll { it !in currentIds }
+
             infos.forEach { info ->
-                val label = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
-                    ?: "Dispositivo MIDI #${info.id}"
-                if (!connectedMidiNames.contains(label)) {
-                    connectedMidiNames.add(label)
+                val entry = makeMidiEntry(info)
+                val isNew = availableMidiDevices.none { it.id == entry.id }
+                if (isNew) {
+                    availableMidiDevices.add(entry)
+                    if (notifyNew) {
+                        onMidiDeviceDetectedCallback?.invoke(entry)
+                    }
                 }
-                openMidiDevice(info)
             }
         }
     }
 
-    private fun openMidiDevice(deviceInfo: MidiDeviceInfo) {
+    private fun setMidiDeviceEnabled(entry: MidiDeviceEntry, enable: Boolean) {
         val manager = midiManager ?: return
-        manager.openDevice(deviceInfo, { device ->
-            if (device == null) return@openDevice
-            val portCount = deviceInfo.outputPortCount
-            for (portIndex in 0 until portCount) {
-                val outPort = device.openOutputPort(portIndex) ?: continue
-                outPort.connect(object : android.media.midi.MidiReceiver() {
-                    override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                        parseMidiBytes(msg, offset, count)
+        if (enable) {
+            activeMidiDeviceIds.add(entry.id)
+            if (!openedMidiDevices.containsKey(entry.id)) {
+                manager.openDevice(entry.info, { device ->
+                    if (device == null) return@openDevice
+                    openedMidiDevices[entry.id] = device
+                    val portCount = entry.info.outputPortCount
+                    for (portIndex in 0 until portCount) {
+                        val outPort = device.openOutputPort(portIndex) ?: continue
+                        outPort.connect(object : MidiReceiver() {
+                            override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
+                                if (activeMidiDeviceIds.contains(entry.id)) {
+                                    parseMidiBytes(msg, offset, count)
+                                }
+                            }
+                        })
                     }
-                })
+                }, mainHandler)
             }
-        }, mainHandler)
+        } else {
+            activeMidiDeviceIds.remove(entry.id)
+            openedMidiDevices.remove(entry.id)?.close()
+            nativeAllNotesOff()
+        }
     }
 
     private fun dispatchMidiCode(code: String) {
@@ -541,6 +722,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         nativeAllNotesOff()
+        openedMidiDevices.values.forEach { it.close() }
+        openedMidiDevices.clear()
         connectedDeviceCallback?.let { cb ->
             midiManager?.unregisterDeviceCallback(cb)
         }
@@ -672,7 +855,15 @@ fun TmTimbresApp(
     initialOctave: Int,
     initialLayers: List<LayerUiState>,
     initialMidiMap: Map<String, String>,
-    midiDevices: List<String>,
+    initialSelectedAudioId: Int,
+    initialConcurrentAudio: Boolean,
+    midiDevices: List<MidiDeviceEntry>,
+    activeMidiIds: Set<Int>,
+    audioDevices: List<AudioDeviceEntry>,
+    onToggleMidiDevice: (MidiDeviceEntry, Boolean) -> Unit,
+    onRegisterMidiDetected: (((MidiDeviceEntry) -> Unit)?) -> Unit,
+    onRefreshAudioDevices: () -> Unit,
+    onSelectAudioDevice: (Int, Boolean) -> Unit,
     onListSavedSoundFonts: () -> List<SavedSfItem>,
     onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit,
     onRegisterMidiHandler: (((String) -> Unit)?) -> Unit,
@@ -698,6 +889,9 @@ fun TmTimbresApp(
     var sustainActive by remember { mutableStateOf(false) }
     var masterVolume by remember { mutableFloatStateOf(initialMasterVolume) }
     var muted by remember { mutableStateOf(false) }
+    var selectedAudioId by remember { mutableIntStateOf(initialSelectedAudioId) }
+    var concurrentAudio by remember { mutableStateOf(initialConcurrentAudio) }
+    var pendingConfirmMidi by remember { mutableStateOf<MidiDeviceEntry?>(null) }
 
     val layers = remember {
         mutableStateListOf<LayerUiState>().apply {
@@ -798,7 +992,11 @@ fun TmTimbresApp(
     }
 
     DisposableEffect(Unit) {
+        onRegisterMidiDetected { detected ->
+            pendingConfirmMidi = detected
+        }
         onDispose {
+            onRegisterMidiDetected(null)
             dawHandler.removeCallbacksAndMessages(null)
             onAllNotesOff()
         }
@@ -979,7 +1177,7 @@ fun TmTimbresApp(
                 )
 
                 Text(
-                    text = "12 Slots Independentes",
+                    text = "MIDI: ${activeMidiIds.size}/${midiDevices.size}",
                     color = Color(0xFFB0BEC5),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1006,7 +1204,10 @@ fun TmTimbresApp(
                             RoundedCornerShape(8.dp)
                         )
                         .combinedClickable(
-                            onClick = { activeDialog = "audio_config" },
+                            onClick = {
+                                onRefreshAudioDevices()
+                                activeDialog = "audio_config"
+                            },
                             onLongClick = { openMidiLearn("mute", "Áudio / Silenciar") }
                         )
                         .padding(horizontal = 8.dp),
@@ -1597,6 +1798,33 @@ fun TmTimbresApp(
             }
         }
 
+        if (pendingConfirmMidi != null) {
+            val detected = pendingConfirmMidi!!
+            AlertDialog(
+                onDismissRequest = { pendingConfirmMidi = null },
+                title = { Text("Teclado MIDI Detectado") },
+                text = {
+                    Text(
+                        text = "Foi detectado o dispositivo \"${detected.name}\". Deseja conectar e ativar este MIDI agora?",
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        onToggleMidiDevice(detected, true)
+                        Toast.makeText(context, "Conectado: ${detected.name}", Toast.LENGTH_SHORT).show()
+                        pendingConfirmMidi = null
+                    }) { Text("Conectar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        onToggleMidiDevice(detected, false)
+                        pendingConfirmMidi = null
+                    }) { Text("Ignorar") }
+                }
+            )
+        }
+
         if (activeDialog == "midi_learn" && learningControlId != null) {
             val targetId = learningControlId!!
             AlertDialog(
@@ -1863,47 +2091,156 @@ fun TmTimbresApp(
         if (activeDialog == "audio_config") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
-                title = { Text("Configurações de Áudio") },
+                title = { Text("Placa de Áudio e Uso Simultâneo") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Volume Geral: ${(masterVolume * 100).toInt()}%")
-                        Slider(
-                            value = masterVolume,
-                            onValueChange = { vol ->
-                                masterVolume = vol
-                                if (!muted) onMasterGain(vol)
-                            },
-                            onValueChangeFinished = { persistNow() }
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    muted = !muted
-                                    onMasterGain(if (muted) 0f else masterVolume)
-                                    if (muted) {
-                                        pressedKeys.clear()
-                                        onAllNotesOff()
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF1A2230), RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        concurrentAudio = !concurrentAudio
+                                        onSelectAudioDevice(selectedAudioId, concurrentAudio)
                                     }
-                                },
-                                modifier = Modifier.weight(1f)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(if (muted) "Ativar Som" else "Silenciar")
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Tocar junto com YouTube / Música",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFFFFCA28)
+                                    )
+                                    Text(
+                                        text = "Mantém o foco de áudio compartilhado para estudar e tocar ao mesmo tempo",
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFB0BEC5)
+                                    )
+                                }
+                                Checkbox(
+                                    checked = concurrentAudio,
+                                    onCheckedChange = { checked ->
+                                        concurrentAudio = checked
+                                        onSelectAudioDevice(selectedAudioId, checked)
+                                    }
+                                )
                             }
+                        }
 
-                            Button(
-                                onClick = {
-                                    pressedKeys.clear()
-                                    stopDawPlayback()
-                                    onAllNotesOff()
-                                    Toast.makeText(context, "Todas as notas paradas", Toast.LENGTH_SHORT).show()
+                        item {
+                            Text("Volume Geral: ${(masterVolume * 100).toInt()}%", fontSize = 12.sp)
+                            Slider(
+                                value = masterVolume,
+                                onValueChange = { vol ->
+                                    masterVolume = vol
+                                    if (!muted) onMasterGain(vol)
                                 },
-                                modifier = Modifier.weight(1f)
+                                onValueChangeFinished = { persistNow() }
+                            )
+                        }
+
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Parar Notas")
+                                Text(
+                                    text = "Placas e Saídas de Áudio:",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF81D4FA)
+                                )
+                                TextButton(onClick = { onRefreshAudioDevices() }) {
+                                    Text("Atualizar", fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedAudioId = -1
+                                        onSelectAudioDevice(-1, concurrentAudio)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedAudioId == -1,
+                                    onClick = {
+                                        selectedAudioId = -1
+                                        onSelectAudioDevice(-1, concurrentAudio)
+                                    }
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Padrão do Sistema / Automático", fontSize = 12.sp)
+                            }
+                        }
+
+                        items(audioDevices) { dev ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedAudioId = dev.id
+                                        onSelectAudioDevice(dev.id, concurrentAudio)
+                                        Toast.makeText(context, "Áudio: ${dev.label}", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedAudioId == dev.id,
+                                    onClick = {
+                                        selectedAudioId = dev.id
+                                        onSelectAudioDevice(dev.id, concurrentAudio)
+                                        Toast.makeText(context, "Áudio: ${dev.label}", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(dev.label, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        muted = !muted
+                                        onMasterGain(if (muted) 0f else masterVolume)
+                                        if (muted) {
+                                            pressedKeys.clear()
+                                            onAllNotesOff()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (muted) "Ativar Som" else "Silenciar")
+                                }
+
+                                Button(
+                                    onClick = {
+                                        pressedKeys.clear()
+                                        stopDawPlayback()
+                                        onAllNotesOff()
+                                        Toast.makeText(context, "Todas as notas paradas", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Parar Notas")
+                                }
                             }
                         }
                     }
@@ -1917,40 +2254,102 @@ fun TmTimbresApp(
         if (activeDialog == "midi_config") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
-                title = { Text("Configurações MIDI") },
+                title = { Text("Teclados MIDI (Marcar e Escolher)") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            Text(
+                                text = "Marque um ou mais teclados MIDI conectados para usar simultaneamente ou alternar:",
+                                fontSize = 12.sp,
+                                color = Color(0xFFB0BEC5)
+                            )
+                        }
+
                         if (midiDevices.isEmpty()) {
-                            Text("Nenhum controlador MIDI detetado. Ligue via cabo USB OTG ou Bluetooth e toque em Atualizar.")
+                            item {
+                                Text(
+                                    text = "Nenhum teclado MIDI detetado. Ligue o cabo USB OTG ou Bluetooth e toque em Atualizar.",
+                                    fontSize = 12.sp
+                                )
+                            }
                         } else {
-                            midiDevices.forEach { devName ->
-                                Text("• $devName", fontWeight = FontWeight.Medium)
+                            items(midiDevices, key = { it.id }) { dev ->
+                                val isChecked = activeMidiIds.contains(dev.id)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            if (isChecked) Color(0xFF1F2A3A) else Color(0xFF12161F),
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .border(
+                                            width = if (isChecked) 1.dp else 0.5.dp,
+                                            color = if (isChecked) Color(0xFFFFB300) else Color(0xFF263040),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            onToggleMidiDevice(dev, !isChecked)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = dev.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = if (isChecked) Color(0xFFFFCA28) else Color.White
+                                        )
+                                        Text(
+                                            text = if (isChecked) "Ativo (recebendo notas)" else "Toque para marcar e ativar",
+                                            fontSize = 10.sp,
+                                            color = Color(0xFF90A4AE)
+                                        )
+                                    }
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            onToggleMidiDevice(dev, checked)
+                                        }
+                                    )
+                                }
                             }
                         }
 
                         if (midiMap.isNotEmpty()) {
-                            Text("Atalhos mapeados: ${midiMap.entries.joinToString(", ") { "${it.key}=${it.value}" }}", fontSize = 11.sp)
+                            item {
+                                Text(
+                                    text = "Atalhos mapeados: ${midiMap.entries.joinToString(", ") { "${it.key}=${it.value}" }}",
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { onRefreshMidi() },
-                                modifier = Modifier.weight(1f)
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Atualizar MIDI")
-                            }
-                            Button(
-                                onClick = {
-                                    pressedKeys.clear()
-                                    stopDawPlayback()
-                                    onAllNotesOff()
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Panic MIDI")
+                                OutlinedButton(
+                                    onClick = { onRefreshMidi() },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Atualizar MIDI")
+                                }
+                                Button(
+                                    onClick = {
+                                        pressedKeys.clear()
+                                        stopDawPlayback()
+                                        onAllNotesOff()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Panic MIDI")
+                                }
                             }
                         }
                     }
