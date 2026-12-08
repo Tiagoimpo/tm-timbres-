@@ -52,7 +52,7 @@ import java.io.FileOutputStream
 data class LayerUiState(
     val index: Int,
     val enabled: Boolean = false,
-    val presetIndex: Int = 0,
+    val presetIndex: Int = -1,
     val minKey: Int = 0,
     val maxKey: Int = 127,
     val octaveOffset: Int = 0,
@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SF_NAME = "last_sf_name"
         private const val KEY_PRESET_IDX = "last_preset_idx"
         private const val KEY_CHORDS_TEXT = "chords_notepad_text"
-        private const val KEY_LAYERS_STATE = "layers_state_v1"
+        private const val KEY_LAYERS_STATE = "layers_state_v2"
         private const val KEY_MASTER_VOL = "master_volume_01"
         private const val KEY_BASE_OCTAVE = "base_octave"
         private const val KEY_MIDI_MAP = "midi_control_map_v1"
@@ -136,11 +136,11 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedSfPath = prefs.getString(KEY_SF_PATH, null)
         val savedSfName = prefs.getString(KEY_SF_NAME, "Nenhum SoundFont (.sf2)") ?: "Nenhum SoundFont (.sf2)"
-        val savedPresetIdx = prefs.getInt(KEY_PRESET_IDX, 0)
+        val savedPresetIdx = prefs.getInt(KEY_PRESET_IDX, -1)
         val savedChords = prefs.getString(KEY_CHORDS_TEXT, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: ""
         val savedMasterVol = prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
         val savedOctave = prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
-        val savedLayers = loadLayersFromPrefs(prefs, savedPresetIdx)
+        val savedLayers = loadLayersFromPrefs(prefs)
         val savedMidiMap = loadMidiMapFromPrefs(prefs)
 
         nativeSetMasterGain(savedMasterVol)
@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
             nativeSetLayerConfig(
                 layer.index,
                 layer.enabled,
-                layer.presetIndex,
+                layer.presetIndex.coerceAtLeast(0),
                 layer.minKey,
                 layer.maxKey,
                 layer.octaveOffset,
@@ -177,7 +177,7 @@ class MainActivity : ComponentActivity() {
                     importAndLoadSoundFont(uri, onResult)
                 },
                 onSelectPreset = { idx, sfPath, sfName ->
-                    nativeSetMainPreset(idx)
+                    if (idx >= 0) nativeSetMainPreset(idx)
                     prefs.edit()
                         .putInt(KEY_PRESET_IDX, idx)
                         .putString(KEY_SF_PATH, sfPath)
@@ -188,7 +188,7 @@ class MainActivity : ComponentActivity() {
                     nativeSetLayerConfig(
                         layer.index,
                         layer.enabled,
-                        layer.presetIndex,
+                        layer.presetIndex.coerceAtLeast(0),
                         layer.minKey,
                         layer.maxKey,
                         layer.octaveOffset,
@@ -308,16 +308,13 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString(KEY_MIDI_MAP, serialized).apply()
     }
 
-    private fun loadLayersFromPrefs(
-        prefs: android.content.SharedPreferences,
-        defaultPreset: Int
-    ): List<LayerUiState> {
+    private fun loadLayersFromPrefs(prefs: android.content.SharedPreferences): List<LayerUiState> {
         val raw = prefs.getString(KEY_LAYERS_STATE, null)
         val baseList = MutableList(12) { idx ->
             LayerUiState(
                 index = idx,
-                enabled = (idx == 0),
-                presetIndex = defaultPreset,
+                enabled = false,
+                presetIndex = -1,
                 minKey = 0,
                 maxKey = 127,
                 octaveOffset = 0,
@@ -331,10 +328,11 @@ class MainActivity : ComponentActivity() {
             if (parts.size >= 7) {
                 val idx = parts[0].toIntOrNull() ?: return@forEach
                 if (idx in 0 until 12) {
+                    val pIdx = parts[2].toIntOrNull() ?: -1
                     baseList[idx] = LayerUiState(
                         index = idx,
                         enabled = parts[1] == "1",
-                        presetIndex = (parts[2].toIntOrNull() ?: defaultPreset).coerceAtLeast(0),
+                        presetIndex = if (pIdx >= 0) pIdx else -1,
                         minKey = (parts[3].toIntOrNull() ?: 0).coerceIn(0, 127),
                         maxKey = (parts[4].toIntOrNull() ?: 127).coerceIn(0, 127),
                         octaveOffset = (parts[5].toIntOrNull() ?: 0).coerceIn(-3, 3),
@@ -607,7 +605,7 @@ fun TmTimbresApp(
         mutableStateListOf<LayerUiState>().apply {
             addAll(initialLayers.take(12))
             while (size < 12) {
-                add(LayerUiState(index = size, enabled = (size == 0), presetIndex = initialPresetIndex))
+                add(LayerUiState(index = size, enabled = false, presetIndex = -1))
             }
         }
     }
@@ -713,7 +711,7 @@ fun TmTimbresApp(
         sfName = loadedName
         presets = loadedPresets
         savedSfItems = onListSavedSoundFonts()
-        val validIdx = selectedPreset.coerceIn(0, (loadedPresets.size - 1).coerceAtLeast(0))
+        val validIdx = if (loadedPresets.isEmpty()) -1 else selectedPreset.coerceIn(0, loadedPresets.size - 1)
         selectedPreset = validIdx
         onSelectPreset(validIdx, loadedPath, loadedName)
     }
@@ -937,7 +935,11 @@ fun TmTimbresApp(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     layers.forEachIndexed { idx, layer ->
-                        val presetLabel = presets.getOrNull(layer.presetIndex) ?: "Timbre ${layer.presetIndex + 1}"
+                        val presetLabel = if (layer.presetIndex >= 0 && layer.presetIndex < presets.size) {
+                            presets[layer.presetIndex]
+                        } else {
+                            "+ Add Timbre"
+                        }
                         val controlId = "slot_${idx + 1}_toggle"
                         val mappedMidi = midiMap[controlId]
 
@@ -1026,10 +1028,12 @@ fun TmTimbresApp(
                                         .fillMaxWidth()
                                         .height(34.dp)
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
+                                    if (layer.presetIndex < 0) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                    }
                                     Text(
-                                        text = if (layer.enabled || presets.isNotEmpty()) presetLabel else "+ Add Timbre",
+                                        text = presetLabel,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         fontSize = 11.sp,
@@ -1082,7 +1086,6 @@ fun TmTimbresApp(
                     }
                 }
             } else {
-                // Segunda aba: Gravador Multipista DAW
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1302,7 +1305,7 @@ fun TmTimbresApp(
 
                 val startMidi = (baseOctave + 1) * 12
                 val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23)
-                val blackAfterWhiteIndex = mapOf(
+                val blackSpecs = listOf(
                     0 to 1,
                     1 to 3,
                     3 to 6,
@@ -1319,13 +1322,14 @@ fun TmTimbresApp(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF090B0E), RoundedCornerShape(10.dp))
+                        .background(Color(0xFF07090C), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF222B3A), RoundedCornerShape(12.dp))
                         .padding(4.dp)
                 ) {
                     val whiteCount = whiteOffsets.size
                     val whiteWidth = maxWidth / whiteCount
-                    val blackWidth = whiteWidth * 0.62f
-                    val blackHeight = maxHeight * 0.56f
+                    val blackWidth = whiteWidth * 0.60f
+                    val blackHeight = maxHeight * 0.58f
 
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -1334,13 +1338,19 @@ fun TmTimbresApp(
                         whiteOffsets.forEach { offset ->
                             val midiNote = (startMidi + offset).coerceIn(0, 127)
                             val isPressed = pressedKeys.contains(midiNote)
+                            val isCNote = (midiNote % 12) == 0
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .background(
-                                        if (isPressed) Color(0xFFFFD54F) else Color(0xFFF5F7FA),
-                                        RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
+                                        if (isPressed) Color(0xFFFFC107) else Color(0xFFF3F5F8),
+                                        RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isPressed) Color(0xFFFF8F00) else Color(0xFFCBD5E1),
+                                        shape = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
                                     )
                                     .clickable {
                                         if (isPressed) {
@@ -1348,23 +1358,23 @@ fun TmTimbresApp(
                                             triggerNoteOff(midiNote)
                                         } else {
                                             pressedKeys.add(midiNote)
-                                            triggerNoteOn(midiNote, 0.85f)
+                                            triggerNoteOn(midiNote, 0.88f)
                                         }
                                     },
                                 contentAlignment = Alignment.BottomCenter
                             ) {
                                 Text(
                                     text = midiToNoteName(midiNote),
-                                    color = Color.DarkGray,
+                                    color = if (isCNote) Color(0xFFB45309) else Color(0xFF334155),
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(bottom = 6.dp)
+                                    fontWeight = if (isCNote) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 7.dp)
                                 )
                             }
                         }
                     }
 
-                    blackAfterWhiteIndex.forEach { (wIdx, bOffset) ->
+                    blackSpecs.forEach { (wIdx, bOffset) ->
                         val midiNote = (startMidi + bOffset).coerceIn(0, 127)
                         val isPressed = pressedKeys.contains(midiNote)
                         val leftOffset = (whiteWidth * (wIdx + 1)) - (blackWidth / 2f)
@@ -1373,28 +1383,33 @@ fun TmTimbresApp(
                                 .offset(x = leftOffset, y = 0.dp)
                                 .width(blackWidth)
                                 .height(blackHeight)
-                                .zIndex(2f)
+                                .zIndex(3f)
                                 .background(
-                                    if (isPressed) Color(0xFFFF8F00) else Color(0xFF1C212B),
-                                    RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                                    if (isPressed) Color(0xFFFF9800) else Color(0xFF141820),
+                                    RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
                                 )
-                                .border(1.dp, Color(0xFF37474F), RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isPressed) Color(0xFFFFE082) else Color(0xFF2D3748),
+                                    shape = RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
+                                )
                                 .clickable {
                                     if (isPressed) {
                                         pressedKeys.remove(midiNote)
                                         triggerNoteOff(midiNote)
                                     } else {
                                         pressedKeys.add(midiNote)
-                                        triggerNoteOn(midiNote, 0.85f)
+                                        triggerNoteOn(midiNote, 0.90f)
                                     }
                                 },
                             contentAlignment = Alignment.BottomCenter
                         ) {
                             Text(
                                 text = midiToNoteName(midiNote),
-                                color = Color(0xFFE0E0E0),
+                                color = if (isPressed) Color.Black else Color(0xFFCBD5E1),
                                 fontSize = 8.sp,
-                                modifier = Modifier.padding(bottom = 4.dp)
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(bottom = 5.dp)
                             )
                         }
                     }
@@ -1530,10 +1545,6 @@ fun TmTimbresApp(
                                                 enabled = true
                                             )
                                             layers[configLayerIndex] = updated
-                                            if (configLayerIndex == 0) {
-                                                selectedPreset = presetIdx
-                                                onSelectPreset(presetIdx, sfPath, sfName)
-                                            }
                                             onLayerChanged(updated)
                                             persistNow()
                                             activeDialog = null
@@ -1566,7 +1577,7 @@ fun TmTimbresApp(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = "Timbre: ${presets.getOrNull(currentLayer.presetIndex) ?: "Timbre ${currentLayer.presetIndex + 1}"}",
+                            text = "Timbre: ${if (currentLayer.presetIndex >= 0 && currentLayer.presetIndex < presets.size) presets[currentLayer.presetIndex] else "Não definido"}",
                             fontWeight = FontWeight.SemiBold
                         )
 
@@ -1614,6 +1625,8 @@ fun TmTimbresApp(
                         OutlinedButton(
                             onClick = {
                                 val resetLayer = currentLayer.copy(
+                                    presetIndex = -1,
+                                    enabled = false,
                                     minKey = 0,
                                     maxKey = 127,
                                     octaveOffset = 0,
