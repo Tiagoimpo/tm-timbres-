@@ -83,6 +83,13 @@ data class DawTrackState(
     val events: List<RecordedEvent> = emptyList()
 )
 
+data class LayerSfLoadResult(
+    val ok: Boolean,
+    val path: String,
+    val label: String,
+    val presets: List<String>
+)
+
 class MainActivity : ComponentActivity() {
 
     private external fun nativeStartAudio(): Boolean
@@ -236,13 +243,6 @@ class MainActivity : ComponentActivity() {
         }
         return items
     }
-
-    data class LayerSfLoadResult(
-        val ok: Boolean,
-        val path: String,
-        val label: String,
-        val presets: List<String>
-    )
 
     private fun loadSoundFontForLayer(
         layerIndex: Int,
