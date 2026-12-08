@@ -25,6 +25,17 @@ Java_com_tmtimbres_app_MainActivity_nativeStopAudio(JNIEnv*, jobject) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tmtimbres_app_MainActivity_nativeSetAudioOutputConfig(
+        JNIEnv*, jobject, jint deviceId, jint bufferBursts) {
+    return engine().setAudioOutputConfig(deviceId, bufferBursts) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_tmtimbres_app_MainActivity_nativeGetEstimatedLatencyMs(JNIEnv*, jobject) {
+    return engine().getEstimatedLatencyMs();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_tmtimbres_app_MainActivity_nativeLoadLayerSoundFont(
         JNIEnv* env, jobject, jint layerIndex, jstring jPath) {
     if (jPath == nullptr) return JNI_FALSE;
