@@ -2,7 +2,6 @@ package com.tmtimbres.app
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -16,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.webkit.WebChromeClient
@@ -42,14 +42,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -65,7 +64,10 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -132,7 +134,7 @@ data class AudioDeviceEntry(
 )
 
 data class AiChatMessage(
-    val role: String, // "user" or "assistant"
+    val role: String,
     val text: String
 )
 
@@ -170,6 +172,10 @@ class MainActivity : ComponentActivity() {
     private external fun nativeAllNotesOff()
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val midiIoThread = HandlerThread("TmMidiIoThread").apply { start() }
+    private val midiIoHandler = Handler(midiIoThread.looper)
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     private var midiManager: MidiManager? = null
     private var connectedDeviceCallback: MidiManager.DeviceCallback? = null
     private val availableMidiDevices = mutableStateListOf<MidiDeviceEntry>()
@@ -357,8 +363,8 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshAudioDevices() {
         val am = audioManager ?: return
-        mainHandler.post {
-            availableAudioDevices.clear()
+        activityScope.launch(Dispatchers.Default) {
+            val found = mutableListOf<AudioDeviceEntry>()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 outputs.forEach { dev ->
@@ -373,7 +379,7 @@ class MainActivity : ComponentActivity() {
                         else -> "Saída de Áudio (${dev.type})"
                     }
                     val prodName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: typeLabel
-                    availableAudioDevices.add(
+                    found.add(
                         AudioDeviceEntry(
                             id = dev.id,
                             label = if (prodName == typeLabel) typeLabel else "$prodName ($typeLabel)",
@@ -381,6 +387,10 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 }
+            }
+            withContext(Dispatchers.Main) {
+                availableAudioDevices.clear()
+                availableAudioDevices.addAll(found)
             }
         }
     }
@@ -439,8 +449,7 @@ class MainActivity : ComponentActivity() {
         label: String,
         onResult: (LayerSfLoadResult) -> Unit
     ) {
-        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
-        scope.launch {
+        activityScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
                     val ok = nativeLoadLayerSoundFont(layerIndex, path)
@@ -465,8 +474,7 @@ class MainActivity : ComponentActivity() {
         uri: Uri,
         onResult: (LayerSfLoadResult) -> Unit
     ) {
-        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
-        scope.launch {
+        activityScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
                     ensureSfFoldersExist()
@@ -627,31 +635,34 @@ class MainActivity : ComponentActivity() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             manager.registerDeviceCallback(MidiManager.TRANSPORT_MIDI_BYTE_STREAM, { cmd ->
-                mainHandler.post(cmd)
+                midiIoHandler.post(cmd)
             }, callback)
         } else {
             @Suppress("DEPRECATION")
-            manager.registerDeviceCallback(callback, mainHandler)
+            manager.registerDeviceCallback(callback, midiIoHandler)
         }
         refreshConnectedMidiDevices(notifyNew = false)
     }
 
     private fun refreshConnectedMidiDevices(notifyNew: Boolean) {
         val manager = midiManager ?: return
-        mainHandler.post {
+        midiIoHandler.post {
             @Suppress("DEPRECATION")
-            val infos = manager.devices
-            val currentIds = infos.map { it.id }.toSet()
-            availableMidiDevices.removeAll { it.id !in currentIds }
-            activeMidiDeviceIds.removeAll { it.id !in currentIds }
+            val infos = manager.devices.toList()
+            val entries = infos.map { makeMidiEntry(it) }
+            val currentIds = entries.map { it.id }.toSet()
 
-            infos.forEach { info ->
-                val entry = makeMidiEntry(info)
-                val isNew = availableMidiDevices.none { it.id == entry.id }
-                if (isNew) {
-                    availableMidiDevices.add(entry)
-                    if (notifyNew) {
-                        onMidiDeviceDetectedCallback?.invoke(entry)
+            mainHandler.post {
+                availableMidiDevices.removeAll { it.id !in currentIds }
+                activeMidiDeviceIds.removeAll { it !in currentIds }
+
+                entries.forEach { entry ->
+                    val isNew = availableMidiDevices.none { it.id == entry.id }
+                    if (isNew) {
+                        availableMidiDevices.add(entry)
+                        if (notifyNew) {
+                            onMidiDeviceDetectedCallback?.invoke(entry)
+                        }
                     }
                 }
             }
@@ -677,11 +688,13 @@ class MainActivity : ComponentActivity() {
                             }
                         })
                     }
-                }, mainHandler)
+                }, midiIoHandler)
             }
         } else {
             activeMidiDeviceIds.remove(entry.id)
-            openedMidiDevices.remove(entry.id)?.close()
+            midiIoHandler.post {
+                openedMidiDevices.remove(entry.id)?.close()
+            }
             nativeAllNotesOff()
         }
     }
@@ -759,11 +772,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         nativeAllNotesOff()
-        openedMidiDevices.values.forEach { it.close() }
+        activityScope.cancel()
+        openedMidiDevices.values.forEach {
+            try {
+                it.close()
+            } catch (_: Exception) {
+            }
+        }
         openedMidiDevices.clear()
         connectedDeviceCallback?.let { cb ->
             midiManager?.unregisterDeviceCallback(cb)
         }
+        midiIoThread.quitSafely()
         nativeStopAudio()
         super.onDestroy()
     }
@@ -812,7 +832,9 @@ private suspend fun askGeminiMusicAssistant(
 
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val responseText = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+        val responseText = stream?.use { s ->
+            BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
+        } ?: ""
         conn.disconnect()
 
         if (code !in 200..299) {
@@ -952,26 +974,17 @@ private fun MiniLevelMeter(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun EmbeddedWebPanel(
+    webView: WebView,
     url: String,
     modifier: Modifier = Modifier
 ) {
+    LaunchedEffect(url) {
+        if (url.isNotBlank() && webView.url != url) {
+            webView.loadUrl(url)
+        }
+    }
     AndroidView(
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                webViewClient = WebViewClient()
-                webChromeClient = WebChromeClient()
-                loadUrl(url)
-            }
-        },
-        update = { webView ->
-            if (url.isNotBlank() && webView.url != url) {
-                webView.loadUrl(url)
-            }
-        },
+        factory = { webView },
         modifier = modifier
     )
 }
@@ -1013,9 +1026,8 @@ fun TmTimbresApp(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    // 0 = Ao Vivo, 1 = DAW, 2 = Estudo (Cifras, YouTube, IA & Stems)
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var studySubMode by remember { mutableIntStateOf(0) } // 0=Cifras/Web, 1=YouTube, 2=IA, 3=Stems
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var studySubMode by rememberSaveable { mutableIntStateOf(0) }
 
     var isLoadingSf by remember { mutableStateOf(false) }
     var savedSfItems by remember { mutableStateOf(onListSavedSoundFonts()) }
@@ -1028,14 +1040,53 @@ fun TmTimbresApp(
     var concurrentAudio by remember { mutableStateOf(initialConcurrentAudio) }
     var pendingConfirmMidi by remember { mutableStateOf<MidiDeviceEntry?>(null) }
 
-    // Cifras & Web / YouTube state
     var chordsText by remember { mutableStateOf(initialChordsText) }
-    var webAddressInput by remember { mutableStateOf("https://www.cifraclub.com.br/") }
-    var activeWebUrl by remember { mutableStateOf("https://www.cifraclub.com.br/") }
-    var ytSearchInput by remember { mutableStateOf("") }
-    var activeYtUrl by remember { mutableStateOf("https://m.youtube.com/") }
+    var webAddressInput by rememberSaveable { mutableStateOf("https://www.cifraclub.com.br/") }
+    var activeWebUrl by rememberSaveable { mutableStateOf("https://www.cifraclub.com.br/") }
+    var ytSearchInput by rememberSaveable { mutableStateOf("") }
+    var activeYtUrl by rememberSaveable { mutableStateOf("https://m.youtube.com/") }
 
-    // AI Assistant state
+    @SuppressLint("SetJavaScriptEnabled")
+    val chordsWebView = remember {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                    super.onPageFinished(view, loadedUrl)
+                    if (!loadedUrl.isNullOrBlank()) {
+                        activeWebUrl = loadedUrl
+                        webAddressInput = loadedUrl
+                    }
+                }
+            }
+            webChromeClient = WebChromeClient()
+            loadUrl(activeWebUrl)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    val ytWebView = remember {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                    super.onPageFinished(view, loadedUrl)
+                    if (!loadedUrl.isNullOrBlank()) {
+                        activeYtUrl = loadedUrl
+                    }
+                }
+            }
+            webChromeClient = WebChromeClient()
+            loadUrl(activeYtUrl)
+        }
+    }
+
     var geminiApiKey by remember { mutableStateOf(initialGeminiApiKey) }
     var aiPromptInput by remember { mutableStateOf("") }
     var isAiLoading by remember { mutableStateOf(false) }
@@ -1048,7 +1099,6 @@ fun TmTimbresApp(
         )
     }
 
-    // Stems / Treino local mixer state
     val stemTracks = remember {
         mutableStateListOf(
             StemTrackUi(0, "VOZ"),
@@ -1253,6 +1303,14 @@ fun TmTimbresApp(
                 }
             }
             stemPlayers.clear()
+            try {
+                chordsWebView.destroy()
+            } catch (_: Exception) {
+            }
+            try {
+                ytWebView.destroy()
+            } catch (_: Exception) {
+            }
             onAllNotesOff()
         }
     }
@@ -1671,12 +1729,14 @@ fun TmTimbresApp(
                                 )
                                 Button(onClick = {
                                     val raw = webAddressInput.trim()
-                                    activeWebUrl = when {
+                                    val target = when {
                                         raw.isBlank() -> "https://www.cifraclub.com.br/"
                                         raw.startsWith("http://") || raw.startsWith("https://") -> raw
                                         raw.contains(".") && !raw.contains(" ") -> "https://$raw"
                                         else -> "https://www.google.com/search?q=${Uri.encode("$raw cifra acordes")}"
                                     }
+                                    activeWebUrl = target
+                                    chordsWebView.loadUrl(target)
                                 }) {
                                     Text("Abrir", fontSize = 11.sp)
                                 }
@@ -1686,6 +1746,7 @@ fun TmTimbresApp(
                             }
 
                             EmbeddedWebPanel(
+                                webView = chordsWebView,
                                 url = activeWebUrl,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1709,11 +1770,13 @@ fun TmTimbresApp(
                                 )
                                 Button(onClick = {
                                     val q = ytSearchInput.trim()
-                                    activeYtUrl = if (q.isBlank()) {
+                                    val target = if (q.isBlank()) {
                                         "https://m.youtube.com/"
                                     } else {
                                         "https://m.youtube.com/results?search_query=${Uri.encode(q)}"
                                     }
+                                    activeYtUrl = target
+                                    ytWebView.loadUrl(target)
                                 }) {
                                     Text("Buscar YT", fontSize = 11.sp)
                                 }
@@ -1723,6 +1786,7 @@ fun TmTimbresApp(
                             }
 
                             EmbeddedWebPanel(
+                                webView = ytWebView,
                                 url = activeYtUrl,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1827,7 +1891,7 @@ fun TmTimbresApp(
                                             }
                                         }
                                     ) {
-                                        Icon(Icons.Default.Send, contentDescription = "Enviar", modifier = Modifier.size(16.dp))
+                                        Text("Enviar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -2996,8 +3060,10 @@ fun TmTimbresApp(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
                             val q = Uri.encode(searchQuery.ifBlank { "cifra teclado" })
-                            activeWebUrl = "https://www.google.com/search?q=$q"
-                            webAddressInput = activeWebUrl
+                            val target = "https://www.google.com/search?q=$q"
+                            activeWebUrl = target
+                            webAddressInput = target
+                            chordsWebView.loadUrl(target)
                             studySubMode = 0
                             selectedTab = 2
                             activeDialog = null
@@ -3005,8 +3071,10 @@ fun TmTimbresApp(
 
                         TextButton(onClick = {
                             val q = Uri.encode(searchQuery.ifBlank { "tutorial teclado" })
-                            activeYtUrl = "https://m.youtube.com/results?search_query=$q"
+                            val target = "https://m.youtube.com/results?search_query=$q"
+                            activeYtUrl = target
                             ytSearchInput = searchQuery
+                            ytWebView.loadUrl(target)
                             studySubMode = 1
                             selectedTab = 2
                             activeDialog = null
