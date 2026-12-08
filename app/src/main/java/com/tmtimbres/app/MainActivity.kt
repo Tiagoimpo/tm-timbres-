@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var midiManager: MidiManager? = null
     private var connectedDeviceCallback: MidiManager.DeviceCallback? = null
+    private val connectedMidiNames = mutableStateListOf<String>()
 
     companion object {
         init {
@@ -91,6 +93,9 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SF_NAME = "last_sf_name"
         private const val KEY_PRESET_IDX = "last_preset_idx"
         private const val KEY_CHORDS_TEXT = "chords_notepad_text"
+        private const val KEY_LAYERS_STATE = "layers_state_v1"
+        private const val KEY_MASTER_VOL = "master_volume_01"
+        private const val KEY_BASE_OCTAVE = "base_octave"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,6 +108,22 @@ class MainActivity : ComponentActivity() {
         val savedSfName = prefs.getString(KEY_SF_NAME, "Nenhum SoundFont (.sf2)") ?: "Nenhum SoundFont (.sf2)"
         val savedPresetIdx = prefs.getInt(KEY_PRESET_IDX, 0)
         val savedChords = prefs.getString(KEY_CHORDS_TEXT, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: ""
+        val savedMasterVol = prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
+        val savedOctave = prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
+        val savedLayers = loadLayersFromPrefs(prefs, savedPresetIdx)
+
+        nativeSetMasterGain(savedMasterVol)
+        savedLayers.forEach { layer ->
+            nativeSetLayerConfig(
+                layer.index,
+                layer.enabled,
+                layer.presetIndex,
+                layer.minKey,
+                layer.maxKey,
+                layer.octaveOffset,
+                layer.volume01
+            )
+        }
 
         setContent {
             TmTimbresApp(
@@ -110,6 +131,11 @@ class MainActivity : ComponentActivity() {
                 initialSfName = savedSfName,
                 initialPresetIndex = savedPresetIdx,
                 initialChordsText = savedChords,
+                initialMasterVolume = savedMasterVol,
+                initialOctave = savedOctave,
+                initialLayers = savedLayers,
+                midiDevices = connectedMidiNames,
+                onRefreshMidi = { refreshConnectedMidiDevices() },
                 onPickSoundFont = { uri, onResult ->
                     importAndLoadSoundFont(uri, onResult)
                 },
@@ -132,17 +158,76 @@ class MainActivity : ComponentActivity() {
                         layer.volume01
                     )
                 },
+                onSaveAllConfig = { layersList, masterVol, octave ->
+                    saveLayersToPrefs(prefs, layersList)
+                    prefs.edit()
+                        .putFloat(KEY_MASTER_VOL, masterVol)
+                        .putInt(KEY_BASE_OCTAVE, octave)
+                        .apply()
+                },
                 onNoteOn = { key, vel -> nativeNoteOn(key, vel) },
                 onNoteOff = { key -> nativeNoteOff(key) },
                 onPitchBend = { bend -> nativeSetPitchBend(bend) },
                 onSustain = { down -> nativeSetSustain(down) },
-                onMasterGain = { gain -> nativeSetMasterGain(gain) },
+                onMasterGain = { gain ->
+                    nativeSetMasterGain(gain)
+                    prefs.edit().putFloat(KEY_MASTER_VOL, gain.coerceIn(0f, 1f)).apply()
+                },
                 onAllNotesOff = { nativeAllNotesOff() },
                 onSaveChords = { text ->
                     prefs.edit().putString(KEY_CHORDS_TEXT, text).apply()
                 }
             )
         }
+    }
+
+    private fun loadLayersFromPrefs(
+        prefs: android.content.SharedPreferences,
+        defaultPreset: Int
+    ): List<LayerUiState> {
+        val raw = prefs.getString(KEY_LAYERS_STATE, null)
+        val baseList = MutableList(12) { idx ->
+            LayerUiState(
+                index = idx,
+                enabled = (idx == 0),
+                presetIndex = defaultPreset,
+                minKey = 0,
+                maxKey = 127,
+                octaveOffset = 0,
+                volume01 = 1.0f
+            )
+        }
+        if (raw.isNullOrBlank()) return baseList
+
+        raw.split(";").forEach { entry ->
+            val parts = entry.split(",")
+            if (parts.size >= 7) {
+                val idx = parts[0].toIntOrNull() ?: return@forEach
+                if (idx in 0 until 12) {
+                    baseList[idx] = LayerUiState(
+                        index = idx,
+                        enabled = parts[1] == "1",
+                        presetIndex = (parts[2].toIntOrNull() ?: defaultPreset).coerceAtLeast(0),
+                        minKey = (parts[3].toIntOrNull() ?: 0).coerceIn(0, 127),
+                        maxKey = (parts[4].toIntOrNull() ?: 127).coerceIn(0, 127),
+                        octaveOffset = (parts[5].toIntOrNull() ?: 0).coerceIn(-3, 3),
+                        volume01 = (parts[6].toFloatOrNull() ?: 1.0f).coerceIn(0f, 1f)
+                    )
+                }
+            }
+        }
+        return baseList
+    }
+
+    private fun saveLayersToPrefs(
+        prefs: android.content.SharedPreferences,
+        layersList: List<LayerUiState>
+    ) {
+        val serialized = layersList.joinToString(";") { l ->
+            val en = if (l.enabled) 1 else 0
+            "${l.index},$en,${l.presetIndex},${l.minKey},${l.maxKey},${l.octaveOffset},${l.volume01}"
+        }
+        prefs.edit().putString(KEY_LAYERS_STATE, serialized).apply()
     }
 
     private fun importAndLoadSoundFont(
@@ -203,10 +288,12 @@ class MainActivity : ComponentActivity() {
         val callback = object : MidiManager.DeviceCallback() {
             override fun onDeviceAdded(device: MidiDeviceInfo) {
                 openMidiDevice(device)
+                refreshConnectedMidiDevices()
             }
 
             override fun onDeviceRemoved(device: MidiDeviceInfo) {
                 nativeAllNotesOff()
+                refreshConnectedMidiDevices()
             }
         }
         connectedDeviceCallback = callback
@@ -218,8 +305,24 @@ class MainActivity : ComponentActivity() {
         } else {
             @Suppress("DEPRECATION")
             manager.registerDeviceCallback(callback, mainHandler)
+        }
+        refreshConnectedMidiDevices()
+    }
+
+    private fun refreshConnectedMidiDevices() {
+        val manager = midiManager ?: return
+        mainHandler.post {
+            connectedMidiNames.clear()
             @Suppress("DEPRECATION")
-            manager.devices.forEach { openMidiDevice(it) }
+            val infos = manager.devices
+            infos.forEach { info ->
+                val label = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
+                    ?: "Dispositivo MIDI #${info.id}"
+                if (!connectedMidiNames.contains(label)) {
+                    connectedMidiNames.add(label)
+                }
+                openMidiDevice(info)
+            }
         }
     }
 
@@ -323,9 +426,15 @@ fun TmTimbresApp(
     initialSfName: String,
     initialPresetIndex: Int,
     initialChordsText: String,
+    initialMasterVolume: Float,
+    initialOctave: Int,
+    initialLayers: List<LayerUiState>,
+    midiDevices: List<String>,
+    onRefreshMidi: () -> Unit,
     onPickSoundFont: (Uri, (Boolean, String, List<String>) -> Unit) -> Unit,
     onSelectPreset: (Int, String?, String) -> Unit,
     onLayerChanged: (LayerUiState) -> Unit,
+    onSaveAllConfig: (List<LayerUiState>, Float, Int) -> Unit,
     onNoteOn: (Int, Float) -> Unit,
     onNoteOff: (Int) -> Unit,
     onPitchBend: (Int) -> Unit,
@@ -342,33 +451,28 @@ fun TmTimbresApp(
     var selectedPreset by remember { mutableIntStateOf(initialPresetIndex) }
     var isLoadingSf by remember { mutableStateOf(false) }
 
-    var baseOctave by remember { mutableIntStateOf(3) }
+    var baseOctave by remember { mutableIntStateOf(initialOctave) }
     var sustainActive by remember { mutableStateOf(false) }
-    var masterVolume by remember { mutableFloatStateOf(0.85f) }
+    var masterVolume by remember { mutableFloatStateOf(initialMasterVolume) }
     var muted by remember { mutableStateOf(false) }
 
     val layers = remember {
         mutableStateListOf<LayerUiState>().apply {
-            for (i in 0 until 12) {
-                add(
-                    LayerUiState(
-                        index = i,
-                        enabled = (i == 0),
-                        presetIndex = initialPresetIndex,
-                        minKey = 0,
-                        maxKey = 127,
-                        octaveOffset = 0,
-                        volume01 = 1.0f
-                    )
-                )
+            addAll(initialLayers.take(12))
+            while (size < 12) {
+                add(LayerUiState(index = size, enabled = (size == 0), presetIndex = initialPresetIndex))
             }
         }
     }
 
     var activeDialog by remember { mutableStateOf<String?>(null) }
-    var pickingForLayerIndex by remember { mutableIntStateOf(0) }
+    var configLayerIndex by remember { mutableIntStateOf(0) }
     var chordsText by remember { mutableStateOf(initialChordsText) }
     var searchQuery by remember { mutableStateOf("") }
+
+    fun persistNow() {
+        onSaveAllConfig(layers.toList(), masterVolume, baseOctave)
+    }
 
     val sfPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -383,6 +487,9 @@ fun TmTimbresApp(
                     val validIdx = selectedPreset.coerceIn(0, (loadedPresets.size - 1).coerceAtLeast(0))
                     selectedPreset = validIdx
                     onSelectPreset(validIdx, sfPath, loadedName)
+                    Toast.makeText(context, "SF2 carregado (${loadedPresets.size} timbres)", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Falha ao ler o arquivo .sf2", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -406,29 +513,30 @@ fun TmTimbresApp(
                 .padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            // Barra superior: Carregar SF2, Salvar, Config Áudio, MIDI, Cifras, Pesquisar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = "TM TIMBRES",
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp
+                    fontSize = 13.sp
                 )
 
                 Button(
                     onClick = { sfPickerLauncher.launch(arrayOf("*/*")) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.height(30.dp)
                 ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isLoadingSf) "A carregar..." else "Carregar SF2", fontSize = 11.sp)
+                    Text(if (isLoadingSf) "A carregar..." else "SF2", fontSize = 11.sp)
                 }
 
                 Text(
@@ -439,6 +547,38 @@ fun TmTimbresApp(
                     fontSize = 11.sp,
                     modifier = Modifier.weight(1f)
                 )
+
+                IconButton(
+                    onClick = {
+                        persistNow()
+                        Toast.makeText(context, "Configuração dos 12 slots salva!", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = "Salvar", tint = Color(0xFFFFCA28), modifier = Modifier.size(18.dp))
+                }
+
+                IconButton(
+                    onClick = { activeDialog = "audio_config" },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                        contentDescription = "Áudio",
+                        tint = if (muted) Color(0xFFFF5252) else Color(0xFF66BB6A),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        onRefreshMidi()
+                        activeDialog = "midi_config"
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Default.Usb, contentDescription = "MIDI", tint = Color(0xFF29B6F6), modifier = Modifier.size(18.dp))
+                }
 
                 IconButton(
                     onClick = { activeDialog = "chords" },
@@ -453,24 +593,9 @@ fun TmTimbresApp(
                 ) {
                     Icon(Icons.Default.Search, contentDescription = "Pesquisar", modifier = Modifier.size(18.dp))
                 }
-
-                IconButton(
-                    onClick = {
-                        muted = !muted
-                        onMasterGain(if (muted) 0f else masterVolume)
-                        if (muted) onAllNotesOff()
-                    },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        imageVector = if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                        contentDescription = "Áudio",
-                        tint = if (muted) Color(0xFFFF5252) else Color(0xFF66BB6A),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
 
+            // 12 slots na tela inicial: LIGADO/DESLIG., + Add Timbre (carrega ao tocar), Config do timbre e fader vertical
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -481,7 +606,7 @@ fun TmTimbresApp(
                     val presetLabel = presets.getOrNull(layer.presetIndex) ?: "Timbre ${layer.presetIndex + 1}"
                     Row(
                         modifier = Modifier
-                            .width(204.dp)
+                            .width(214.dp)
                             .background(
                                 if (layer.enabled) Color(0xFF1F2736) else Color(0xFF12161D),
                                 RoundedCornerShape(12.dp)
@@ -505,11 +630,29 @@ fun TmTimbresApp(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Slot ${idx + 1}",
+                                    text = "Slot ${idx + 1}${if (layer.octaveOffset != 0) " (${if (layer.octaveOffset > 0) "+${layer.octaveOffset}" else layer.octaveOffset})" else ""}",
                                     color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF90A4AE),
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+
+                                IconButton(
+                                    onClick = {
+                                        configLayerIndex = idx
+                                        activeDialog = "slot_config"
+                                    },
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = "Config Timbre",
+                                        tint = Color(0xFFB0BEC5),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
 
                                 Button(
                                     onClick = {
@@ -517,27 +660,28 @@ fun TmTimbresApp(
                                         val updated = layer.copy(enabled = nextState)
                                         layers[idx] = updated
                                         onLayerChanged(updated)
+                                        persistNow()
                                         if (!nextState) onAllNotesOff()
                                     },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (layer.enabled) Color(0xFF2E7D32) else Color(0xFF37474F),
                                         contentColor = Color.White
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                     shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.height(32.dp)
+                                    modifier = Modifier.height(30.dp)
                                 ) {
                                     Text(
                                         text = if (layer.enabled) "LIGADO" else "DESLIG.",
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 11.sp
+                                        fontSize = 10.sp
                                     )
                                 }
                             }
 
                             OutlinedButton(
                                 onClick = {
-                                    pickingForLayerIndex = idx
+                                    configLayerIndex = idx
                                     activeDialog = "pick_layer_preset"
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -546,10 +690,10 @@ fun TmTimbresApp(
                                     .fillMaxWidth()
                                     .height(34.dp)
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (layer.enabled) presetLabel else "+ Add Timbre",
+                                    text = if (layer.enabled || presets.isNotEmpty()) presetLabel else "+ Add Timbre",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     fontSize = 11.sp,
@@ -558,6 +702,7 @@ fun TmTimbresApp(
                             }
                         }
 
+                        // Fader de volume vertical individual por timbre
                         Column(
                             modifier = Modifier
                                 .width(44.dp)
@@ -585,6 +730,7 @@ fun TmTimbresApp(
                                         layers[idx] = updated
                                         onLayerChanged(updated)
                                     },
+                                    onValueChangeFinished = { persistNow() },
                                     modifier = Modifier
                                         .width(56.dp)
                                         .graphicsLayer(rotationZ = -90f)
@@ -601,6 +747,7 @@ fun TmTimbresApp(
                 }
             }
 
+            // Painel lateral esquerdo + teclado com teclas brancas e pretas
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -622,6 +769,7 @@ fun TmTimbresApp(
                             onClick = {
                                 onAllNotesOff()
                                 baseOctave = (baseOctave - 1).coerceIn(1, 6)
+                                persistNow()
                             },
                             contentPadding = PaddingValues(0.dp),
                             modifier = Modifier.size(32.dp)
@@ -630,6 +778,7 @@ fun TmTimbresApp(
                             onClick = {
                                 onAllNotesOff()
                                 baseOctave = (baseOctave + 1).coerceIn(1, 6)
+                                persistNow()
                             },
                             contentPadding = PaddingValues(0.dp),
                             modifier = Modifier.size(32.dp)
@@ -653,6 +802,7 @@ fun TmTimbresApp(
                                 masterVolume = it
                                 if (!muted) onMasterGain(it)
                             },
+                            onValueChangeFinished = { persistNow() },
                             modifier = Modifier.height(22.dp)
                         )
                     }
@@ -778,17 +928,18 @@ fun TmTimbresApp(
             }
         }
 
+        // Seleção de timbre: ao tocar no nome já carrega, ativa e fecha na hora
         if (activeDialog == "pick_layer_preset") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
-                title = { Text("Adicionar Timbre — Slot ${pickingForLayerIndex + 1}") },
+                title = { Text("Escolher Timbre — Slot ${configLayerIndex + 1}") },
                 text = {
                     if (presets.isEmpty()) {
-                        Text("Carrega primeiro um ficheiro .sf2 através do botão 'Carregar SF2'.")
+                        Text("Carregue primeiro um arquivo .sf2 pelo botão 'SF2' na barra superior.")
                     } else {
                         LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
                             itemsIndexed(presets) { presetIdx, name ->
-                                val currentLayer = layers[pickingForLayerIndex]
+                                val currentLayer = layers[configLayerIndex]
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -797,12 +948,13 @@ fun TmTimbresApp(
                                                 presetIndex = presetIdx,
                                                 enabled = true
                                             )
-                                            layers[pickingForLayerIndex] = updated
-                                            if (pickingForLayerIndex == 0) {
+                                            layers[configLayerIndex] = updated
+                                            if (configLayerIndex == 0) {
                                                 selectedPreset = presetIdx
                                                 onSelectPreset(presetIdx, sfPath, sfName)
                                             }
                                             onLayerChanged(updated)
+                                            persistNow()
                                             activeDialog = null
                                         }
                                         .padding(vertical = 10.dp, horizontal = 6.dp),
@@ -825,6 +977,174 @@ fun TmTimbresApp(
             )
         }
 
+        // Configurações individuais do timbre (Oitava do slot, Volume e reset de faixa)
+        if (activeDialog == "slot_config") {
+            val currentLayer = layers[configLayerIndex]
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                title = { Text("Configurações — Slot ${configLayerIndex + 1}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "Timbre: ${presets.getOrNull(currentLayer.presetIndex) ?: "Timbre ${currentLayer.presetIndex + 1}"}",
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Oitava do timbre: ${currentLayer.octaveOffset}")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        val nextOct = (currentLayer.octaveOffset - 1).coerceIn(-3, 3)
+                                        val updated = currentLayer.copy(octaveOffset = nextOct, enabled = true)
+                                        layers[configLayerIndex] = updated
+                                        onLayerChanged(updated)
+                                        persistNow()
+                                    }
+                                ) { Text("-1") }
+                                FilledTonalButton(
+                                    onClick = {
+                                        val nextOct = (currentLayer.octaveOffset + 1).coerceIn(-3, 3)
+                                        val updated = currentLayer.copy(octaveOffset = nextOct, enabled = true)
+                                        layers[configLayerIndex] = updated
+                                        onLayerChanged(updated)
+                                        persistNow()
+                                    }
+                                ) { Text("+1") }
+                            }
+                        }
+
+                        Column {
+                            Text("Volume do timbre: ${(currentLayer.volume01 * 100).toInt()}%")
+                            Slider(
+                                value = currentLayer.volume01,
+                                onValueChange = { vol ->
+                                    val updated = layers[configLayerIndex].copy(volume01 = vol, enabled = true)
+                                    layers[configLayerIndex] = updated
+                                    onLayerChanged(updated)
+                                },
+                                onValueChangeFinished = { persistNow() }
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val resetLayer = currentLayer.copy(
+                                    minKey = 0,
+                                    maxKey = 127,
+                                    octaveOffset = 0,
+                                    volume01 = 1.0f
+                                )
+                                layers[configLayerIndex] = resetLayer
+                                onLayerChanged(resetLayer)
+                                persistNow()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Resetar ajustes deste slot")
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = null }) { Text("Concluir") }
+                }
+            )
+        }
+
+        // Configurações de Áudio (Volume Geral, Mudo e All Notes Off)
+        if (activeDialog == "audio_config") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                title = { Text("Configurações de Áudio") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Volume Geral: ${(masterVolume * 100).toInt()}%")
+                        Slider(
+                            value = masterVolume,
+                            onValueChange = { vol ->
+                                masterVolume = vol
+                                if (!muted) onMasterGain(vol)
+                            },
+                            onValueChangeFinished = { persistNow() }
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    muted = !muted
+                                    onMasterGain(if (muted) 0f else masterVolume)
+                                    if (muted) onAllNotesOff()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (muted) "Ativar Som" else "Silenciar")
+                            }
+
+                            Button(
+                                onClick = {
+                                    onAllNotesOff()
+                                    Toast.makeText(context, "Todas as notas paradas", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Parar Notas")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = null }) { Text("Fechar") }
+                }
+            )
+        }
+
+        // Configurações MIDI (Dispositivos conectados, atualizar e All Notes Off)
+        if (activeDialog == "midi_config") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                title = { Text("Configurações MIDI") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (midiDevices.isEmpty()) {
+                            Text("Nenhum controlador MIDI detectado. Conecte via cabo USB OTG ou Bluetooth e toque em Atualizar.")
+                        } else {
+                            midiDevices.forEach { devName ->
+                                Text("• $devName", fontWeight = FontWeight.Medium)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onRefreshMidi() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Atualizar MIDI")
+                            }
+                            Button(
+                                onClick = { onAllNotesOff() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Panic MIDI")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = null }) { Text("Fechar") }
+                }
+            )
+        }
+
         if (activeDialog == "chords") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -836,7 +1156,7 @@ fun TmTimbresApp(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(200.dp),
-                        placeholder = { Text("Escreve aqui as tuas cifras...") }
+                        placeholder = { Text("Escreva aqui as suas cifras...") }
                     )
                 },
                 confirmButton = {
