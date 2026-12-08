@@ -1259,22 +1259,8 @@ fun TmTimbresApp(
     onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
     onLayerChanged: (LayerUiState) -> Unit,
     onApplyFullLayers: (List<LayerUiState>) -> Unit,
-    onSaveAllConfig: (
-        List<LayerUiState>,
-        Float,
-        Int,
-        Map<String, String>,
-        Map<String, Map<String, String>>,
-        String,
-        Map<String, List<LayerUiState>>,
-        String
-    ) -> Unit,
-    onExportBackupJson: (
-        Map<String, Map<String, String>>,
-        String,
-        Map<String, List<LayerUiState>>,
-        String
-    ) -> String,
+    onSaveAllConfig: (List<LayerUiState>, Float, Int, Map<String, String>, Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> Unit,
+    onExportBackupJson: (Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> String,
     onImportBackupJson: (String) -> Triple>, Map<String, List<LayerUiState>>, Pair<String, String>>?,
     onNoteOn: (Int, Float) -> Unit,
     onNoteOff: (Int) -> Unit,
