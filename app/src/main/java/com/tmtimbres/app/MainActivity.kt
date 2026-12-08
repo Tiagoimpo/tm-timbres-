@@ -1,6 +1,8 @@
 package com.tmtimbres.app
 
 import android.annotation.SuppressLint
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioAttributes
@@ -205,6 +207,29 @@ class MainActivity : ComponentActivity() {
         private val SF_CATEGORIES = listOf("pianos", "strings", "pad", "outros")
     }
 
+    private fun readOptionalBuildConfigGeminiKey(): String {
+        return try {
+            val clazz = Class.forName("$packageName.BuildConfig")
+            val field = clazz.getField("GEMINI_API_KEY")
+            (field.get(null) as? String)?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun readClipboardText(): String {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+        if (!clipboard.hasPrimaryClip()) return ""
+        val desc = clipboard.primaryClipDescription
+        if (desc != null && !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) &&
+            !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+        ) {
+            return ""
+        }
+        val item = clipboard.primaryClip?.getItemAt(0) ?: return ""
+        return item.coerceToText(this)?.toString()?.trim().orEmpty()
+    }
+
     private fun hideSystemBarsImmersive() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
@@ -250,7 +275,11 @@ class MainActivity : ComponentActivity() {
         val savedMasterVol = prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
         val savedOctave = prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
         val savedAudioId = prefs.getInt(KEY_SELECTED_AUDIO_ID, -1)
-        val savedApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""
+        val buildConfigApiKey = readOptionalBuildConfigGeminiKey()
+        val savedApiKey = prefs.getString(KEY_GEMINI_API_KEY, null)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: buildConfigApiKey
         val savedLayers = loadLayersFromPrefs(prefs)
         val savedMidiMap = loadMidiMapFromPrefs(prefs)
 
@@ -281,6 +310,7 @@ class MainActivity : ComponentActivity() {
                 initialConcurrentAudio = concurrentMode,
                 initialGeminiApiKey = savedApiKey,
                 initialOrientationMode = savedOrientation,
+                onPasteClipboard = { readClipboardText() },
                 onSelectOrientationMode = { mode ->
                     prefs.edit().putString(KEY_ORIENTATION_MODE, mode).apply()
                     applyScreenOrientation(mode)
@@ -776,7 +806,7 @@ private suspend fun askGeminiMusicAssistant(
     chordsContext: String
 ): String = withContext(Dispatchers.IO) {
     if (apiKey.isBlank()) {
-        return@withContext "Configure sua chave da API Gemini na caixa de chave acima para usar o assistente musical."
+        return@withContext "Cole sua chave da API Gemini no campo acima (ou toque em Colar) para usar o assistente musical."
     }
     try {
         val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
@@ -982,6 +1012,7 @@ fun TmTimbresApp(
     initialConcurrentAudio: Boolean,
     initialGeminiApiKey: String,
     initialOrientationMode: String,
+    onPasteClipboard: () -> String,
     onSelectOrientationMode: (String) -> Unit,
     onSaveGeminiApiKey: (String) -> Unit,
     midiDevices: List<MidiDeviceEntry>,
@@ -1813,16 +1844,37 @@ fun TmTimbresApp(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                OutlinedTextField(
-                                    value = geminiApiKey,
-                                    onValueChange = {
-                                        geminiApiKey = it
-                                        onSaveGeminiApiKey(it)
-                                    },
-                                    singleLine = true,
-                                    label = { Text("Chave API Gemini (salva automaticamente)") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = geminiApiKey,
+                                        onValueChange = {
+                                            geminiApiKey = it
+                                            onSaveGeminiApiKey(it)
+                                        },
+                                        singleLine = true,
+                                        label = { Text("Chave API Gemini (salva automaticamente)") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val pasted = onPasteClipboard()
+                                            if (pasted.isNotBlank()) {
+                                                geminiApiKey = pasted
+                                                onSaveGeminiApiKey(pasted)
+                                                Toast.makeText(context, "Chave API colada e salva!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                Toast.makeText(context, "Área de transferência vazia", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Colar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
 
                                 Row(
                                     modifier = Modifier
