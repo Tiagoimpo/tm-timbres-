@@ -264,7 +264,7 @@ class MainActivity : ComponentActivity() {
                     prefs.edit().putInt(K_AUDIO_ID, id).putBoolean(K_CONCURRENT, conc).apply()
                     applyAudio(id, conc)
                 },
-                onListSavedSoundFonts = ::listSavedSfs,
+                onListSavedSfs = ::listSavedSfs,
                 onLoadLayerSfPath = ::loadSfPath,
                 onRegisterMidiHandler = { onMidiCode = it },
                 onRefreshMidi = { refreshMidi(false) },
@@ -678,7 +678,7 @@ fun TmTimbresApp(
     onRegisterMidiDetected: (((MidiDeviceEntry) -> Unit)?) -> Unit,
     onRegisterMidiDisconnected: (((String) -> Unit)?) -> Unit,
     onRefreshAudioDevices: () -> Unit, onSelectAudioDevice: (Int, Boolean) -> Unit,
-    onListSavedSoundFonts: () -> List<SavedSfItem>,
+    onListSavedSfs: () -> List<SavedSfItem>,
     onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit,
     onRegisterMidiHandler: (((String, Int) -> Unit)?) -> Unit,
     onRefreshMidi: () -> Unit, onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
@@ -695,7 +695,7 @@ fun TmTimbresApp(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
-    var sfItems by remember { mutableStateOf(onListSavedSoundFonts()) }
+    var sfItems by remember { mutableStateOf(onListSavedSfs()) }
     var octave by remember { mutableIntStateOf(initialOctave) }
     var sustain by remember { mutableStateOf(false) }
     var masterVol by remember { mutableFloatStateOf(initialMasterVolume) }
