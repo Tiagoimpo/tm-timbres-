@@ -1282,6 +1282,11 @@ fun TmTimbresApp(
 
     var baseOctave by remember { mutableIntStateOf(initialOctave) }
     var sustainActive by remember { mutableStateOf(false) }
+    var reverbAmount by remember { mutableFloatStateOf(0.32f) }
+    var chorusAmount by remember { mutableFloatStateOf(0.18f) }
+    var delayAmount by remember { mutableFloatStateOf(0.15f) }
+    var brightnessAmount by remember { mutableFloatStateOf(0.65f) }
+    var showEffectsBar by remember { mutableStateOf(true) }
     var masterVolume by remember { mutableFloatStateOf(initialMasterVolume) }
     var muted by remember { mutableStateOf(false) }
     var selectedAudioId by remember { mutableIntStateOf(initialSelectedAudioId) }
@@ -1359,6 +1364,7 @@ fun TmTimbresApp(
     }
 
     val pressedKeys = remember { mutableStateListOf<Int>() }
+    val sustainedPendingReleaseKeys = remember { mutableSetOf<Int>() }
 
     val dawTracks = remember {
         mutableStateListOf(
@@ -1404,8 +1410,19 @@ fun TmTimbresApp(
         }, maxTime + 250L)
     }
 
+    fun setSustainState(down: Boolean) {
+        sustainActive = down
+        onSustain(down)
+        if (!down) {
+            val toRelease = sustainedPendingReleaseKeys.filter { !pressedKeys.contains(it) }
+            sustainedPendingReleaseKeys.clear()
+            toRelease.forEach { k -> onNoteOff(k) }
+        }
+    }
+
     fun triggerNoteOn(key: Int, vel: Float) {
         val clampedVel = vel.coerceIn(0.25f, 1.0f)
+        sustainedPendingReleaseKeys.remove(key)
         if (!pressedKeys.contains(key)) {
             pressedKeys.add(key)
         }
@@ -1424,7 +1441,11 @@ fun TmTimbresApp(
 
     fun triggerNoteOff(key: Int) {
         pressedKeys.remove(key)
-        onNoteOff(key)
+        if (sustainActive) {
+            sustainedPendingReleaseKeys.add(key)
+        } else {
+            onNoteOff(key)
+        }
         if (isRecording) {
             val elapsed = (System.currentTimeMillis() - recordStartMs).coerceAtLeast(0L)
             for (i in dawTracks.indices) {
@@ -1709,15 +1730,8 @@ fun TmTimbresApp(
         onMasterGain(if (isMute) 0f else masterVolume)
         if (isMute) {
             pressedKeys.clear()
+            sustainedPendingReleaseKeys.clear()
             stopGospelRhythm()
-            onAllNotesOff()
-        }
-    }
-
-    fun setSustainState(down: Boolean) {
-        sustainActive = down
-        onSustain(down)
-        if (!down) {
             onAllNotesOff()
         }
     }
@@ -1790,6 +1804,7 @@ fun TmTimbresApp(
             "octave_down" -> {
                 if (ccValue >= 64) {
                     pressedKeys.clear()
+                    sustainedPendingReleaseKeys.clear()
                     onAllNotesOff()
                     baseOctave = (baseOctave - 1).coerceIn(1, 6)
                     persistNow()
@@ -1798,6 +1813,7 @@ fun TmTimbresApp(
             "octave_up" -> {
                 if (ccValue >= 64) {
                     pressedKeys.clear()
+                    sustainedPendingReleaseKeys.clear()
                     onAllNotesOff()
                     baseOctave = (baseOctave + 1).coerceIn(1, 6)
                     persistNow()
@@ -1822,6 +1838,7 @@ fun TmTimbresApp(
             "panic" -> {
                 if (ccValue >= 64) {
                     pressedKeys.clear()
+                    sustainedPendingReleaseKeys.clear()
                     stopDawPlayback()
                     stopGospelRhythm()
                     setSustainState(false)
@@ -2079,12 +2096,12 @@ fun TmTimbresApp(
                             .fillMaxWidth()
                             .weight(1f)
                             .background(
-                                Brush.verticalGradient(listOf(Color(0xFF141A26), Color(0xFF0C1018))),
+                                Brush.verticalGradient(listOf(Color(0xFF151D2B), Color(0xFF0A0E15))),
                                 RoundedCornerShape(14.dp)
                             )
-                            .border(1.dp, Color(0xFF2B384E), RoundedCornerShape(14.dp))
+                            .border(1.dp, Color(0xFF2D3B52), RoundedCornerShape(14.dp))
                             .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -2095,21 +2112,30 @@ fun TmTimbresApp(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .background(Color(0xFFFFB300), RoundedCornerShape(6.dp))
+                                    .background(
+                                        Brush.horizontalGradient(listOf(Color(0xFFFFC107), Color(0xFFFF8F00))),
+                                        RoundedCornerShape(6.dp)
+                                    )
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = "GRAND STUDIO",
+                                    text = "PIANO & FX",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.Black
                                 )
                             }
 
+                            FilterChip(
+                                selected = showEffectsBar,
+                                onClick = { showEffectsBar = !showEffectsBar },
+                                label = { Text(if (showEffectsBar) "Ocultar FX" else "Efeitos FX", fontSize = 10.sp) }
+                            )
+
                             Box(
                                 modifier = Modifier
                                     .height(28.dp)
-                                    .background(Color(0xFF1F293A), RoundedCornerShape(7.dp))
+                                    .background(Color(0xFF1E293B), RoundedCornerShape(7.dp))
                                     .combinedClickable(
                                         onClick = { executeControlAction("octave_down") },
                                         onLongClick = { openMidiLearn("octave_down", "Oitava -", "74") }
@@ -2128,7 +2154,7 @@ fun TmTimbresApp(
                             Box(
                                 modifier = Modifier
                                     .height(28.dp)
-                                    .background(Color(0xFF1F293A), RoundedCornerShape(7.dp))
+                                    .background(Color(0xFF1E293B), RoundedCornerShape(7.dp))
                                     .combinedClickable(
                                         onClick = { executeControlAction("octave_up") },
                                         onLongClick = { openMidiLearn("octave_up", "Oitava +", "75") }
@@ -2141,12 +2167,12 @@ fun TmTimbresApp(
                                 modifier = Modifier
                                     .height(28.dp)
                                     .background(
-                                        if (sustainActive) Color(0xFFFFB300) else Color(0xFF1F2838),
+                                        if (sustainActive) Color(0xFF22C55E) else Color(0xFF1E293B),
                                         RoundedCornerShape(7.dp)
                                     )
                                     .border(
                                         1.dp,
-                                        if (sustainActive) Color(0xFFFFE082) else Color(0xFF334155),
+                                        if (sustainActive) Color(0xFF86EFAC) else Color(0xFF334155),
                                         RoundedCornerShape(7.dp)
                                     )
                                     .combinedClickable(
@@ -2197,13 +2223,66 @@ fun TmTimbresApp(
                             ) { Text("PANIC", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF87171)) }
                         }
 
+                        if (showEffectsBar) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .background(Color(0xFF0E141F), RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color(0xFF253247), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("REVERB ${(reverbAmount * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                                Slider(
+                                    value = reverbAmount,
+                                    onValueChange = { reverbAmount = it.coerceIn(0f, 1f) },
+                                    modifier = Modifier.width(86.dp)
+                                )
+
+                                Text("CHORUS ${(chorusAmount * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA78BFA))
+                                Slider(
+                                    value = chorusAmount,
+                                    onValueChange = { chorusAmount = it.coerceIn(0f, 1f) },
+                                    modifier = Modifier.width(86.dp)
+                                )
+
+                                Text("DELAY ${(delayAmount * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF34D399))
+                                Slider(
+                                    value = delayAmount,
+                                    onValueChange = { delayAmount = it.coerceIn(0f, 1f) },
+                                    modifier = Modifier.width(86.dp)
+                                )
+
+                                Text("BRILHO ${(brightnessAmount * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFBBF24))
+                                Slider(
+                                    value = brightnessAmount,
+                                    onValueChange = { brightnessAmount = it.coerceIn(0f, 1f) },
+                                    modifier = Modifier.width(86.dp)
+                                )
+
+                                FilledTonalButton(
+                                    onClick = {
+                                        reverbAmount = 0.45f
+                                        chorusAmount = 0.25f
+                                        delayAmount = 0.20f
+                                        brightnessAmount = 0.72f
+                                        Toast.makeText(context, "Preset de efeitos Worship aplicado", Toast.LENGTH_SHORT).show()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(26.dp)
+                                ) { Text("Worship FX", fontSize = 10.sp) }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
                                 .background(Color(0xFF0A0E15), RoundedCornerShape(10.dp))
                                 .border(1.dp, Color(0xFF222C3E), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2218,7 +2297,7 @@ fun TmTimbresApp(
                                 value = if (muted) 0f else masterVolume,
                                 onValueChange = { v -> applyMasterVolume(v, v <= 0.01f) },
                                 onValueChangeFinished = { persistNow() },
-                                modifier = Modifier.width(110.dp)
+                                modifier = Modifier.width(105.dp)
                             )
 
                             Button(
@@ -2269,7 +2348,7 @@ fun TmTimbresApp(
                             Slider(
                                 value = gospelVolume,
                                 onValueChange = { gospelVolume = it.coerceIn(0f, 1f) },
-                                modifier = Modifier.width(90.dp)
+                                modifier = Modifier.width(86.dp)
                             )
                         }
 
@@ -2293,7 +2372,7 @@ fun TmTimbresApp(
                                 .padding(4.dp)
                         ) {
                             val totalWhiteKeys = octavesCount * whitePattern.size
-                            val keyWidth = (maxWidth / 9f).coerceAtLeast(46.dp)
+                            val keyWidth = (maxWidth / 9f).coerceAtLeast(48.dp)
                             val blackWidth = keyWidth * 0.62f
                             val blackHeight = maxHeight * 0.58f
                             val stripWidth = keyWidth * totalWhiteKeys
@@ -2313,22 +2392,23 @@ fun TmTimbresApp(
                                             whitePattern.forEach { offset ->
                                                 val midiNote = (pianoStartMidi + (oct * 12) + offset).coerceIn(0, 127)
                                                 val isPressed = pressedKeys.contains(midiNote)
+                                                val isSustained = sustainedPendingReleaseKeys.contains(midiNote)
                                                 Box(
                                                     modifier = Modifier
                                                         .width(keyWidth)
                                                         .fillMaxHeight()
                                                         .padding(horizontal = 0.6.dp)
                                                         .background(
-                                                            if (isPressed) {
-                                                                Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7)))
-                                                            } else {
-                                                                Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE2E8F0)))
+                                                            when {
+                                                                isPressed -> Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7)))
+                                                                isSustained -> Brush.verticalGradient(listOf(Color(0xFFFEF08A), Color(0xFFFDE047)))
+                                                                else -> Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE2E8F0)))
                                                             },
                                                             RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
                                                         )
                                                         .border(
                                                             0.7.dp,
-                                                            if (isPressed) Color(0xFFBAE6FD) else Color(0xFF94A3B8),
+                                                            if (isPressed || isSustained) Color(0xFF0284C7) else Color(0xFF94A3B8),
                                                             RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
                                                         )
                                                         .pointerInput(midiNote) {
@@ -2364,6 +2444,7 @@ fun TmTimbresApp(
                                         blackPattern.forEach { (wIdx, bOffset) ->
                                             val midiNote = (pianoStartMidi + (oct * 12) + bOffset).coerceIn(0, 127)
                                             val isPressed = pressedKeys.contains(midiNote)
+                                            val isSustained = sustainedPendingReleaseKeys.contains(midiNote)
                                             val leftPos = (keyWidth * (whiteBaseIndex + wIdx + 1)) - (blackWidth / 2f)
                                             Box(
                                                 modifier = Modifier
@@ -2372,10 +2453,10 @@ fun TmTimbresApp(
                                                     .height(blackHeight)
                                                     .zIndex(3f)
                                                     .background(
-                                                        if (isPressed) {
-                                                            Brush.verticalGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))
-                                                        } else {
-                                                            Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF090D16)))
+                                                        when {
+                                                            isPressed -> Brush.verticalGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))
+                                                            isSustained -> Brush.verticalGradient(listOf(Color(0xFF475569), Color(0xFF334155)))
+                                                            else -> Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF090D16)))
                                                         },
                                                         RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
                                                     )
@@ -2943,12 +3024,12 @@ fun TmTimbresApp(
                                 modifier = Modifier
                                     .height(28.dp)
                                     .background(
-                                        if (sustainActive) Color(0xFFFFB300) else Color(0xFF1E283A),
+                                        if (sustainActive) Color(0xFF22C55E) else Color(0xFF1E283A),
                                         RoundedCornerShape(7.dp)
                                     )
                                     .border(
                                         1.dp,
-                                        if (sustainActive) Color(0xFFFFE082) else Color(0xFF334155),
+                                        if (sustainActive) Color(0xFF86EFAC) else Color(0xFF334155),
                                         RoundedCornerShape(7.dp)
                                     )
                                     .combinedClickable(
