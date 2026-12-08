@@ -313,6 +313,7 @@ class MainActivity : ComponentActivity() {
 
         val savedScenes = loadScenesFromPrefs(prefs)
         val savedActiveScene = prefs.getString(KEY_ACTIVE_SCENE, "Cena Padrão") ?: "Cena Padrão"
+
         val activeProfileMap = savedProfiles[savedActiveProfile] ?: legacyMidiMap
 
         nativeSetMasterGain(savedMasterVol)
@@ -1026,7 +1027,7 @@ private suspend fun askGeminiMusicAssistant(
     chordsContext: String
 ): String = withContext(Dispatchers.IO) {
     if (apiKey.isBlank()) {
-        return@withContext "Cole a sua chave da API Gemini no campo acima (ou toque em Colar) para usar o assistente musical."
+        return@withContext "Cole sua chave da API Gemini no campo acima (ou toque em Colar) para usar o assistente musical."
     }
     try {
         val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
@@ -1039,9 +1040,9 @@ private suspend fun askGeminiMusicAssistant(
         }
 
         val fullPrompt = buildString {
-            append("É um assistente de teclado, harmonia, cifras e treino musical. Responda de forma clara e prática em português.\n")
+            append("Você é um assistente de teclado, harmonia, cifras e treino musical. Responda de forma clara e prática em português.\n")
             if (chordsContext.isNotBlank()) {
-                append("Cifras atuais do utilizador:\n$chordsContext\n\n")
+                append("Cifras atuais do usuário:\n$chordsContext\n\n")
             }
             append("Pedido: $prompt")
         }
@@ -1069,7 +1070,7 @@ private suspend fun askGeminiMusicAssistant(
         conn.disconnect()
 
         if (code !in 200..299) {
-            return@withContext "Erro da API ($code): verifique a chave ou a ligação à internet."
+            return@withContext "Erro da API ($code): verifique sua chave ou conexão de internet."
         }
 
         val root = JSONObject(responseText)
@@ -1281,11 +1282,6 @@ fun TmTimbresApp(
 
     var baseOctave by remember { mutableIntStateOf(initialOctave) }
     var sustainActive by remember { mutableStateOf(false) }
-    var reverbAmount by remember { mutableFloatStateOf(0.32f) }
-    var chorusAmount by remember { mutableFloatStateOf(0.18f) }
-    var delayAmount by remember { mutableFloatStateOf(0.15f) }
-    var brightnessAmount by remember { mutableFloatStateOf(0.65f) }
-    var showEffectsBar by remember { mutableStateOf(true) }
     var masterVolume by remember { mutableFloatStateOf(initialMasterVolume) }
     var muted by remember { mutableStateOf(false) }
     var selectedAudioId by remember { mutableIntStateOf(initialSelectedAudioId) }
@@ -2012,12 +2008,12 @@ fun TmTimbresApp(
                 FilledTonalButton(
                     onClick = {
                         persistNow()
-                        Toast.makeText(context, "Perfil \"$activeMidiProfile\" e cena \"$activeSceneName\" guardados!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Perfil \"$activeMidiProfile\" e cena \"$activeSceneName\" salvos!", Toast.LENGTH_SHORT).show()
                     },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.height(28.dp)
                 ) {
-                    Text("Guardar", fontSize = 11.sp)
+                    Text("Salvar", fontSize = 11.sp)
                 }
 
                 Box(
@@ -2095,12 +2091,12 @@ fun TmTimbresApp(
                             .fillMaxWidth()
                             .weight(1f)
                             .background(
-                                Brush.verticalGradient(listOf(Color(0xFF151D2B), Color(0xFF0A0E15))),
+                                Brush.verticalGradient(listOf(Color(0xFF141A26), Color(0xFF0C1018))),
                                 RoundedCornerShape(14.dp)
                             )
-                            .border(1.dp, Color(0xFF2D3B52), RoundedCornerShape(14.dp))
+                            .border(1.dp, Color(0xFF2B384E), RoundedCornerShape(14.dp))
                             .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -2111,30 +2107,21 @@ fun TmTimbresApp(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .background(
-                                        Brush.horizontalGradient(listOf(Color(0xFFFFC107), Color(0xFFFF8F00))),
-                                        RoundedCornerShape(6.dp)
-                                    )
+                                    .background(Color(0xFFFFB300), RoundedCornerShape(6.dp))
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = "PIANO & FX",
+                                    text = "GRAND STUDIO",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.Black
                                 )
                             }
 
-                            FilterChip(
-                                selected = showEffectsBar,
-                                onClick = { showEffectsBar = !showEffectsBar },
-                                label = { Text(if (showEffectsBar) "Ocultar FX" else "Efeitos FX", fontSize = 10.sp) }
-                            )
-
                             Box(
                                 modifier = Modifier
                                     .height(28.dp)
-                                    .background(Color(0xFF1E293B), RoundedCornerShape(7.dp))
+                                    .background(Color(0xFF1F293A), RoundedCornerShape(7.dp))
                                     .combinedClickable(
                                         onClick = { executeControlAction("octave_down") },
                                         onLongClick = { openMidiLearn("octave_down", "Oitava -", "74") }
@@ -2153,7 +2140,7 @@ fun TmTimbresApp(
                             Box(
                                 modifier = Modifier
                                     .height(28.dp)
-                                    .background(Color(0xFF1E293B), RoundedCornerShape(7.dp))
+                                    .background(Color(0xFF1F293A), RoundedCornerShape(7.dp))
                                     .combinedClickable(
                                         onClick = { executeControlAction("octave_up") },
                                         onLongClick = { openMidiLearn("octave_up", "Oitava +", "75") }
@@ -2166,12 +2153,12 @@ fun TmTimbresApp(
                                 modifier = Modifier
                                     .height(28.dp)
                                     .background(
-                                        if (sustainActive) Color(0xFF22C55E) else Color(0xFF1E293B),
+                                        if (sustainActive) Color(0xFFFFB300) else Color(0xFF1F2838),
                                         RoundedCornerShape(7.dp)
                                     )
                                     .border(
                                         1.dp,
-                                        if (sustainActive) Color(0xFF86EFAC) else Color(0xFF334155),
+                                        if (sustainActive) Color(0xFFFFE082) else Color(0xFF334155),
                                         RoundedCornerShape(7.dp)
                                     )
                                     .combinedClickable(
@@ -2222,66 +2209,13 @@ fun TmTimbresApp(
                             ) { Text("PANIC", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF87171)) }
                         }
 
-                        if (showEffectsBar) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .background(Color(0xFF0E141F), RoundedCornerShape(10.dp))
-                                    .border(1.dp, Color(0xFF253247), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("REVERB ${(reverbAmount * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
-                                Slider(
-                                    value = reverbAmount,
-                                    onValueChange = { reverbAmount = it.coerceIn(0f, 1f) },
-                                    modifier = Modifier.width(86.dp)
-                                )
-
-                                Text("CHORUS ${(chorusAmount * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA78BFA))
-                                Slider(
-                                    value = chorusAmount,
-                                    onValueChange = { chorusAmount = it.coerceIn(0f, 1f) },
-                                    modifier = Modifier.width(86.dp)
-                                )
-
-                                Text("DELAY ${(delayAmount * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF34D399))
-                                Slider(
-                                    value = delayAmount,
-                                    onValueChange = { delayAmount = it.coerceIn(0f, 1f) },
-                                    modifier = Modifier.width(86.dp)
-                                )
-
-                                Text("BRILHO ${(brightnessAmount * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFBBF24))
-                                Slider(
-                                    value = brightnessAmount,
-                                    onValueChange = { brightnessAmount = it.coerceIn(0f, 1f) },
-                                    modifier = Modifier.width(86.dp)
-                                )
-
-                                FilledTonalButton(
-                                    onClick = {
-                                        reverbAmount = 0.45f
-                                        chorusAmount = 0.25f
-                                        delayAmount = 0.20f
-                                        brightnessAmount = 0.72f
-                                        Toast.makeText(context, "Preset de efeitos Worship aplicado", Toast.LENGTH_SHORT).show()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(26.dp)
-                                ) { Text("Worship FX", fontSize = 10.sp) }
-                            }
-                        }
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
                                 .background(Color(0xFF0A0E15), RoundedCornerShape(10.dp))
                                 .border(1.dp, Color(0xFF222C3E), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2296,7 +2230,7 @@ fun TmTimbresApp(
                                 value = if (muted) 0f else masterVolume,
                                 onValueChange = { v -> applyMasterVolume(v, v <= 0.01f) },
                                 onValueChangeFinished = { persistNow() },
-                                modifier = Modifier.width(105.dp)
+                                modifier = Modifier.width(110.dp)
                             )
 
                             Button(
@@ -2347,7 +2281,7 @@ fun TmTimbresApp(
                             Slider(
                                 value = gospelVolume,
                                 onValueChange = { gospelVolume = it.coerceIn(0f, 1f) },
-                                modifier = Modifier.width(86.dp)
+                                modifier = Modifier.width(90.dp)
                             )
                         }
 
@@ -2371,7 +2305,7 @@ fun TmTimbresApp(
                                 .padding(4.dp)
                         ) {
                             val totalWhiteKeys = octavesCount * whitePattern.size
-                            val keyWidth = (maxWidth / 9f).coerceAtLeast(48.dp)
+                            val keyWidth = (maxWidth / 9f).coerceAtLeast(46.dp)
                             val blackWidth = keyWidth * 0.62f
                             val blackHeight = maxHeight * 0.58f
                             val stripWidth = keyWidth * totalWhiteKeys
@@ -2407,7 +2341,7 @@ fun TmTimbresApp(
                                                         )
                                                         .border(
                                                             0.7.dp,
-                                                            if (isPressed || isSustained) Color(0xFF0284C7) else Color(0xFF94A3B8),
+                                                            if (isPressed || isSustained) Color(0xFFBAE6FD) else Color(0xFF94A3B8),
                                                             RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
                                                         )
                                                         .pointerInput(midiNote) {
@@ -2443,7 +2377,6 @@ fun TmTimbresApp(
                                         blackPattern.forEach { (wIdx, bOffset) ->
                                             val midiNote = (pianoStartMidi + (oct * 12) + bOffset).coerceIn(0, 127)
                                             val isPressed = pressedKeys.contains(midiNote)
-                                            val isSustained = sustainedPendingReleaseKeys.contains(midiNote)
                                             val leftPos = (keyWidth * (whiteBaseIndex + wIdx + 1)) - (blackWidth / 2f)
                                             Box(
                                                 modifier = Modifier
@@ -2452,10 +2385,10 @@ fun TmTimbresApp(
                                                     .height(blackHeight)
                                                     .zIndex(3f)
                                                     .background(
-                                                        when {
-                                                            isPressed -> Brush.verticalGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))
-                                                            isSustained -> Brush.verticalGradient(listOf(Color(0xFF475569), Color(0xFF334155)))
-                                                            else -> Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF090D16)))
+                                                        if (isPressed) {
+                                                            Brush.verticalGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))
+                                                        } else {
+                                                            Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF090D16)))
                                                         },
                                                         RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
                                                     )
@@ -2688,7 +2621,7 @@ fun TmTimbresApp(
                                         value = ytSearchInput,
                                         onValueChange = { ytSearchInput = it },
                                         singleLine = true,
-                                        label = { Text("Pesquisar música ou aula no YouTube") },
+                                        label = { Text("Buscar música ou aula no YouTube") },
                                         modifier = Modifier.weight(1f)
                                     )
                                     Button(onClick = {
@@ -2701,7 +2634,7 @@ fun TmTimbresApp(
                                         activeYtUrl = target
                                         ytWebView.loadUrl(target)
                                     }) {
-                                        Text("Pesquisar YT", fontSize = 11.sp)
+                                        Text("Buscar YT", fontSize = 11.sp)
                                     }
                                     FilledTonalButton(onClick = { activeDialog = "chords" }) {
                                         Text("Cifras", fontSize = 11.sp)
@@ -2735,7 +2668,7 @@ fun TmTimbresApp(
                                                 onSaveGeminiApiKey(it)
                                             },
                                             singleLine = true,
-                                            label = { Text("Chave API Gemini (guardada automaticamente)") },
+                                            label = { Text("Chave API Gemini (salva automaticamente)") },
                                             modifier = Modifier.weight(1f)
                                         )
                                         FilledTonalButton(
@@ -2744,7 +2677,7 @@ fun TmTimbresApp(
                                                 if (pasted.isNotBlank()) {
                                                     geminiApiKey = pasted
                                                     onSaveGeminiApiKey(pasted)
-                                                    Toast.makeText(context, "Chave API colada e guardada!", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Chave API colada e salva!", Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     Toast.makeText(context, "Área de transferência vazia", Toast.LENGTH_SHORT).show()
                                                 }
@@ -2804,7 +2737,7 @@ fun TmTimbresApp(
                                         }
                                         if (isAiLoading) {
                                             item {
-                                                Text("A pensar na harmonia...", fontSize = 11.sp, color = Color(0xFFFFCA28))
+                                                Text("Pensando na harmonia...", fontSize = 11.sp, color = Color(0xFFFFCA28))
                                             }
                                         }
                                     }
@@ -3023,12 +2956,12 @@ fun TmTimbresApp(
                                 modifier = Modifier
                                     .height(28.dp)
                                     .background(
-                                        if (sustainActive) Color(0xFF22C55E) else Color(0xFF1E283A),
+                                        if (sustainActive) Color(0xFFFFB300) else Color(0xFF1E283A),
                                         RoundedCornerShape(7.dp)
                                     )
                                     .border(
                                         1.dp,
-                                        if (sustainActive) Color(0xFF86EFAC) else Color(0xFF334155),
+                                        if (sustainActive) Color(0xFFFFE082) else Color(0xFF334155),
                                         RoundedCornerShape(7.dp)
                                     )
                                     .combinedClickable(
@@ -3083,7 +3016,7 @@ fun TmTimbresApp(
                             }
 
                             Text(
-                                text = "Perfil: $activeMidiProfile • Mantenha premido para mapear MIDI",
+                                text = "Perfil: $activeMidiProfile • Segure para mapear MIDI",
                                 fontSize = 10.sp,
                                 color = Color(0xFF94A3B8)
                             )
@@ -3346,10 +3279,10 @@ fun TmTimbresApp(
             val detected = pendingConfirmMidi!!
             AlertDialog(
                 onDismissRequest = { pendingConfirmMidi = null },
-                title = { Text("Teclado MIDI Detetado") },
+                title = { Text("Teclado MIDI Detectado") },
                 text = {
                     Text(
-                        text = "Foi detetado o dispositivo \"${detected.name}\". Deseja ligar e ativar este MIDI agora?",
+                        text = "Foi detectado o dispositivo \"${detected.name}\". Deseja conectar e ativar este MIDI agora?",
                         fontSize = 13.sp
                     )
                 },
@@ -3361,11 +3294,11 @@ fun TmTimbresApp(
                         persistNow()
                         Toast.makeText(
                             context,
-                            "Ligado: ${detected.name} (perfil: $activeMidiProfile)",
+                            "Conectado: ${detected.name} (perfil: $activeMidiProfile)",
                             Toast.LENGTH_SHORT
                         ).show()
                         pendingConfirmMidi = null
-                    }) { Text("Ligar") }
+                    }) { Text("Conectar") }
                 },
                 dismissButton = {
                     TextButton(onClick = {
@@ -3394,7 +3327,7 @@ fun TmTimbresApp(
                                 color = Color(0xFFFFCA28)
                             )
                             Text(
-                                text = "Guarde combinações prontas dos 12 slots (timbres, volumes e oitavas) para alternar entre músicas.",
+                                text = "Salve combinações prontas dos 12 slots (timbres, volumes e oitavas) para alternar entre músicas.",
                                 fontSize = 11.sp,
                                 color = Color(0xFFB0BEC5)
                             )
@@ -3421,11 +3354,11 @@ fun TmTimbresApp(
                                             activeSceneName = name
                                             newSceneNameInput = ""
                                             persistNow()
-                                            Toast.makeText(context, "Cena guardada: $name", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Cena salva: $name", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 ) {
-                                    Text("Guardar", fontSize = 11.sp)
+                                    Text("Salvar", fontSize = 11.sp)
                                 }
                             }
                         }
@@ -3484,7 +3417,7 @@ fun TmTimbresApp(
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                         modifier = Modifier.height(24.dp)
                                     ) {
-                                        Text("Eliminar", fontSize = 10.sp, color = Color(0xFFEF5350))
+                                        Text("Excluir", fontSize = 10.sp, color = Color(0xFFEF5350))
                                     }
                                 }
                             }
@@ -3508,7 +3441,7 @@ fun TmTimbresApp(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Mova o fader/knob ou prima o botão no controlador MIDI agora para vincular ao perfil \"$activeMidiProfile\", ou escolha/digite o CC:",
+                            text = "Mova o fader/knob ou aperte o botão no controlador MIDI agora para vincular ao perfil \"$activeMidiProfile\", ou escolha/digite o CC:",
                             fontSize = 12.sp
                         )
                         Row(
@@ -3526,7 +3459,7 @@ fun TmTimbresApp(
                             }
                         }
                         Text(
-                            text = "Vinculado atual: ${midiMap[targetId] ?: "Nenhum (a aguardar controlador...)"}",
+                            text = "Vinculado atual: ${midiMap[targetId] ?: "Nenhum (aguardando controlador...)"}",
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFFFCA28)
                         )
@@ -3621,7 +3554,7 @@ fun TmTimbresApp(
                         if (savedSfItems.isNotEmpty()) {
                             item {
                                 Text(
-                                    text = "Ficheiros guardados na app (pianos / strings / pad / outros):",
+                                    text = "Ficheiros guardados no app (pianos / strings / pad / outros):",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     color = Color(0xFFFFCA28),
@@ -3782,7 +3715,7 @@ fun TmTimbresApp(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Limpar e repor este slot")
+                            Text("Limpar e resetar este slot")
                         }
                     }
                 },
@@ -3816,13 +3749,13 @@ fun TmTimbresApp(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Tocar em conjunto com YouTube / Música",
+                                        text = "Tocar junto com YouTube / Música",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
                                         color = Color(0xFFFFCA28)
                                     )
                                     Text(
-                                        text = "Mantém o foco de áudio partilhado para estudar e tocar ao mesmo tempo",
+                                        text = "Mantém o foco de áudio compartilhado para estudar e tocar ao mesmo tempo",
                                         fontSize = 10.sp,
                                         color = Color(0xFFB0BEC5)
                                     )
@@ -4012,7 +3945,7 @@ fun TmTimbresApp(
                         item {
                             HorizontalDivider()
                             Text(
-                                text = "Dispositivos MIDI (toque para ligar e carregar o perfil do controlador):",
+                                text = "Dispositivos MIDI (toque para conectar e carregar o perfil do controlador):",
                                 fontSize = 12.sp,
                                 color = Color(0xFFB0BEC5)
                             )
@@ -4155,7 +4088,7 @@ fun TmTimbresApp(
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Cópia / Importar", fontSize = 11.sp)
+                                    Text("Backup / Importar", fontSize = 11.sp)
                                 }
                             }
                         }
@@ -4174,7 +4107,7 @@ fun TmTimbresApp(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Copie este código para guardar todos os perfis MIDI e cenas, ou cole uma cópia de segurança de outro dispositivo:",
+                            text = "Copie este código para guardar todos os perfis MIDI e cenas, ou cole um backup de outro aparelho:",
                             fontSize = 11.sp,
                             color = Color(0xFFB0BEC5)
                         )
@@ -4184,7 +4117,7 @@ fun TmTimbresApp(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(160.dp),
-                            placeholder = { Text("Cole aqui o JSON de cópia de segurança...") }
+                            placeholder = { Text("Cole aqui o JSON de backup...") }
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -4193,7 +4126,7 @@ fun TmTimbresApp(
                             FilledTonalButton(
                                 onClick = {
                                     onCopyClipboard("TM Timbres Backup", backupTextInput)
-                                    Toast.makeText(context, "Cópia de segurança copiada!", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Backup copiado!", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -4232,10 +4165,10 @@ fun TmTimbresApp(
                                             applyScenePreset(targetScn)
                                         }
                                         persistNow()
-                                        Toast.makeText(context, "Cópia de segurança restaurada com sucesso!", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Backup restaurado com sucesso!", Toast.LENGTH_SHORT).show()
                                         activeDialog = null
                                     } else {
-                                        Toast.makeText(context, "Texto de cópia de segurança inválido", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Texto de backup inválido", Toast.LENGTH_SHORT).show()
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
@@ -4301,7 +4234,7 @@ fun TmTimbresApp(
                             studySubMode = 0
                             selectedTab = 2
                             activeDialog = null
-                        }) { Text("Web na App") }
+                        }) { Text("Web no App") }
 
                         TextButton(onClick = {
                             val q = Uri.encode(searchQuery.ifBlank { "tutorial teclado" })
@@ -4312,7 +4245,7 @@ fun TmTimbresApp(
                             studySubMode = 1
                             selectedTab = 2
                             activeDialog = null
-                        }) { Text("YouTube na App") }
+                        }) { Text("YouTube no App") }
                     }
                 }
             )
