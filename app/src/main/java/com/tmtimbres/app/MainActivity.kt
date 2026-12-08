@@ -1,11 +1,13 @@
 package com.tmtimbres.app
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiManager
@@ -16,6 +18,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,9 +42,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -59,8 +68,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class LayerUiState(
     val index: Int,
@@ -115,6 +131,21 @@ data class AudioDeviceEntry(
     val typeName: String
 )
 
+data class AiChatMessage(
+    val role: String, // "user" or "assistant"
+    val text: String
+)
+
+data class StemTrackUi(
+    val id: Int,
+    val label: String,
+    val fileName: String = "",
+    val uriString: String = "",
+    val volume01: Float = 0.85f,
+    val muted: Boolean = false,
+    val solo: Boolean = false
+)
+
 class MainActivity : ComponentActivity() {
 
     private external fun nativeStartAudio(): Boolean
@@ -164,6 +195,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_MIDI_MAP = "midi_control_map_v1"
         private const val KEY_SELECTED_AUDIO_ID = "selected_audio_device_id"
         private const val KEY_CONCURRENT_AUDIO = "concurrent_audio_mode"
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key_v1"
         private val SF_CATEGORIES = listOf("pianos", "strings", "pad", "outros")
     }
 
@@ -201,6 +233,7 @@ class MainActivity : ComponentActivity() {
         val savedMasterVol = prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
         val savedOctave = prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
         val savedAudioId = prefs.getInt(KEY_SELECTED_AUDIO_ID, -1)
+        val savedApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""
         val savedLayers = loadLayersFromPrefs(prefs)
         val savedMidiMap = loadMidiMapFromPrefs(prefs)
 
@@ -229,6 +262,10 @@ class MainActivity : ComponentActivity() {
                 initialMidiMap = savedMidiMap,
                 initialSelectedAudioId = savedAudioId,
                 initialConcurrentAudio = concurrentMode,
+                initialGeminiApiKey = savedApiKey,
+                onSaveGeminiApiKey = { key ->
+                    prefs.edit().putString(KEY_GEMINI_API_KEY, key.trim()).apply()
+                },
                 midiDevices = availableMidiDevices,
                 activeMidiIds = activeMidiDeviceIds,
                 audioDevices = availableAudioDevices,
@@ -606,7 +643,7 @@ class MainActivity : ComponentActivity() {
             val infos = manager.devices
             val currentIds = infos.map { it.id }.toSet()
             availableMidiDevices.removeAll { it.id !in currentIds }
-            activeMidiDeviceIds.removeAll { it !in currentIds }
+            activeMidiDeviceIds.removeAll { it.id !in currentIds }
 
             infos.forEach { info ->
                 val entry = makeMidiEntry(info)
@@ -732,6 +769,71 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private suspend fun askGeminiMusicAssistant(
+    apiKey: String,
+    prompt: String,
+    chordsContext: String
+): String = withContext(Dispatchers.IO) {
+    if (apiKey.isBlank()) {
+        return@withContext "Configure sua chave da API Gemini na caixa de chave acima para usar o assistente musical."
+    }
+    try {
+        val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
+        val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connectTimeout = 15000
+            readTimeout = 25000
+            doOutput = true
+        }
+
+        val fullPrompt = buildString {
+            append("Você é um assistente de teclado, harmonia, cifras e treino musical. Responda de forma clara e prática em português.\n")
+            if (chordsContext.isNotBlank()) {
+                append("Cifras atuais do usuário:\n$chordsContext\n\n")
+            }
+            append("Pedido: $prompt")
+        }
+
+        val bodyJson = JSONObject().apply {
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().put("text", fullPrompt))
+                    })
+                })
+            })
+        }
+
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+            writer.write(bodyJson.toString())
+            writer.flush()
+        }
+
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val responseText = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+        conn.disconnect()
+
+        if (code !in 200..299) {
+            return@withContext "Erro da API ($code): verifique sua chave ou conexão de internet."
+        }
+
+        val root = JSONObject(responseText)
+        val candidates = root.optJSONArray("candidates")
+        val firstPart = candidates
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?.optJSONObject(0)
+            ?.optString("text")
+
+        firstPart?.trim().takeIf { !it.isNullOrBlank() } ?: "Sem resposta de texto no momento."
+    } catch (e: Exception) {
+        "Falha ao consultar IA: ${e.message ?: "erro de rede"}"
+    }
+}
+
 private fun midiToNoteName(midi: Int): String {
     val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
     val octave = (midi / 12) - 1
@@ -847,6 +949,33 @@ private fun MiniLevelMeter(
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun EmbeddedWebPanel(
+    url: String,
+    modifier: Modifier = Modifier
+) {
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                webViewClient = WebViewClient()
+                webChromeClient = WebChromeClient()
+                loadUrl(url)
+            }
+        },
+        update = { webView ->
+            if (url.isNotBlank() && webView.url != url) {
+                webView.loadUrl(url)
+            }
+        },
+        modifier = modifier
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TmTimbresApp(
@@ -857,6 +986,8 @@ fun TmTimbresApp(
     initialMidiMap: Map<String, String>,
     initialSelectedAudioId: Int,
     initialConcurrentAudio: Boolean,
+    initialGeminiApiKey: String,
+    onSaveGeminiApiKey: (String) -> Unit,
     midiDevices: List<MidiDeviceEntry>,
     activeMidiIds: Set<Int>,
     audioDevices: List<AudioDeviceEntry>,
@@ -880,8 +1011,12 @@ fun TmTimbresApp(
     onSaveChords: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
+    // 0 = Ao Vivo, 1 = DAW, 2 = Estudo (Cifras, YouTube, IA & Stems)
     var selectedTab by remember { mutableIntStateOf(0) }
+    var studySubMode by remember { mutableIntStateOf(0) } // 0=Cifras/Web, 1=YouTube, 2=IA, 3=Stems
+
     var isLoadingSf by remember { mutableStateOf(false) }
     var savedSfItems by remember { mutableStateOf(onListSavedSoundFonts()) }
 
@@ -892,6 +1027,119 @@ fun TmTimbresApp(
     var selectedAudioId by remember { mutableIntStateOf(initialSelectedAudioId) }
     var concurrentAudio by remember { mutableStateOf(initialConcurrentAudio) }
     var pendingConfirmMidi by remember { mutableStateOf<MidiDeviceEntry?>(null) }
+
+    // Cifras & Web / YouTube state
+    var chordsText by remember { mutableStateOf(initialChordsText) }
+    var webAddressInput by remember { mutableStateOf("https://www.cifraclub.com.br/") }
+    var activeWebUrl by remember { mutableStateOf("https://www.cifraclub.com.br/") }
+    var ytSearchInput by remember { mutableStateOf("") }
+    var activeYtUrl by remember { mutableStateOf("https://m.youtube.com/") }
+
+    // AI Assistant state
+    var geminiApiKey by remember { mutableStateOf(initialGeminiApiKey) }
+    var aiPromptInput by remember { mutableStateOf("") }
+    var isAiLoading by remember { mutableStateOf(false) }
+    val aiMessages = remember {
+        mutableStateListOf(
+            AiChatMessage(
+                "assistant",
+                "Olá! Peça para transpor cifras, sugerir progressões de teclado ou tirar dúvidas de harmonia enquanto treina."
+            )
+        )
+    }
+
+    // Stems / Treino local mixer state
+    val stemTracks = remember {
+        mutableStateListOf(
+            StemTrackUi(0, "VOZ"),
+            StemTrackUi(1, "BATERIA"),
+            StemTrackUi(2, "BAIXO"),
+            StemTrackUi(3, "BASE / OUTROS")
+        )
+    }
+    val stemPlayers = remember { mutableMapOf<Int, MediaPlayer>() }
+    var isPlayingStems by remember { mutableStateOf(false) }
+    var pickingStemIndex by remember { mutableIntStateOf(0) }
+
+    fun syncStemPlayersGain() {
+        val hasSolo = stemTracks.any { it.solo && it.uriString.isNotBlank() }
+        stemTracks.forEach { st ->
+            val mp = stemPlayers[st.id] ?: return@forEach
+            val audible = when {
+                st.uriString.isBlank() -> false
+                st.muted -> false
+                hasSolo -> st.solo
+                else -> true
+            }
+            val g = if (audible) st.volume01.coerceIn(0f, 1f) else 0f
+            try {
+                mp.setVolume(g, g)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun stopAllStems() {
+        isPlayingStems = false
+        stemPlayers.values.forEach { mp ->
+            try {
+                if (mp.isPlaying) mp.pause()
+                mp.seekTo(0)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun startAllStems() {
+        syncStemPlayersGain()
+        var startedAny = false
+        stemPlayers.values.forEach { mp ->
+            try {
+                if (!mp.isPlaying) mp.start()
+                startedAny = true
+            } catch (_: Exception) {
+            }
+        }
+        isPlayingStems = startedAny
+        if (!startedAny) {
+            Toast.makeText(context, "Importe pelo menos uma faixa de áudio nos Stems", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val stemAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val idx = pickingStemIndex
+            val name = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nIdx >= 0 && c.moveToFirst()) c.getString(nIdx) else null
+            } ?: "faixa_audio"
+
+            stemPlayers[idx]?.release()
+            stemPlayers.remove(idx)
+
+            try {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    setDataSource(context, uri)
+                    isLooping = true
+                    prepare()
+                }
+                stemPlayers[idx] = mp
+                stemTracks[idx] = stemTracks[idx].copy(fileName = name, uriString = uri.toString(), muted = false)
+                syncStemPlayersGain()
+                Toast.makeText(context, "${stemTracks[idx].label}: $name", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(context, "Não foi possível abrir este áudio", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val layers = remember {
         mutableStateListOf<LayerUiState>().apply {
@@ -998,6 +1246,13 @@ fun TmTimbresApp(
         onDispose {
             onRegisterMidiDetected(null)
             dawHandler.removeCallbacksAndMessages(null)
+            stemPlayers.values.forEach {
+                try {
+                    it.release()
+                } catch (_: Exception) {
+                }
+            }
+            stemPlayers.clear()
             onAllNotesOff()
         }
     }
@@ -1007,7 +1262,6 @@ fun TmTimbresApp(
     var learningControlId by remember { mutableStateOf<String?>(null) }
     var learningControlLabel by remember { mutableStateOf("") }
     var manualCcInput by remember { mutableStateOf("74") }
-    var chordsText by remember { mutableStateOf(initialChordsText) }
     var searchQuery by remember { mutableStateOf("") }
 
     fun persistNow() {
@@ -1174,6 +1428,12 @@ fun TmTimbresApp(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     label = { Text("DAW", fontSize = 11.sp) }
+                )
+
+                FilterChip(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    label = { Text("Estudo / IA", fontSize = 11.sp) }
                 )
 
                 Text(
@@ -1358,167 +1618,550 @@ fun TmTimbresApp(
                 }
             }
 
-            val startMidi = (baseOctave + 1) * 12
-            val miniWhiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11)
-            val miniBlackSpecs = listOf(
-                0 to 1,
-                1 to 3,
-                3 to 6,
-                4 to 8,
-                5 to 10
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            if (selectedTab == 2) {
                 Column(
                     modifier = Modifier
-                        .width(126.dp)
-                        .fillMaxHeight()
-                        .background(Color(0xFF131821), RoundedCornerShape(12.dp))
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(Color(0xFF121721), RoundedCornerShape(12.dp))
                         .border(1.dp, Color(0xFF242E3E), RoundedCornerShape(12.dp))
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .background(Color(0xFF222C3D), RoundedCornerShape(7.dp))
-                                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(7.dp))
-                                    .combinedClickable(
-                                        onClick = { executeControlAction("octave_down") },
-                                        onLongClick = { openMidiLearn("octave_down", "Oitava -") }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) { Text("-", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                        FilterChip(
+                            selected = studySubMode == 0,
+                            onClick = { studySubMode = 0 },
+                            label = { Text("Cifras & Web", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = studySubMode == 1,
+                            onClick = { studySubMode = 1 },
+                            label = { Text("YouTube", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = studySubMode == 2,
+                            onClick = { studySubMode = 2 },
+                            label = { Text("Assistente IA", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = studySubMode == 3,
+                            onClick = { studySubMode = 3 },
+                            label = { Text("Stems / Treino", fontSize = 11.sp) }
+                        )
+                    }
 
-                            Text("OCT: $baseOctave", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .background(Color(0xFF222C3D), RoundedCornerShape(7.dp))
-                                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(7.dp))
-                                    .combinedClickable(
-                                        onClick = { executeControlAction("octave_up") },
-                                        onLongClick = { openMidiLearn("octave_up", "Oitava +") }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) { Text("+", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(26.dp)
-                                .background(
-                                    if (sustainActive) Color(0xFFFFB300) else Color(0xFF1E2634),
-                                    RoundedCornerShape(7.dp)
+                    when (studySubMode) {
+                        0 -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = webAddressInput,
+                                    onValueChange = { webAddressInput = it },
+                                    singleLine = true,
+                                    label = { Text("Site ou cifra") },
+                                    modifier = Modifier.weight(1f)
                                 )
-                                .border(
-                                    1.dp,
-                                    if (sustainActive) Color(0xFFFFE082) else Color(0xFF334155),
-                                    RoundedCornerShape(7.dp)
-                                )
-                                .combinedClickable(
-                                    onClick = { executeControlAction("sustain") },
-                                    onLongClick = { openMidiLearn("sustain", "Sustain") }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "SUSTAIN",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (sustainActive) Color.Black else Color.White
+                                Button(onClick = {
+                                    val raw = webAddressInput.trim()
+                                    activeWebUrl = when {
+                                        raw.isBlank() -> "https://www.cifraclub.com.br/"
+                                        raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                                        raw.contains(".") && !raw.contains(" ") -> "https://$raw"
+                                        else -> "https://www.google.com/search?q=${Uri.encode("$raw cifra acordes")}"
+                                    }
+                                }) {
+                                    Text("Abrir", fontSize = 11.sp)
+                                }
+                                FilledTonalButton(onClick = { activeDialog = "chords" }) {
+                                    Text("Bloco Cifras", fontSize = 11.sp)
+                                }
+                            }
+
+                            EmbeddedWebPanel(
+                                url = activeWebUrl,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .background(Color.White, RoundedCornerShape(8.dp))
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { onPitchBend(4096) },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        1 -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = ytSearchInput,
+                                    onValueChange = { ytSearchInput = it },
+                                    singleLine = true,
+                                    label = { Text("Buscar música ou aula no YouTube") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(onClick = {
+                                    val q = ytSearchInput.trim()
+                                    activeYtUrl = if (q.isBlank()) {
+                                        "https://m.youtube.com/"
+                                    } else {
+                                        "https://m.youtube.com/results?search_query=${Uri.encode(q)}"
+                                    }
+                                }) {
+                                    Text("Buscar YT", fontSize = 11.sp)
+                                }
+                                FilledTonalButton(onClick = { activeDialog = "chords" }) {
+                                    Text("Cifras", fontSize = 11.sp)
+                                }
+                            }
+
+                            EmbeddedWebPanel(
+                                url = activeYtUrl,
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .weight(1f)
-                                    .height(24.dp)
-                            ) { Text("PB-", fontSize = 9.sp) }
-                            OutlinedButton(
-                                onClick = { onPitchBend(8192) },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(24.dp)
-                            ) { Text("0", fontSize = 9.sp) }
-                            OutlinedButton(
-                                onClick = { onPitchBend(12288) },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(24.dp)
-                            ) { Text("PB+", fontSize = 9.sp) }
+                                    .background(Color.Black, RoundedCornerShape(8.dp))
+                            )
                         }
-                    }
 
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(94.dp)
-                            .background(Color(0xFF06080B), RoundedCornerShape(8.dp))
-                            .border(1.dp, Color(0xFF2B3648), RoundedCornerShape(8.dp))
-                            .padding(2.dp)
-                    ) {
-                        val wCount = miniWhiteOffsets.size
-                        val wWidth = maxWidth / wCount
-                        val bWidth = wWidth * 0.62f
-                        val bHeight = maxHeight * 0.58f
+                        2 -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = geminiApiKey,
+                                    onValueChange = {
+                                        geminiApiKey = it
+                                        onSaveGeminiApiKey(it)
+                                    },
+                                    singleLine = true,
+                                    label = { Text("Chave API Gemini (salva automaticamente)") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
 
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            miniWhiteOffsets.forEach { offset ->
-                                val midiNote = (startMidi + offset).coerceIn(0, 127)
-                                val isPressed = pressedKeys.contains(midiNote)
-                                Box(
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilledTonalButton(onClick = {
+                                        aiPromptInput = "Transponha estas cifras um tom acima e mostre os acordes principais."
+                                    }) { Text("Transpor +1 Tom", fontSize = 10.sp) }
+                                    FilledTonalButton(onClick = {
+                                        aiPromptInput = "Sugira uma rearmonização suave de teclado para estas cifras."
+                                    }) { Text("Rearmonizar", fontSize = 10.sp) }
+                                    FilledTonalButton(onClick = {
+                                        aiPromptInput = "Monte um plano de treino de 15 minutos no teclado com estas cifras."
+                                    }) { Text("Plano de Treino", fontSize = 10.sp) }
+                                }
+
+                                LazyColumn(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .fillMaxHeight()
+                                        .fillMaxWidth()
+                                        .background(Color(0xFF0C1018), RoundedCornerShape(8.dp))
+                                        .border(1.dp, Color(0xFF222B3A), RoundedCornerShape(8.dp))
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(aiMessages) { msg ->
+                                        val isUser = msg.role == "user"
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(
+                                                    if (isUser) Color(0xFF1F2B3E) else Color(0xFF161D29),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .padding(8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isUser) "Você" else "IA Musical",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isUser) Color(0xFF81D4FA) else Color(0xFFFFCA28)
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(text = msg.text, fontSize = 12.sp)
+                                        }
+                                    }
+                                    if (isAiLoading) {
+                                        item {
+                                            Text("Pensando na harmonia...", fontSize = 11.sp, color = Color(0xFFFFCA28))
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = aiPromptInput,
+                                        onValueChange = { aiPromptInput = it },
+                                        singleLine = true,
+                                        placeholder = { Text("Pergunte sobre cifra, tom ou treino...") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        enabled = !isAiLoading && aiPromptInput.isNotBlank(),
+                                        onClick = {
+                                            val q = aiPromptInput.trim()
+                                            aiPromptInput = ""
+                                            aiMessages.add(AiChatMessage("user", q))
+                                            isAiLoading = true
+                                            coroutineScope.launch {
+                                                val reply = askGeminiMusicAssistant(geminiApiKey, q, chordsText)
+                                                aiMessages.add(AiChatMessage("assistant", reply))
+                                                isAiLoading = false
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Send, contentDescription = "Enviar", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        3 -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            if (isPlayingStems) stopAllStems() else startAllStems()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isPlayingStems) Color(0xFFFFB300) else Color(0xFF2E7D32),
+                                            contentColor = if (isPlayingStems) Color.Black else Color.White
+                                        )
+                                    ) {
+                                        Text(if (isPlayingStems) "PAUSAR STEMS" else "TOCAR STEMS", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(onClick = { stopAllStems() }) {
+                                        Text("PARAR", fontSize = 11.sp)
+                                    }
+                                    Text(
+                                        text = "Importe faixas locais para isolar ou misturar voz/instrumentos ao treinar.",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFFB0BEC5),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    itemsIndexed(stemTracks) { sIdx, st ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color(0xFF0E131B), RoundedCornerShape(10.dp))
+                                                .border(1.dp, Color(0xFF242E3E), RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(modifier = Modifier.width(120.dp)) {
+                                                Text(st.label, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
+                                                Text(
+                                                    text = st.fileName.ifBlank { "Sem faixa" },
+                                                    fontSize = 10.sp,
+                                                    color = Color(0xFF90A4AE),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            OutlinedButton(
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(28.dp),
+                                                onClick = {
+                                                    pickingStemIndex = sIdx
+                                                    stemAudioPicker.launch(arrayOf("audio/*"))
+                                                }
+                                            ) {
+                                                Text("Áudio", fontSize = 10.sp)
+                                            }
+
+                                            Slider(
+                                                value = st.volume01,
+                                                onValueChange = { v ->
+                                                    stemTracks[sIdx] = st.copy(volume01 = v)
+                                                    syncStemPlayersGain()
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        stemTracks[sIdx] = st.copy(muted = !st.muted)
+                                                        syncStemPlayersGain()
+                                                    }
+                                                    .background(
+                                                        if (st.muted) Color(0xFFB71C1C) else Color(0xFF1E2736),
+                                                        RoundedCornerShape(6.dp)
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            ) { Text("MUD", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        stemTracks[sIdx] = st.copy(solo = !st.solo)
+                                                        syncStemPlayersGain()
+                                                    }
+                                                    .background(
+                                                        if (st.solo) Color(0xFFFFB300) else Color(0xFF1E2736),
+                                                        RoundedCornerShape(6.dp)
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "SOLO",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (st.solo) Color.Black else Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                val startMidi = (baseOctave + 1) * 12
+                val miniWhiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11)
+                val miniBlackSpecs = listOf(
+                    0 to 1,
+                    1 to 3,
+                    3 to 6,
+                    4 to 8,
+                    5 to 10
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(126.dp)
+                            .fillMaxHeight()
+                            .background(Color(0xFF131821), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF242E3E), RoundedCornerShape(12.dp))
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .background(Color(0xFF222C3D), RoundedCornerShape(7.dp))
+                                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(7.dp))
+                                        .combinedClickable(
+                                            onClick = { executeControlAction("octave_down") },
+                                            onLongClick = { openMidiLearn("octave_down", "Oitava -") }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) { Text("-", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+
+                                Text("OCT: $baseOctave", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .background(Color(0xFF222C3D), RoundedCornerShape(7.dp))
+                                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(7.dp))
+                                        .combinedClickable(
+                                            onClick = { executeControlAction("octave_up") },
+                                            onLongClick = { openMidiLearn("octave_up", "Oitava +") }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) { Text("+", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(26.dp)
+                                    .background(
+                                        if (sustainActive) Color(0xFFFFB300) else Color(0xFF1E2634),
+                                        RoundedCornerShape(7.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (sustainActive) Color(0xFFFFE082) else Color(0xFF334155),
+                                        RoundedCornerShape(7.dp)
+                                    )
+                                    .combinedClickable(
+                                        onClick = { executeControlAction("sustain") },
+                                        onLongClick = { openMidiLearn("sustain", "Sustain") }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "SUSTAIN",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (sustainActive) Color.Black else Color.White
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onPitchBend(4096) },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(24.dp)
+                                ) { Text("PB-", fontSize = 9.sp) }
+                                OutlinedButton(
+                                    onClick = { onPitchBend(8192) },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(24.dp)
+                                ) { Text("0", fontSize = 9.sp) }
+                                OutlinedButton(
+                                    onClick = { onPitchBend(12288) },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(24.dp)
+                                ) { Text("PB+", fontSize = 9.sp) }
+                            }
+                        }
+
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(94.dp)
+                                .background(Color(0xFF06080B), RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0xFF2B3648), RoundedCornerShape(8.dp))
+                                .padding(2.dp)
+                        ) {
+                            val wCount = miniWhiteOffsets.size
+                            val wWidth = maxWidth / wCount
+                            val bWidth = wWidth * 0.62f
+                            val bHeight = maxHeight * 0.58f
+
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                miniWhiteOffsets.forEach { offset ->
+                                    val midiNote = (startMidi + offset).coerceIn(0, 127)
+                                    val isPressed = pressedKeys.contains(midiNote)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .background(
+                                                if (isPressed) {
+                                                    Brush.verticalGradient(listOf(Color(0xFFFFCA28), Color(0xFFFF8F00)))
+                                                } else {
+                                                    Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFDDE3EC)))
+                                                },
+                                                RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                                            )
+                                            .border(
+                                                width = 0.6.dp,
+                                                color = Color(0xFF94A3B8),
+                                                shape = RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                                            )
+                                            .pointerInput(midiNote) {
+                                                detectTapGestures(
+                                                    onPress = { pressOffset ->
+                                                        val h = size.height.toFloat().coerceAtLeast(1f)
+                                                        val ratio = (pressOffset.y / h).coerceIn(0f, 1f)
+                                                        val vel = 0.42f + (ratio * 0.58f)
+                                                        triggerNoteOn(midiNote, vel)
+                                                        try {
+                                                            tryAwaitRelease()
+                                                        } finally {
+                                                            triggerNoteOff(midiNote)
+                                                        }
+                                                    }
+                                                )
+                                            },
+                                        contentAlignment = Alignment.BottomCenter
+                                    ) {
+                                        Text(
+                                            text = midiToNoteName(midiNote),
+                                            color = if (isPressed) Color.Black else Color(0xFF334155),
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(bottom = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            miniBlackSpecs.forEach { (wIdx, bOffset) ->
+                                val midiNote = (startMidi + bOffset).coerceIn(0, 127)
+                                val isPressed = pressedKeys.contains(midiNote)
+                                val leftPos = (wWidth * (wIdx + 1)) - (bWidth / 2f)
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = leftPos, y = 0.dp)
+                                        .width(bWidth)
+                                        .height(bHeight)
+                                        .zIndex(3f)
                                         .background(
                                             if (isPressed) {
-                                                Brush.verticalGradient(listOf(Color(0xFFFFCA28), Color(0xFFFF8F00)))
+                                                Brush.verticalGradient(listOf(Color(0xFFFFA726), Color(0xFFE65100)))
                                             } else {
-                                                Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFDDE3EC)))
+                                                Brush.verticalGradient(listOf(Color(0xFF232A36), Color(0xFF0C0F14)))
                                             },
-                                            RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                                            RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
                                         )
                                         .border(
                                             width = 0.6.dp,
-                                            color = Color(0xFF94A3B8),
-                                            shape = RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                                            color = if (isPressed) Color(0xFFFFE082) else Color(0xFF374151),
+                                            shape = RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
                                         )
                                         .pointerInput(midiNote) {
                                             detectTapGestures(
                                                 onPress = { pressOffset ->
                                                     val h = size.height.toFloat().coerceAtLeast(1f)
                                                     val ratio = (pressOffset.y / h).coerceIn(0f, 1f)
-                                                    val vel = 0.42f + (ratio * 0.58f)
+                                                    val vel = 0.48f + (ratio * 0.52f)
                                                     triggerNoteOn(midiNote, vel)
                                                     try {
                                                         tryAwaitRelease()
@@ -1527,270 +2170,220 @@ fun TmTimbresApp(
                                                     }
                                                 }
                                             )
-                                        },
-                                    contentAlignment = Alignment.BottomCenter
-                                ) {
-                                    Text(
-                                        text = midiToNoteName(midiNote),
-                                        color = if (isPressed) Color.Black else Color(0xFF334155),
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(bottom = 3.dp)
-                                    )
-                                }
+                                        }
+                                )
                             }
-                        }
-
-                        miniBlackSpecs.forEach { (wIdx, bOffset) ->
-                            val midiNote = (startMidi + bOffset).coerceIn(0, 127)
-                            val isPressed = pressedKeys.contains(midiNote)
-                            val leftPos = (wWidth * (wIdx + 1)) - (bWidth / 2f)
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = leftPos, y = 0.dp)
-                                    .width(bWidth)
-                                    .height(bHeight)
-                                    .zIndex(3f)
-                                    .background(
-                                        if (isPressed) {
-                                            Brush.verticalGradient(listOf(Color(0xFFFFA726), Color(0xFFE65100)))
-                                        } else {
-                                            Brush.verticalGradient(listOf(Color(0xFF232A36), Color(0xFF0C0F14)))
-                                        },
-                                        RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
-                                    )
-                                    .border(
-                                        width = 0.6.dp,
-                                        color = if (isPressed) Color(0xFFFFE082) else Color(0xFF374151),
-                                        shape = RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
-                                    )
-                                    .pointerInput(midiNote) {
-                                        detectTapGestures(
-                                            onPress = { pressOffset ->
-                                                val h = size.height.toFloat().coerceAtLeast(1f)
-                                                val ratio = (pressOffset.y / h).coerceIn(0f, 1f)
-                                                val vel = 0.48f + (ratio * 0.52f)
-                                                triggerNoteOn(midiNote, vel)
-                                                try {
-                                                    tryAwaitRelease()
-                                                } finally {
-                                                    triggerNoteOff(midiNote)
-                                                }
-                                            }
-                                        )
-                                    }
-                            )
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    layers.forEachIndexed { idx, layer ->
-                        val presetLabel = if (layer.presetName.isNotBlank()) {
-                            layer.presetName
-                        } else {
-                            "+ Add Timbre"
-                        }
-                        val controlId = "slot_${idx + 1}_toggle"
-                        val mappedMidi = midiMap[controlId]
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        layers.forEachIndexed { idx, layer ->
+                            val presetLabel = if (layer.presetName.isNotBlank()) {
+                                layer.presetName
+                            } else {
+                                "+ Add Timbre"
+                            }
+                            val controlId = "slot_${idx + 1}_toggle"
+                            val mappedMidi = midiMap[controlId]
 
-                        Column(
-                            modifier = Modifier
-                                .width(114.dp)
-                                .fillMaxHeight()
-                                .background(
-                                    Brush.verticalGradient(
-                                        if (layer.enabled) {
-                                            listOf(Color(0xFF1A2230), Color(0xFF10151E))
-                                        } else {
-                                            listOf(Color(0xFF12161F), Color(0xFF0B0E14))
-                                        }
-                                    ),
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .border(
-                                    width = if (layer.enabled) 1.5.dp else 1.dp,
-                                    color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF232C3B),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Slot ${idx + 1}${if (mappedMidi != null) " *" else ""}",
-                                        color = if (layer.enabled) Color(0xFFFFCA28) else Color(0xFF90A4AE),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-
-                                    IconButton(
-                                        onClick = {
-                                            configLayerIndex = idx
-                                            activeDialog = "slot_config"
-                                        },
-                                        modifier = Modifier.size(22.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Settings,
-                                            contentDescription = "Config Timbre",
-                                            tint = Color(0xFFB0BEC5),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(24.dp)
-                                        .background(
-                                            if (layer.enabled) Color(0xFF2E7D32) else Color(0xFF26323E),
-                                            RoundedCornerShape(7.dp)
-                                        )
-                                        .combinedClickable(
-                                            onClick = { executeControlAction(controlId) },
-                                            onLongClick = { openMidiLearn(controlId, "Slot ${idx + 1} LIGADO/DESLIG.") }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (layer.enabled) "LIGADO" else "DESLIG.",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        savedSfItems = onListSavedSoundFonts()
-                                        configLayerIndex = idx
-                                        if (layer.sfPath.isNotBlank() && layerPresetsCache[idx] == null) {
-                                            onLoadLayerSfPath(idx, layer.sfPath, layer.sfLabel) { res ->
-                                                if (res.ok) layerPresetsCache[idx] = res.presets
-                                            }
-                                        }
-                                        activeDialog = "pick_layer_preset"
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    shape = RoundedCornerShape(7.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(28.dp)
-                                ) {
-                                    if (layer.presetName.isBlank()) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp))
-                                        Spacer(Modifier.width(2.dp))
-                                    }
-                                    Text(
-                                        text = presetLabel,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "${(layer.volume01 * 100).toInt()}%",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (layer.enabled) Color(0xFFFFCA28) else Color(0xFF78909C)
-                            )
-
-                            Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .padding(vertical = 2.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .width(114.dp)
+                                    .fillMaxHeight()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            if (layer.enabled) {
+                                                listOf(Color(0xFF1A2230), Color(0xFF10151E))
+                                            } else {
+                                                listOf(Color(0xFF12161F), Color(0xFF0B0E14))
+                                            }
+                                        ),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .border(
+                                        width = if (layer.enabled) 1.5.dp else 1.dp,
+                                        color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF232C3B),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                VerticalChannelFader(
-                                    value = layer.volume01,
-                                    active = layer.enabled,
-                                    onValueChange = { vol ->
-                                        val updated = layer.copy(volume01 = vol, enabled = true)
-                                        layers[idx] = updated
-                                        onLayerChanged(updated)
-                                    },
-                                    onDragFinished = { persistNow() },
-                                    modifier = Modifier
-                                        .width(44.dp)
-                                        .fillMaxHeight()
-                                )
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Slot ${idx + 1}${if (mappedMidi != null) " *" else ""}",
+                                            color = if (layer.enabled) Color(0xFFFFCA28) else Color(0xFF90A4AE),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
 
-                                Spacer(Modifier.width(4.dp))
+                                        IconButton(
+                                            onClick = {
+                                                configLayerIndex = idx
+                                                activeDialog = "slot_config"
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Settings,
+                                                contentDescription = "Config Timbre",
+                                                tint = Color(0xFFB0BEC5),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
 
-                                MiniLevelMeter(
-                                    level = layer.volume01 * (if (pressedKeys.isNotEmpty()) 1f else 0.55f),
-                                    active = layer.enabled,
-                                    modifier = Modifier.height(34.dp)
-                                )
-                            }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(24.dp)
+                                            .background(
+                                                if (layer.enabled) Color(0xFF2E7D32) else Color(0xFF26323E),
+                                                RoundedCornerShape(7.dp)
+                                            )
+                                            .combinedClickable(
+                                                onClick = { executeControlAction(controlId) },
+                                                onLongClick = { openMidiLearn(controlId, "Slot ${idx + 1} LIGADO/DESLIG.") }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (layer.enabled) "LIGADO" else "DESLIG.",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 10.sp
+                                        )
+                                    }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .background(Color(0xFF1D2635), RoundedCornerShape(6.dp))
-                                        .border(0.6.dp, Color(0xFF334155), RoundedCornerShape(6.dp))
-                                        .clickable {
-                                            val nextOct = (layer.octaveOffset - 1).coerceIn(-3, 3)
-                                            val updated = layer.copy(octaveOffset = nextOct, enabled = true)
-                                            layers[idx] = updated
-                                            onLayerChanged(updated)
-                                            persistNow()
+                                    OutlinedButton(
+                                        onClick = {
+                                            savedSfItems = onListSavedSoundFonts()
+                                            configLayerIndex = idx
+                                            if (layer.sfPath.isNotBlank() && layerPresetsCache[idx] == null) {
+                                                onLoadLayerSfPath(idx, layer.sfPath, layer.sfLabel) { res ->
+                                                    if (res.ok) layerPresetsCache[idx] = res.presets
+                                                }
+                                            }
+                                            activeDialog = "pick_layer_preset"
                                         },
-                                    contentAlignment = Alignment.Center
-                                ) { Text("-1", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        shape = RoundedCornerShape(7.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(28.dp)
+                                    ) {
+                                        if (layer.presetName.isBlank()) {
+                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp))
+                                            Spacer(Modifier.width(2.dp))
+                                        }
+                                        Text(
+                                            text = presetLabel,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
 
                                 Text(
-                                    text = "OCT ${if (layer.octaveOffset >= 0) "+${layer.octaveOffset}" else "${layer.octaveOffset}"}",
-                                    fontSize = 9.sp,
+                                    text = "${(layer.volume01 * 100).toInt()}%",
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFB0BEC5)
+                                    color = if (layer.enabled) Color(0xFFFFCA28) else Color(0xFF78909C)
                                 )
 
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(24.dp)
-                                        .background(Color(0xFF1D2635), RoundedCornerShape(6.dp))
-                                        .border(0.6.dp, Color(0xFF334155), RoundedCornerShape(6.dp))
-                                        .clickable {
-                                            val nextOct = (layer.octaveOffset + 1).coerceIn(-3, 3)
-                                            val updated = layer.copy(octaveOffset = nextOct, enabled = true)
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    VerticalChannelFader(
+                                        value = layer.volume01,
+                                        active = layer.enabled,
+                                        onValueChange = { vol ->
+                                            val updated = layer.copy(volume01 = vol, enabled = true)
                                             layers[idx] = updated
                                             onLayerChanged(updated)
-                                            persistNow()
                                         },
-                                    contentAlignment = Alignment.Center
-                                ) { Text("+1", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                                        onDragFinished = { persistNow() },
+                                        modifier = Modifier
+                                            .width(44.dp)
+                                            .fillMaxHeight()
+                                    )
+
+                                    Spacer(Modifier.width(4.dp))
+
+                                    MiniLevelMeter(
+                                        level = layer.volume01 * (if (pressedKeys.isNotEmpty()) 1f else 0.55f),
+                                        active = layer.enabled,
+                                        modifier = Modifier.height(34.dp)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .background(Color(0xFF1D2635), RoundedCornerShape(6.dp))
+                                            .border(0.6.dp, Color(0xFF334155), RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                val nextOct = (layer.octaveOffset - 1).coerceIn(-3, 3)
+                                                val updated = layer.copy(octaveOffset = nextOct, enabled = true)
+                                                layers[idx] = updated
+                                                onLayerChanged(updated)
+                                                persistNow()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) { Text("-1", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+
+                                    Text(
+                                        text = "OCT ${if (layer.octaveOffset >= 0) "+${layer.octaveOffset}" else "${layer.octaveOffset}"}",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB0BEC5)
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .background(Color(0xFF1D2635), RoundedCornerShape(6.dp))
+                                            .border(0.6.dp, Color(0xFF334155), RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                val nextOct = (layer.octaveOffset + 1).coerceIn(-3, 3)
+                                                val updated = layer.copy(octaveOffset = nextOct, enabled = true)
+                                                layers[idx] = updated
+                                                onLayerChanged(updated)
+                                                persistNow()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) { Text("+1", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                                }
                             }
                         }
                     }
@@ -2403,17 +2996,21 @@ fun TmTimbresApp(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
                             val q = Uri.encode(searchQuery.ifBlank { "cifra teclado" })
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q"))
-                            context.startActivity(intent)
+                            activeWebUrl = "https://www.google.com/search?q=$q"
+                            webAddressInput = activeWebUrl
+                            studySubMode = 0
+                            selectedTab = 2
                             activeDialog = null
-                        }) { Text("Web") }
+                        }) { Text("Web no App") }
 
                         TextButton(onClick = {
                             val q = Uri.encode(searchQuery.ifBlank { "tutorial teclado" })
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q"))
-                            context.startActivity(intent)
+                            activeYtUrl = "https://m.youtube.com/results?search_query=$q"
+                            ytSearchInput = searchQuery
+                            studySubMode = 1
+                            selectedTab = 2
                             activeDialog = null
-                        }) { Text("YouTube") }
+                        }) { Text("YouTube no App") }
                     }
                 }
             )
