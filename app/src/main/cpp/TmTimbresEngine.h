@@ -60,6 +60,9 @@ public:
 
     bool startAudio();
     void stopAudio();
+    bool setAudioOutputConfig(int32_t deviceId, int32_t bufferBursts);
+    int32_t getCurrentSampleRate() const { return sampleRate_; }
+    float getEstimatedLatencyMs() const;
 
     bool loadSoundFontFromPath(const std::string& path);
     bool loadLayerSoundFontFromPath(int layerIndex, const std::string& path);
@@ -100,6 +103,8 @@ private:
     float lastLayerVelocity_[kMaxLayers][128]{};
     float masterGain_ = 1.0f;
     int sampleRate_ = 48000;
+    int32_t targetDeviceId_ = 0;
+    int32_t bufferBursts_ = 2;
 
     void processCommandsOnAudioThread();
     void applyLayerConfigOnAudioThread(const LayerParams& params);
