@@ -6,6 +6,7 @@
 package com.tmtimbres.app
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -196,6 +197,7 @@ class MainActivity : ComponentActivity() {
     private val openedMidiDevices = mutableMapOf<Int, MidiDevice>()
     private var onIncomingMidiCode: ((code: String, ccValue: Int) -> Unit)? = null
     private var onMidiDeviceDetectedCallback: ((MidiDeviceEntry) -> Unit)? = null
+    private var onMidiDeviceDisconnectedCallback: ((String) -> Unit)? = null
 
     private var audioManager: AudioManager? = null
     private val availableAudioDevices = mutableStateListOf<AudioDeviceEntry>()
@@ -213,6 +215,8 @@ class MainActivity : ComponentActivity() {
         private const val KEY_MIDI_MAP = "midi_control_map_v1"
         private const val KEY_MIDI_PROFILES = "midi_controller_profiles_v1"
         private const val KEY_ACTIVE_MIDI_PROFILE = "active_midi_profile_name_v1"
+        private const val KEY_SCENE_PRESETS = "sound_scene_presets_v1"
+        private const val KEY_ACTIVE_SCENE = "active_sound_scene_v1"
         private const val KEY_SELECTED_AUDIO_ID = "selected_audio_device_id"
         private const val KEY_CONCURRENT_AUDIO = "concurrent_audio_mode"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key_v1"
@@ -241,6 +245,11 @@ class MainActivity : ComponentActivity() {
         }
         val item = clipboard.primaryClip?.getItemAt(0) ?: return ""
         return item.coerceToText(this)?.toString()?.trim().orEmpty()
+    }
+
+    private fun writeClipboardText(label: String, text: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
     private fun hideSystemBarsImmersive() {
@@ -302,6 +311,9 @@ class MainActivity : ComponentActivity() {
             ?: savedProfiles.keys.firstOrNull()
             ?: "Controlador Padrão"
 
+        val savedScenes = loadScenesFromPrefs(prefs)
+        val savedActiveScene = prefs.getString(KEY_ACTIVE_SCENE, "Cena Padrão") ?: "Cena Padrão"
+
         val activeProfileMap = savedProfiles[savedActiveProfile] ?: legacyMidiMap
 
         nativeSetMasterGain(savedMasterVol)
@@ -329,11 +341,14 @@ class MainActivity : ComponentActivity() {
                 initialMidiMap = activeProfileMap,
                 initialMidiProfiles = savedProfiles,
                 initialActiveProfileName = savedActiveProfile,
+                initialScenes = savedScenes,
+                initialActiveSceneName = savedActiveScene,
                 initialSelectedAudioId = savedAudioId,
                 initialConcurrentAudio = concurrentMode,
                 initialGeminiApiKey = savedApiKey,
                 initialOrientationMode = savedOrientation,
                 onPasteClipboard = { readClipboardText() },
+                onCopyClipboard = { label, text -> writeClipboardText(label, text) },
                 onSelectOrientationMode = { mode ->
                     prefs.edit().putString(KEY_ORIENTATION_MODE, mode).apply()
                     applyScreenOrientation(mode)
@@ -348,6 +363,7 @@ class MainActivity : ComponentActivity() {
                     setMidiDeviceEnabled(entry, enable)
                 },
                 onRegisterMidiDetected = { cb -> onMidiDeviceDetectedCallback = cb },
+                onRegisterMidiDisconnected = { cb -> onMidiDeviceDisconnectedCallback = cb },
                 onRefreshAudioDevices = { refreshAudioDevices() },
                 onSelectAudioDevice = { devId, concurrent ->
                     prefs.edit()
@@ -376,14 +392,37 @@ class MainActivity : ComponentActivity() {
                         layer.volume01
                     )
                 },
-                onSaveAllConfig = { layersList, masterVol, octave, midiMap, profiles, activeProfile ->
+                onApplyFullLayers = { newLayers ->
+                    newLayers.forEach { layer ->
+                        if (layer.sfPath.isNotBlank() && File(layer.sfPath).exists()) {
+                            nativeLoadLayerSoundFont(layer.index, layer.sfPath)
+                        }
+                        nativeSetLayerConfig(
+                            layer.index,
+                            layer.enabled,
+                            layer.presetIndex.coerceAtLeast(0),
+                            layer.minKey,
+                            layer.maxKey,
+                            layer.octaveOffset,
+                            layer.volume01
+                        )
+                    }
+                },
+                onSaveAllConfig = { layersList, masterVol, octave, midiMap, profiles, activeProfile, scenesMap, activeScene ->
                     saveLayersToPrefs(prefs, layersList)
                     saveMidiMapToPrefs(prefs, midiMap)
                     saveMidiProfilesToPrefs(prefs, profiles, activeProfile)
+                    saveScenesToPrefs(prefs, scenesMap, activeScene)
                     prefs.edit()
                         .putFloat(KEY_MASTER_VOL, masterVol)
                         .putInt(KEY_BASE_OCTAVE, octave)
                         .apply()
+                },
+                onExportBackupJson = { profiles, activeProfile, scenesMap, activeScene ->
+                    buildBackupJson(profiles, activeProfile, scenesMap, activeScene)
+                },
+                onImportBackupJson = { jsonStr ->
+                    parseBackupJson(jsonStr)
                 },
                 onNoteOn = { key, vel -> nativeNoteOn(key, vel) },
                 onNoteOff = { key -> nativeNoteOff(key) },
@@ -462,6 +501,155 @@ class MainActivity : ComponentActivity() {
             .putString(KEY_MIDI_PROFILES, obj.toString())
             .putString(KEY_ACTIVE_MIDI_PROFILE, activeProfileName)
             .apply()
+    }
+
+    private fun serializeLayersList(layersList: List<LayerUiState>): String {
+        return layersList.joinToString("|") { l ->
+            val en = if (l.enabled) 1 else 0
+            listOf(
+                l.index,
+                en,
+                l.sfPath.replace("|", "").replace("~~", ""),
+                l.sfLabel.replace("|", "").replace("~~", ""),
+                l.presetIndex,
+                l.presetName.replace("|", "").replace("~~", ""),
+                l.minKey,
+                l.maxKey,
+                l.octaveOffset,
+                l.volume01
+            ).joinToString("~~")
+        }
+    }
+
+    private fun deserializeLayersList(raw: String?): List<LayerUiState> {
+        val baseList = MutableList(12) { idx ->
+            LayerUiState(
+                index = idx,
+                enabled = false,
+                sfPath = "",
+                sfLabel = "",
+                presetIndex = -1,
+                presetName = "",
+                minKey = 0,
+                maxKey = 127,
+                octaveOffset = 0,
+                volume01 = 1.0f
+            )
+        }
+        if (raw.isNullOrBlank()) return baseList
+
+        raw.split("|").forEach { entry ->
+            val parts = entry.split("~~")
+            if (parts.size >= 9) {
+                val idx = parts[0].toIntOrNull() ?: return@forEach
+                if (idx in 0 until 12) {
+                    val pIdx = parts[4].toIntOrNull() ?: -1
+                    baseList[idx] = LayerUiState(
+                        index = idx,
+                        enabled = parts[1] == "1",
+                        sfPath = parts[2],
+                        sfLabel = parts[3],
+                        presetIndex = if (pIdx >= 0) pIdx else -1,
+                        presetName = parts[5],
+                        minKey = (parts[6].toIntOrNull() ?: 0).coerceIn(0, 127),
+                        maxKey = (parts[7].toIntOrNull() ?: 127).coerceIn(0, 127),
+                        octaveOffset = (parts[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
+                        volume01 = (parts.getOrNull(9)?.toFloatOrNull() ?: 1.0f).coerceIn(0f, 1f)
+                    )
+                }
+            }
+        }
+        return baseList
+    }
+
+    private fun loadScenesFromPrefs(prefs: android.content.SharedPreferences): MutableMap<String, List<LayerUiState>> {
+        val scenes = mutableMapOf<String, List<LayerUiState>>()
+        val raw = prefs.getString(KEY_SCENE_PRESETS, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val obj = JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val sceneName = keys.next().trim()
+                    if (sceneName.isNotBlank()) {
+                        scenes[sceneName] = deserializeLayersList(obj.optString(sceneName, ""))
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return scenes
+    }
+
+    private fun saveScenesToPrefs(
+        prefs: android.content.SharedPreferences,
+        scenes: Map<String, List<LayerUiState>>,
+        activeSceneName: String
+    ) {
+        val obj = JSONObject()
+        scenes.forEach { (name, list) ->
+            obj.put(name, serializeLayersList(list))
+        }
+        prefs.edit()
+            .putString(KEY_SCENE_PRESETS, obj.toString())
+            .putString(KEY_ACTIVE_SCENE, activeSceneName)
+            .apply()
+    }
+
+    private fun buildBackupJson(
+        profiles: Map<String, Map<String, String>>,
+        activeProfile: String,
+        scenes: Map<String, List<LayerUiState>>,
+        activeScene: String
+    ): String {
+        val root = JSONObject()
+        root.put("version", 1)
+        root.put("activeProfile", activeProfile)
+        root.put("activeScene", activeScene)
+
+        val profilesObj = JSONObject()
+        profiles.forEach { (k, v) -> profilesObj.put(k, serializeMap(v)) }
+        root.put("midiProfiles", profilesObj)
+
+        val scenesObj = JSONObject()
+        scenes.forEach { (k, v) -> scenesObj.put(k, serializeLayersList(v)) }
+        root.put("scenes", scenesObj)
+        return root.toString()
+    }
+
+    private fun parseBackupJson(
+        rawJson: String
+    ): Triple>, Map<String, List<LayerUiState>>, Pair<String, String>>? {
+        return try {
+            val root = JSONObject(rawJson.trim())
+            val profiles = mutableMapOf<String, MutableMap<String, String>>()
+            val profilesObj = root.optJSONObject("midiProfiles")
+            if (profilesObj != null) {
+                val keys = profilesObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    if (k.isNotBlank()) {
+                        profiles[k] = parseMapString(profilesObj.optString(k, ""))
+                    }
+                }
+            }
+            val scenes = mutableMapOf<String, List<LayerUiState>>()
+            val scenesObj = root.optJSONObject("scenes")
+            if (scenesObj != null) {
+                val keys = scenesObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    if (k.isNotBlank()) {
+                        scenes[k] = deserializeLayersList(scenesObj.optString(k, ""))
+                    }
+                }
+            }
+            val activeProf = root.optString("activeProfile", "")
+            val activeScn = root.optString("activeScene", "")
+            Triple(profiles, scenes, activeProf to activeScn)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun requestSharedAudioFocus(concurrent: Boolean) {
@@ -627,67 +815,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadLayersFromPrefs(prefs: android.content.SharedPreferences): List<LayerUiState> {
-        val raw = prefs.getString(KEY_LAYERS_STATE, null)
-        val baseList = MutableList(12) { idx ->
-            LayerUiState(
-                index = idx,
-                enabled = false,
-                sfPath = "",
-                sfLabel = "",
-                presetIndex = -1,
-                presetName = "",
-                minKey = 0,
-                maxKey = 127,
-                octaveOffset = 0,
-                volume01 = 1.0f
-            )
-        }
-        if (raw.isNullOrBlank()) return baseList
-
-        raw.split("|").forEach { entry ->
-            val parts = entry.split("~~")
-            if (parts.size >= 9) {
-                val idx = parts[0].toIntOrNull() ?: return@forEach
-                if (idx in 0 until 12) {
-                    val pIdx = parts[4].toIntOrNull() ?: -1
-                    baseList[idx] = LayerUiState(
-                        index = idx,
-                        enabled = parts[1] == "1",
-                        sfPath = parts[2],
-                        sfLabel = parts[3],
-                        presetIndex = if (pIdx >= 0) pIdx else -1,
-                        presetName = parts[5],
-                        minKey = (parts[6].toIntOrNull() ?: 0).coerceIn(0, 127),
-                        maxKey = (parts[7].toIntOrNull() ?: 127).coerceIn(0, 127),
-                        octaveOffset = (parts[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
-                        volume01 = (parts.getOrNull(9)?.toFloatOrNull() ?: 1.0f).coerceIn(0f, 1f)
-                    )
-                }
-            }
-        }
-        return baseList
+        return deserializeLayersList(prefs.getString(KEY_LAYERS_STATE, null))
     }
 
     private fun saveLayersToPrefs(
         prefs: android.content.SharedPreferences,
         layersList: List<LayerUiState>
     ) {
-        val serialized = layersList.joinToString("|") { l ->
-            val en = if (l.enabled) 1 else 0
-            listOf(
-                l.index,
-                en,
-                l.sfPath.replace("|", "").replace("~~", ""),
-                l.sfLabel.replace("|", "").replace("~~", ""),
-                l.presetIndex,
-                l.presetName.replace("|", "").replace("~~", ""),
-                l.minKey,
-                l.maxKey,
-                l.octaveOffset,
-                l.volume01
-            ).joinToString("~~")
-        }
-        prefs.edit().putString(KEY_LAYERS_STATE, serialized).apply()
+        prefs.edit().putString(KEY_LAYERS_STATE, serializeLayersList(layersList)).apply()
     }
 
     private fun makeMidiEntry(info: MidiDeviceInfo): MidiDeviceEntry {
@@ -712,12 +847,18 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onDeviceRemoved(device: MidiDeviceInfo) {
+                val removedName = device.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
+                    ?: "Dispositivo MIDI #${device.id}"
                 mainHandler.post {
+                    val wasActive = activeMidiDeviceIds.contains(device.id)
                     activeMidiDeviceIds.remove(device.id)
                     openedMidiDevices.remove(device.id)?.close()
                     availableMidiDevices.removeAll { it.id == device.id }
                     nativeSetSustain(false)
                     nativeAllNotesOff()
+                    if (wasActive) {
+                        onMidiDeviceDisconnectedCallback?.invoke(removedName)
+                    }
                 }
             }
         }
@@ -1093,11 +1234,14 @@ fun TmTimbresApp(
     initialMidiMap: Map<String, String>,
     initialMidiProfiles: Map<String, Map<String, String>>,
     initialActiveProfileName: String,
+    initialScenes: Map<String, List<LayerUiState>>,
+    initialActiveSceneName: String,
     initialSelectedAudioId: Int,
     initialConcurrentAudio: Boolean,
     initialGeminiApiKey: String,
     initialOrientationMode: String,
     onPasteClipboard: () -> String,
+    onCopyClipboard: (String, String) -> Unit,
     onSelectOrientationMode: (String) -> Unit,
     onSaveGeminiApiKey: (String) -> Unit,
     midiDevices: List<MidiDeviceEntry>,
@@ -1105,6 +1249,7 @@ fun TmTimbresApp(
     audioDevices: List<AudioDeviceEntry>,
     onToggleMidiDevice: (MidiDeviceEntry, Boolean) -> Unit,
     onRegisterMidiDetected: (((MidiDeviceEntry) -> Unit)?) -> Unit,
+    onRegisterMidiDisconnected: (((String) -> Unit)?) -> Unit,
     onRefreshAudioDevices: () -> Unit,
     onSelectAudioDevice: (Int, Boolean) -> Unit,
     onListSavedSoundFonts: () -> List<SavedSfItem>,
@@ -1113,14 +1258,24 @@ fun TmTimbresApp(
     onRefreshMidi: () -> Unit,
     onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
     onLayerChanged: (LayerUiState) -> Unit,
+    onApplyFullLayers: (List<LayerUiState>) -> Unit,
     onSaveAllConfig: (
         List<LayerUiState>,
         Float,
         Int,
         Map<String, String>,
         Map<String, Map<String, String>>,
+        String,
+        Map<String, List<LayerUiState>>,
         String
     ) -> Unit,
+    onExportBackupJson: (
+        Map<String, Map<String, String>>,
+        String,
+        Map<String, List<LayerUiState>>,
+        String
+    ) -> String,
+    onImportBackupJson: (String) -> Triple>, Map<String, List<LayerUiState>>, Pair<String, String>>?,
     onNoteOn: (Int, Float) -> Unit,
     onNoteOff: (Int) -> Unit,
     onPitchBend: (Int) -> Unit,
@@ -1146,6 +1301,7 @@ fun TmTimbresApp(
     var selectedAudioId by remember { mutableIntStateOf(initialSelectedAudioId) }
     var concurrentAudio by remember { mutableStateOf(initialConcurrentAudio) }
     var pendingConfirmMidi by remember { mutableStateOf<MidiDeviceEntry?>(null) }
+    var midiDisconnectBanner by remember { mutableStateOf<String?>(null) }
 
     var gospelRhythm by rememberSaveable { mutableStateOf(GospelRhythm.ADORA_4_4) }
     var gospelPlaying by remember { mutableStateOf(false) }
@@ -1183,7 +1339,19 @@ fun TmTimbresApp(
         }
     }
 
+    var activeSceneName by remember { mutableStateOf(initialActiveSceneName) }
+    val soundScenes = remember {
+        mutableStateMapOf<String, List<LayerUiState>>().apply {
+            putAll(initialScenes)
+            if (isEmpty()) {
+                put("Cena Padrão", initialLayers.take(12))
+            }
+        }
+    }
+
     var newProfileNameInput by remember { mutableStateOf("") }
+    var newSceneNameInput by remember { mutableStateOf("") }
+    var backupTextInput by remember { mutableStateOf("") }
 
     fun syncCurrentMapToProfile(profileName: String = activeMidiProfile) {
         midiProfiles[profileName] = midiMap.toMutableMap()
@@ -1484,10 +1652,15 @@ fun TmTimbresApp(
 
     DisposableEffect(Unit) {
         onRegisterMidiDetected { detected ->
+            midiDisconnectBanner = null
             pendingConfirmMidi = detected
+        }
+        onRegisterMidiDisconnected { removedName ->
+            midiDisconnectBanner = "MIDI desconectado: $removedName — notas e sustain cortados"
         }
         onDispose {
             onRegisterMidiDetected(null)
+            onRegisterMidiDisconnected(null)
             dawHandler.removeCallbacksAndMessages(null)
             rhythmHandler.removeCallbacksAndMessages(null)
             stemPlayers.values.forEach {
@@ -1524,8 +1697,24 @@ fun TmTimbresApp(
             baseOctave,
             midiMap.toMap(),
             midiProfiles.mapValues { it.value.toMap() },
-            activeMidiProfile
+            activeMidiProfile,
+            soundScenes.toMap(),
+            activeSceneName
         )
+    }
+
+    fun applyScenePreset(sceneName: String) {
+        val sceneLayers = soundScenes[sceneName] ?: return
+        activeSceneName = sceneName
+        layers.clear()
+        layers.addAll(sceneLayers.take(12))
+        while (layers.size < 12) {
+            layers.add(LayerUiState(index = layers.size, enabled = false, presetIndex = -1))
+        }
+        onAllNotesOff()
+        onApplyFullLayers(layers.toList())
+        persistNow()
+        Toast.makeText(context, "Cena carregada: $sceneName", Toast.LENGTH_SHORT).show()
     }
 
     fun applyMasterVolume(vol: Float, isMute: Boolean) {
@@ -1787,18 +1976,41 @@ fun TmTimbresApp(
                     Text(nextOrientationLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
 
-                Text(
-                    text = "MIDI: ${activeMidiIds.size}/${midiDevices.size} • $activeMidiProfile",
-                    color = Color(0xFFB0BEC5),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 11.sp
-                )
+                FilledTonalButton(
+                    onClick = {
+                        onRefreshMidi()
+                        activeDialog = "midi_config"
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = "Perfil: $activeMidiProfile (${activeMidiIds.size}/${midiDevices.size})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = { activeDialog = "scenes_dialog" },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = "Cena: $activeSceneName",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
 
                 FilledTonalButton(
                     onClick = {
                         persistNow()
-                        Toast.makeText(context, "Perfil \"$activeMidiProfile\" salvo!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Perfil \"$activeMidiProfile\" e cena \"$activeSceneName\" salvos!", Toast.LENGTH_SHORT).show()
                     },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.height(28.dp)
@@ -1832,17 +2044,6 @@ fun TmTimbresApp(
                 }
 
                 FilledTonalButton(
-                    onClick = {
-                        onRefreshMidi()
-                        activeDialog = "midi_config"
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Text("MIDI", fontSize = 11.sp)
-                }
-
-                FilledTonalButton(
                     onClick = { activeDialog = "chords" },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.height(28.dp)
@@ -1855,6 +2056,33 @@ fun TmTimbresApp(
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(Icons.Default.Search, contentDescription = "Pesquisar", modifier = Modifier.size(16.dp))
+                }
+            }
+
+            if (midiDisconnectBanner != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF3B1518), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFEF5350), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = midiDisconnectBanner!!,
+                        color = Color(0xFFFFCDD2),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { midiDisconnectBanner = null },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(24.dp)
+                    ) {
+                        Text("OK", fontSize = 10.sp, color = Color.White)
+                    }
                 }
             }
 
@@ -3061,6 +3289,7 @@ fun TmTimbresApp(
                 },
                 confirmButton = {
                     Button(onClick = {
+                        midiDisconnectBanner = null
                         onToggleMidiDevice(detected, true)
                         switchToMidiProfile(detected.name, copyFromCurrentIfNew = false)
                         persistNow()
@@ -3077,6 +3306,127 @@ fun TmTimbresApp(
                         onToggleMidiDevice(detected, false)
                         pendingConfirmMidi = null
                     }) { Text("Ignorar") }
+                }
+            )
+        }
+
+        if (activeDialog == "scenes_dialog") {
+            val sceneNames = soundScenes.keys.toList().sorted()
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                title = { Text("Cenas / Presets dos 12 Slots") },
+                text = {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            Text(
+                                text = "Cena ativa: $activeSceneName",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = Color(0xFFFFCA28)
+                            )
+                            Text(
+                                text = "Salve combinações prontas dos 12 slots (timbres, volumes e oitavas) para alternar entre músicas.",
+                                fontSize = 11.sp,
+                                color = Color(0xFFB0BEC5)
+                            )
+                        }
+
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = newSceneNameInput,
+                                    onValueChange = { newSceneNameInput = it },
+                                    singleLine = true,
+                                    label = { Text("Ex: Adoração Pad+Piano") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        val name = newSceneNameInput.trim()
+                                        if (name.isNotBlank()) {
+                                            soundScenes[name] = layers.toList()
+                                            activeSceneName = name
+                                            newSceneNameInput = ""
+                                            persistNow()
+                                            Toast.makeText(context, "Cena salva: $name", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                ) {
+                                    Text("Salvar", fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        item {
+                            OutlinedButton(
+                                onClick = {
+                                    soundScenes[activeSceneName] = layers.toList()
+                                    persistNow()
+                                    Toast.makeText(context, "Cena \"$activeSceneName\" atualizada!", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Atualizar cena atual ($activeSceneName)", fontSize = 11.sp)
+                            }
+                        }
+
+                        items(sceneNames) { sName ->
+                            val isCurrent = sName == activeSceneName
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isCurrent) Color(0xFF1F2A3A) else Color(0xFF12161F),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .border(
+                                        width = if (isCurrent) 1.dp else 0.5.dp,
+                                        color = if (isCurrent) Color(0xFFFFB300) else Color(0xFF263040),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable {
+                                        applyScenePreset(sName)
+                                        activeDialog = null
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = sName,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = if (isCurrent) Color(0xFFFFCA28) else Color.White,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (soundScenes.size > 1) {
+                                    TextButton(
+                                        onClick = {
+                                            soundScenes.remove(sName)
+                                            if (activeSceneName == sName) {
+                                                activeSceneName = soundScenes.keys.firstOrNull() ?: "Cena Padrão"
+                                            }
+                                            persistNow()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(24.dp)
+                                    ) {
+                                        Text("Excluir", fontSize = 10.sp, color = Color(0xFFEF5350))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = null }) { Text("Fechar") }
                 }
             )
         }
@@ -3121,29 +3471,47 @@ fun TmTimbresApp(
                             label = { Text("Número CC (0-127)") },
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    executeControlAction(targetId, 127)
+                                    Toast.makeText(context, "Teste executado: $learningControlLabel", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Testar Ação", fontSize = 11.sp)
+                            }
+                            if (midiMap.containsKey(targetId)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        midiMap.remove(targetId)
+                                        persistNow()
+                                        Toast.makeText(context, "Mapeamento removido!", Toast.LENGTH_SHORT).show()
+                                        activeDialog = null
+                                        learningControlId = null
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Limpar CC", fontSize = 11.sp, color = Color(0xFFEF5350))
+                                }
+                            }
+                        }
                     }
                 },
                 confirmButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (midiMap.containsKey(targetId)) {
-                            TextButton(onClick = {
-                                midiMap.remove(targetId)
-                                persistNow()
-                                activeDialog = null
-                                learningControlId = null
-                            }) { Text("Remover") }
+                    Button(onClick = {
+                        val ccNum = manualCcInput.toIntOrNull()?.coerceIn(0, 127)
+                        if (ccNum != null) {
+                            midiMap[targetId] = "CC:$ccNum"
+                            persistNow()
+                            Toast.makeText(context, "[$activeMidiProfile] $learningControlLabel -> CC:$ccNum", Toast.LENGTH_SHORT).show()
                         }
-                        Button(onClick = {
-                            val ccNum = manualCcInput.toIntOrNull()?.coerceIn(0, 127)
-                            if (ccNum != null) {
-                                midiMap[targetId] = "CC:$ccNum"
-                                persistNow()
-                                Toast.makeText(context, "[$activeMidiProfile] $learningControlLabel -> CC:$ccNum", Toast.LENGTH_SHORT).show()
-                            }
-                            activeDialog = null
-                            learningControlId = null
-                        }) { Text("Guardar CC") }
-                    }
+                        activeDialog = null
+                        learningControlId = null
+                    }) { Text("Guardar CC") }
                 },
                 dismissButton = {
                     TextButton(onClick = {
@@ -3516,7 +3884,7 @@ fun TmTimbresApp(
                 title = { Text("Controladores MIDI e Perfis") },
                 text = {
                     LazyColumn(
-                        modifier = Modifier.heightIn(max = 390.dp),
+                        modifier = Modifier.heightIn(max = 410.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item {
@@ -3610,6 +3978,7 @@ fun TmTimbresApp(
                                             val nextChecked = !isChecked
                                             onToggleMidiDevice(dev, nextChecked)
                                             if (nextChecked) {
+                                                midiDisconnectBanner = null
                                                 switchToMidiProfile(dev.name, copyFromCurrentIfNew = false)
                                                 persistNow()
                                             }
@@ -3636,6 +4005,7 @@ fun TmTimbresApp(
                                         onCheckedChange = { checked ->
                                             onToggleMidiDevice(dev, checked)
                                             if (checked) {
+                                                midiDisconnectBanner = null
                                                 switchToMidiProfile(dev.name, copyFromCurrentIfNew = false)
                                                 persistNow()
                                             }
@@ -3682,6 +4052,16 @@ fun TmTimbresApp(
                                     text = "Mapeados em \"$activeMidiProfile\": ${midiMap.entries.joinToString(", ") { "${it.key}=${it.value}" }}",
                                     fontSize = 11.sp
                                 )
+                                OutlinedButton(
+                                    onClick = {
+                                        midiMap.clear()
+                                        persistNow()
+                                        Toast.makeText(context, "Mapeamentos de \"$activeMidiProfile\" limpos!", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Limpar todos os CCs deste perfil", fontSize = 11.sp, color = Color(0xFFEF5350))
+                                }
                             }
                         }
 
@@ -3694,14 +4074,107 @@ fun TmTimbresApp(
                                     onClick = { onRefreshMidi() },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Atualizar MIDI")
+                                    Text("Atualizar MIDI", fontSize = 11.sp)
                                 }
-                                Button(
-                                    onClick = { executeControlAction("panic") },
+                                OutlinedButton(
+                                    onClick = {
+                                        syncCurrentMapToProfile(activeMidiProfile)
+                                        backupTextInput = onExportBackupJson(
+                                            midiProfiles.mapValues { it.value.toMap() },
+                                            activeMidiProfile,
+                                            soundScenes.toMap(),
+                                            activeSceneName
+                                        )
+                                        activeDialog = "backup_dialog"
+                                    },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Panic MIDI")
+                                    Text("Backup / Importar", fontSize = 11.sp)
                                 }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = null }) { Text("Fechar") }
+                }
+            )
+        }
+
+        if (activeDialog == "backup_dialog") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                title = { Text("Exportar / Importar Perfis e Cenas") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Copie este código para guardar todos os perfis MIDI e cenas, ou cole um backup de outro aparelho:",
+                            fontSize = 11.sp,
+                            color = Color(0xFFB0BEC5)
+                        )
+                        OutlinedTextField(
+                            value = backupTextInput,
+                            onValueChange = { backupTextInput = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp),
+                            placeholder = { Text("Cole aqui o JSON de backup...") }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    onCopyClipboard("TM Timbres Backup", backupTextInput)
+                                    Toast.makeText(context, "Backup copiado!", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Copiar", fontSize = 11.sp)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    val pasted = onPasteClipboard()
+                                    if (pasted.isNotBlank()) {
+                                        backupTextInput = pasted
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Colar", fontSize = 11.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    val parsed = onImportBackupJson(backupTextInput)
+                                    if (parsed != null) {
+                                        val (impProfiles, impScenes, activeNames) = parsed
+                                        if (impProfiles.isNotEmpty()) {
+                                            midiProfiles.clear()
+                                            impProfiles.forEach { (k, v) -> midiProfiles[k] = v.toMutableMap() }
+                                            val targetProf = activeNames.first.takeIf { it.isNotBlank() && midiProfiles.containsKey(it) }
+                                                ?: midiProfiles.keys.first()
+                                            activeMidiProfile = targetProf
+                                            midiMap.clear()
+                                            midiMap.putAll(midiProfiles[targetProf].orEmpty())
+                                        }
+                                        if (impScenes.isNotEmpty()) {
+                                            soundScenes.clear()
+                                            soundScenes.putAll(impScenes)
+                                            val targetScn = activeNames.second.takeIf { it.isNotBlank() && soundScenes.containsKey(it) }
+                                                ?: soundScenes.keys.first()
+                                            applyScenePreset(targetScn)
+                                        }
+                                        persistNow()
+                                        Toast.makeText(context, "Backup restaurado com sucesso!", Toast.LENGTH_SHORT).show()
+                                        activeDialog = null
+                                    } else {
+                                        Toast.makeText(context, "Texto de backup inválido", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Restaurar", fontSize = 11.sp)
                             }
                         }
                     }
