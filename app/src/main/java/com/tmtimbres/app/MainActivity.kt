@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.midi.MidiDevice
@@ -185,7 +184,6 @@ class MainActivity : ComponentActivity() {
     private var onMidiDeviceDetectedCallback: ((MidiDeviceEntry) -> Unit)? = null
 
     private var audioManager: AudioManager? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
     private val availableAudioDevices = mutableStateListOf<AudioDeviceEntry>()
 
     companion object {
@@ -334,31 +332,12 @@ class MainActivity : ComponentActivity() {
     private fun requestSharedAudioFocus(concurrent: Boolean) {
         val am = audioManager ?: return
         am.mode = AudioManager.MODE_NORMAL
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-            val focusType = if (concurrent) {
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-            } else {
-                AudioManager.AUDIOFOCUS_GAIN
-            }
-            val req = AudioFocusRequest.Builder(focusType)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(true)
-                .setOnAudioFocusChangeListener { }
-                .build()
-            audioFocusRequest = req
-            am.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(
-                null,
-                AudioManager.STREAM_MUSIC,
-                if (concurrent) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK else AudioManager.AUDIOFOCUS_GAIN
-            )
-        }
+        @Suppress("DEPRECATION")
+        am.requestAudioFocus(
+            null,
+            AudioManager.STREAM_MUSIC,
+            if (concurrent) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK else AudioManager.AUDIOFOCUS_GAIN
+        )
     }
 
     private fun refreshAudioDevices() {
@@ -621,14 +600,8 @@ class MainActivity : ComponentActivity() {
         }
         connectedDeviceCallback = callback
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            manager.registerDeviceCallback(MidiManager.TRANSPORT_MIDI_BYTE_STREAM, { cmd ->
-                midiIoHandler.post(cmd)
-            }, callback)
-        } else {
-            @Suppress("DEPRECATION")
-            manager.registerDeviceCallback(callback, midiIoHandler)
-        }
+        @Suppress("DEPRECATION")
+        manager.registerDeviceCallback(callback, midiIoHandler)
         refreshConnectedMidiDevices(notifyNew = false)
     }
 
