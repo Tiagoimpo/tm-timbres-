@@ -26,6 +26,7 @@ struct LayerConfig {
     int maxKey = 127;
     int octaveOffset = 0;
     float volume01 = 1.0f;
+    tsf* sf = nullptr;
 };
 
 enum class AudioCommandType {
@@ -33,6 +34,7 @@ enum class AudioCommandType {
     NoteOff,
     SetPreset,
     SetLayerConfig,
+    SetLayerSoundFont,
     SetPitchBend,
     SetSustain,
     SetMasterGain,
@@ -60,8 +62,11 @@ public:
     void stopAudio();
 
     bool loadSoundFontFromPath(const std::string& path);
+    bool loadLayerSoundFontFromPath(int layerIndex, const std::string& path);
     int getPresetCount() const;
+    int getLayerPresetCount(int layerIndex) const;
     std::string getPresetName(int index) const;
+    std::string getLayerPresetName(int layerIndex, int presetIndex) const;
 
     void noteOn(int key, float velocity);
     void noteOff(int key);
@@ -86,7 +91,9 @@ private:
 
     tsf* audioThreadSf_ = nullptr;
     tsf* pendingDeleteSf_ = nullptr;
+    std::vector<tsf*> pendingDeleteLayerSfs_;
     std::vector<std::string> cachedPresetNames_;
+    std::vector<std::vector<std::string>> cachedLayerPresetNames_{kMaxLayers};
 
     LayerConfig layers_[kMaxLayers]{};
     bool activeLayerNotes_[kMaxLayers][128]{};
