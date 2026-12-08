@@ -20,6 +20,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,8 +37,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -553,6 +556,114 @@ private fun midiToNoteName(midi: Int): String {
     return "$pitch$octave"
 }
 
+@Composable
+private fun VerticalChannelFader(
+    value: Float,
+    active: Boolean,
+    onValueChange: (Float) -> Unit,
+    onDragFinished: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .pointerInput(active) {
+                detectVerticalDragGestures(
+                    onDragEnd = { onDragFinished() },
+                    onDragCancel = { onDragFinished() }
+                ) { change, dragAmount ->
+                    change.consume()
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val delta = -dragAmount / h
+                    onValueChange((value + delta).coerceIn(0f, 1f))
+                }
+            }
+            .clickable {
+                onValueChange(if (value > 0.05f) 0f else 1f)
+                onDragFinished()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val trackHeight = maxHeight
+        val thumbHeight = 16.dp
+        val usableTravel = (trackHeight - thumbHeight).coerceAtLeast(1.dp)
+        val thumbTop = usableTravel * (1f - value.coerceIn(0f, 1f))
+
+        Box(
+            modifier = Modifier
+                .width(5.dp)
+                .fillMaxHeight()
+                .background(Color(0xFF0C1017), RoundedCornerShape(3.dp))
+                .border(0.5.dp, Color(0xFF283447), RoundedCornerShape(3.dp))
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .width(5.dp)
+                .fillMaxHeight(value.coerceIn(0f, 1f))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            if (active) Color(0xFFFFD54F) else Color(0xFF607D8B),
+                            if (active) Color(0xFFFF8F00) else Color(0xFF37474F)
+                        )
+                    ),
+                    RoundedCornerShape(3.dp)
+                )
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = thumbTop)
+                .width(30.dp)
+                .height(thumbHeight)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            if (active) Color(0xFFFFE082) else Color(0xFFCFD8DC),
+                            if (active) Color(0xFFFFA000) else Color(0xFF78909C)
+                        )
+                    ),
+                    RoundedCornerShape(4.dp)
+                )
+                .border(1.dp, Color(0xFF090C10), RoundedCornerShape(4.dp))
+        )
+    }
+}
+
+@Composable
+private fun MiniLevelMeter(
+    level: Float,
+    active: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val clamped = if (active) level.coerceIn(0f, 1f) else 0f
+    val bars = 6
+    val litBars = (clamped * bars).toInt().coerceIn(0, bars)
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        for (i in (bars - 1) downTo 0) {
+            val isLit = i < litBars
+            val color = when {
+                !isLit -> Color(0xFF1D2532)
+                i >= 4 -> Color(0xFFEF5350)
+                i >= 2 -> Color(0xFFFFCA28)
+                else -> Color(0xFF66BB6A)
+            }
+            Box(
+                modifier = Modifier
+                    .width(8.dp)
+                    .height(3.dp)
+                    .background(color, RoundedCornerShape(1.dp))
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TmTimbresApp(
@@ -651,14 +762,20 @@ fun TmTimbresApp(
         }, maxTime + 250L)
     }
 
+    val pressedKeys = remember { mutableStateListOf<Int>() }
+
     fun triggerNoteOn(key: Int, vel: Float) {
-        onNoteOn(key, vel)
+        val clampedVel = vel.coerceIn(0.25f, 1.0f)
+        if (!pressedKeys.contains(key)) {
+            pressedKeys.add(key)
+        }
+        onNoteOn(key, clampedVel)
         if (isRecording) {
             val elapsed = (System.currentTimeMillis() - recordStartMs).coerceAtLeast(0L)
             for (i in dawTracks.indices) {
                 if (dawTracks[i].armed) {
                     dawTracks[i] = dawTracks[i].copy(
-                        events = dawTracks[i].events + RecordedEvent(elapsed, true, key, vel)
+                        events = dawTracks[i].events + RecordedEvent(elapsed, true, key, clampedVel)
                     )
                 }
             }
@@ -666,6 +783,7 @@ fun TmTimbresApp(
     }
 
     fun triggerNoteOff(key: Int) {
+        pressedKeys.remove(key)
         onNoteOff(key)
         if (isRecording) {
             val elapsed = (System.currentTimeMillis() - recordStartMs).coerceAtLeast(0L)
@@ -682,6 +800,7 @@ fun TmTimbresApp(
     DisposableEffect(Unit) {
         onDispose {
             dawHandler.removeCallbacksAndMessages(null)
+            onAllNotesOff()
         }
     }
 
@@ -745,11 +864,13 @@ fun TmTimbresApp(
         }
         when (controlId) {
             "octave_down" -> {
+                pressedKeys.clear()
                 onAllNotesOff()
                 baseOctave = (baseOctave - 1).coerceIn(1, 6)
                 persistNow()
             }
             "octave_up" -> {
+                pressedKeys.clear()
                 onAllNotesOff()
                 baseOctave = (baseOctave + 1).coerceIn(1, 6)
                 persistNow()
@@ -761,9 +882,13 @@ fun TmTimbresApp(
             "mute" -> {
                 muted = !muted
                 onMasterGain(if (muted) 0f else masterVolume)
-                if (muted) onAllNotesOff()
+                if (muted) {
+                    pressedKeys.clear()
+                    onAllNotesOff()
+                }
             }
             "panic" -> {
+                pressedKeys.clear()
                 stopDawPlayback()
                 onAllNotesOff()
             }
@@ -806,8 +931,8 @@ fun TmTimbresApp(
     val darkColorScheme = darkColorScheme(
         primary = Color(0xFFFFB300),
         secondary = Color(0xFF29B6F6),
-        background = Color(0xFF0B0E13),
-        surface = Color(0xFF151A22),
+        background = Color(0xFF090C10),
+        surface = Color(0xFF131821),
         onPrimary = Color.Black,
         onBackground = Color.White,
         onSurface = Color.White
@@ -817,14 +942,19 @@ fun TmTimbresApp(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF0C1016), Color(0xFF07090D))
+                    )
+                )
                 .padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
+                    .background(Color(0xFF141A24), RoundedCornerShape(10.dp))
+                    .border(1.dp, Color(0xFF242E3E), RoundedCornerShape(10.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -872,7 +1002,7 @@ fun TmTimbresApp(
                     modifier = Modifier
                         .height(28.dp)
                         .background(
-                            if (muted) Color(0xFFB71C1C) else Color(0xFF233044),
+                            if (muted) Color(0xFFB71C1C) else Color(0xFF222E42),
                             RoundedCornerShape(8.dp)
                         )
                         .combinedClickable(
@@ -917,10 +1047,346 @@ fun TmTimbresApp(
                 }
             }
 
-            if (selectedTab == 0) {
+            if (selectedTab == 1) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(Color(0xFF141A24), RoundedCornerShape(10.dp))
+                        .border(1.dp, Color(0xFF242E3E), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            if (!isRecording) {
+                                stopDawPlayback()
+                                recordStartMs = System.currentTimeMillis()
+                                isRecording = true
+                                Toast.makeText(context, "A gravar nas pistas armadas...", Toast.LENGTH_SHORT).show()
+                            } else {
+                                isRecording = false
+                                onAllNotesOff()
+                                Toast.makeText(context, "Gravação pausada", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isRecording) Color(0xFFD32F2F) else Color(0xFF283548),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text(if (isRecording) "A GRAVAR" else "REC", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+
+                    Button(
+                        onClick = {
+                            if (isPlayingDaw) {
+                                stopDawPlayback()
+                            } else {
+                                isRecording = false
+                                startDawPlayback()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isPlayingDaw) Color(0xFFFFB300) else Color(0xFF2E7D32),
+                            contentColor = if (isPlayingDaw) Color.Black else Color.White
+                        ),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text(if (isPlayingDaw) "PARAR" else "PLAY", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            stopDawPlayback()
+                            isRecording = false
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text("STOP", fontSize = 11.sp)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        dawTracks.forEachIndexed { tIdx, track ->
+                            Row(
+                                modifier = Modifier
+                                    .background(Color(0xFF0E131B), RoundedCornerShape(8.dp))
+                                    .border(
+                                        width = if (track.armed) 1.5.dp else 1.dp,
+                                        color = if (track.armed) Color(0xFFEF5350) else Color(0xFF242E3E),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(track.name, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("${track.events.size / 2}n", fontSize = 10.sp, color = Color(0xFF90A4AE))
+                                Box(
+                                    modifier = Modifier
+                                        .clickable { dawTracks[tIdx] = track.copy(armed = !track.armed) }
+                                        .background(
+                                            if (track.armed) Color(0xFF8E2424) else Color(0xFF1E2736),
+                                            RoundedCornerShape(4.dp)
+                                        )
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                ) { Text("ARM", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                                Box(
+                                    modifier = Modifier
+                                        .clickable {
+                                            val nextMute = !track.muted
+                                            dawTracks[tIdx] = track.copy(muted = nextMute)
+                                            if (nextMute) onAllNotesOff()
+                                        }
+                                        .background(
+                                            if (track.muted) Color(0xFF455A64) else Color(0xFF1E2736),
+                                            RoundedCornerShape(4.dp)
+                                        )
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                ) { Text(if (track.muted) "MUD" else "SOM", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val startMidi = (baseOctave + 1) * 12
+            val miniWhiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11)
+            val miniBlackSpecs = listOf(
+                0 to 1,
+                1 to 3,
+                3 to 6,
+                4 to 8,
+                5 to 10
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(126.dp)
+                        .fillMaxHeight()
+                        .background(Color(0xFF131821), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF242E3E), RoundedCornerShape(12.dp))
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .background(Color(0xFF222C3D), RoundedCornerShape(7.dp))
+                                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(7.dp))
+                                    .combinedClickable(
+                                        onClick = { executeControlAction("octave_down") },
+                                        onLongClick = { openMidiLearn("octave_down", "Oitava -") }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) { Text("-", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+
+                            Text("OCT: $baseOctave", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .background(Color(0xFF222C3D), RoundedCornerShape(7.dp))
+                                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(7.dp))
+                                    .combinedClickable(
+                                        onClick = { executeControlAction("octave_up") },
+                                        onLongClick = { openMidiLearn("octave_up", "Oitava +") }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) { Text("+", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
+                                .background(
+                                    if (sustainActive) Color(0xFFFFB300) else Color(0xFF1E2634),
+                                    RoundedCornerShape(7.dp)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (sustainActive) Color(0xFFFFE082) else Color(0xFF334155),
+                                    RoundedCornerShape(7.dp)
+                                )
+                                .combinedClickable(
+                                    onClick = { executeControlAction("sustain") },
+                                    onLongClick = { openMidiLearn("sustain", "Sustain") }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "SUSTAIN",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (sustainActive) Color.Black else Color.White
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onPitchBend(4096) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                            ) { Text("PB-", fontSize = 9.sp) }
+                            OutlinedButton(
+                                onClick = { onPitchBend(8192) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                            ) { Text("0", fontSize = 9.sp) }
+                            OutlinedButton(
+                                onClick = { onPitchBend(12288) },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                            ) { Text("PB+", fontSize = 9.sp) }
+                        }
+                    }
+
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(94.dp)
+                            .background(Color(0xFF06080B), RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFF2B3648), RoundedCornerShape(8.dp))
+                            .padding(2.dp)
+                    ) {
+                        val wCount = miniWhiteOffsets.size
+                        val wWidth = maxWidth / wCount
+                        val bWidth = wWidth * 0.62f
+                        val bHeight = maxHeight * 0.58f
+
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            miniWhiteOffsets.forEach { offset ->
+                                val midiNote = (startMidi + offset).coerceIn(0, 127)
+                                val isPressed = pressedKeys.contains(midiNote)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(
+                                            if (isPressed) {
+                                                Brush.verticalGradient(listOf(Color(0xFFFFCA28), Color(0xFFFF8F00)))
+                                            } else {
+                                                Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFDDE3EC)))
+                                            },
+                                            RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                                        )
+                                        .border(
+                                            width = 0.6.dp,
+                                            color = Color(0xFF94A3B8),
+                                            shape = RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                                        )
+                                        .pointerInput(midiNote) {
+                                            detectTapGestures(
+                                                onPress = { pressOffset ->
+                                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                                    val ratio = (pressOffset.y / h).coerceIn(0f, 1f)
+                                                    val vel = 0.42f + (ratio * 0.58f)
+                                                    triggerNoteOn(midiNote, vel)
+                                                    try {
+                                                        tryAwaitRelease()
+                                                    } finally {
+                                                        triggerNoteOff(midiNote)
+                                                    }
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.BottomCenter
+                                ) {
+                                    Text(
+                                        text = midiToNoteName(midiNote),
+                                        color = if (isPressed) Color.Black else Color(0xFF334155),
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(bottom = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        miniBlackSpecs.forEach { (wIdx, bOffset) ->
+                            val midiNote = (startMidi + bOffset).coerceIn(0, 127)
+                            val isPressed = pressedKeys.contains(midiNote)
+                            val leftPos = (wWidth * (wIdx + 1)) - (bWidth / 2f)
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = leftPos, y = 0.dp)
+                                    .width(bWidth)
+                                    .height(bHeight)
+                                    .zIndex(3f)
+                                    .background(
+                                        if (isPressed) {
+                                            Brush.verticalGradient(listOf(Color(0xFFFFA726), Color(0xFFE65100)))
+                                        } else {
+                                            Brush.verticalGradient(listOf(Color(0xFF232A36), Color(0xFF0C0F14)))
+                                        },
+                                        RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
+                                    )
+                                    .border(
+                                        width = 0.6.dp,
+                                        color = if (isPressed) Color(0xFFFFE082) else Color(0xFF374151),
+                                        shape = RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
+                                    )
+                                    .pointerInput(midiNote) {
+                                        detectTapGestures(
+                                            onPress = { pressOffset ->
+                                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                                val ratio = (pressOffset.y / h).coerceIn(0f, 1f)
+                                                val vel = 0.48f + (ratio * 0.52f)
+                                                triggerNoteOn(midiNote, vel)
+                                                try {
+                                                    tryAwaitRelease()
+                                                } finally {
+                                                    triggerNoteOff(midiNote)
+                                                }
+                                            }
+                                        )
+                                    }
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -933,25 +1399,33 @@ fun TmTimbresApp(
                         val controlId = "slot_${idx + 1}_toggle"
                         val mappedMidi = midiMap[controlId]
 
-                        Row(
+                        Column(
                             modifier = Modifier
-                                .width(214.dp)
+                                .width(114.dp)
+                                .fillMaxHeight()
                                 .background(
-                                    if (layer.enabled) Color(0xFF1F2736) else Color(0xFF12161D),
+                                    Brush.verticalGradient(
+                                        if (layer.enabled) {
+                                            listOf(Color(0xFF1A2230), Color(0xFF10151E))
+                                        } else {
+                                            listOf(Color(0xFF12161F), Color(0xFF0B0E14))
+                                        }
+                                    ),
                                     RoundedCornerShape(12.dp)
                                 )
                                 .border(
-                                    width = if (layer.enabled) 2.dp else 1.dp,
-                                    color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF263040),
+                                    width = if (layer.enabled) 1.5.dp else 1.dp,
+                                    color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF232C3B),
                                     shape = RoundedCornerShape(12.dp)
                                 )
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -959,8 +1433,8 @@ fun TmTimbresApp(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Slot ${idx + 1}${if (mappedMidi != null) " [$mappedMidi]" else ""}",
-                                        color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF90A4AE),
+                                        text = "Slot ${idx + 1}${if (mappedMidi != null) " *" else ""}",
+                                        color = if (layer.enabled) Color(0xFFFFCA28) else Color(0xFF90A4AE),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp,
                                         maxLines = 1,
@@ -973,37 +1447,37 @@ fun TmTimbresApp(
                                             configLayerIndex = idx
                                             activeDialog = "slot_config"
                                         },
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.size(22.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Settings,
                                             contentDescription = "Config Timbre",
                                             tint = Color(0xFFB0BEC5),
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     }
+                                }
 
-                                    Box(
-                                        modifier = Modifier
-                                            .height(30.dp)
-                                            .background(
-                                                if (layer.enabled) Color(0xFF2E7D32) else Color(0xFF37474F),
-                                                RoundedCornerShape(8.dp)
-                                            )
-                                            .combinedClickable(
-                                                onClick = { executeControlAction(controlId) },
-                                                onLongClick = { openMidiLearn(controlId, "Slot ${idx + 1} LIGADO/DESLIG.") }
-                                            )
-                                            .padding(horizontal = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (layer.enabled) "LIGADO" else "DESLIG.",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 10.sp
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(24.dp)
+                                        .background(
+                                            if (layer.enabled) Color(0xFF2E7D32) else Color(0xFF26323E),
+                                            RoundedCornerShape(7.dp)
                                         )
-                                    }
+                                        .combinedClickable(
+                                            onClick = { executeControlAction(controlId) },
+                                            onLongClick = { openMidiLearn(controlId, "Slot ${idx + 1} LIGADO/DESLIG.") }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (layer.enabled) "LIGADO" else "DESLIG.",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 10.sp
+                                    )
                                 }
 
                                 OutlinedButton(
@@ -1017,395 +1491,106 @@ fun TmTimbresApp(
                                         }
                                         activeDialog = "pick_layer_preset"
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    shape = RoundedCornerShape(7.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(34.dp)
+                                        .height(28.dp)
                                 ) {
                                     if (layer.presetName.isBlank()) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(2.dp))
                                     }
                                     Text(
                                         text = presetLabel,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
 
-                            Column(
+                            Text(
+                                text = "${(layer.volume01 * 100).toInt()}%",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (layer.enabled) Color(0xFFFFCA28) else Color(0xFF78909C)
+                            )
+
+                            Row(
                                 modifier = Modifier
-                                    .width(44.dp)
-                                    .height(72.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                VerticalChannelFader(
+                                    value = layer.volume01,
+                                    active = layer.enabled,
+                                    onValueChange = { vol ->
+                                        val updated = layer.copy(volume01 = vol, enabled = true)
+                                        layers[idx] = updated
+                                        onLayerChanged(updated)
+                                    },
+                                    onDragFinished = { persistNow() },
+                                    modifier = Modifier
+                                        .width(44.dp)
+                                        .fillMaxHeight()
+                                )
+
+                                Spacer(Modifier.width(4.dp))
+
+                                MiniLevelMeter(
+                                    level = layer.volume01 * (if (pressedKeys.isNotEmpty()) 1f else 0.55f),
+                                    active = layer.enabled,
+                                    modifier = Modifier.height(34.dp)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .background(Color(0xFF1D2635), RoundedCornerShape(6.dp))
+                                        .border(0.6.dp, Color(0xFF334155), RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            val nextOct = (layer.octaveOffset - 1).coerceIn(-3, 3)
+                                            val updated = layer.copy(octaveOffset = nextOct, enabled = true)
+                                            layers[idx] = updated
+                                            onLayerChanged(updated)
+                                            persistNow()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) { Text("-1", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+
                                 Text(
-                                    text = "${(layer.volume01 * 100).toInt()}%",
-                                    fontSize = 10.sp,
+                                    text = "OCT ${if (layer.octaveOffset >= 0) "+${layer.octaveOffset}" else "${layer.octaveOffset}"}",
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFFCA28)
+                                    color = Color(0xFFB0BEC5)
                                 )
 
                                 Box(
                                     modifier = Modifier
-                                        .width(40.dp)
-                                        .height(48.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Slider(
-                                        value = layer.volume01,
-                                        onValueChange = { vol ->
-                                            val updated = layer.copy(volume01 = vol, enabled = true)
+                                        .size(24.dp)
+                                        .background(Color(0xFF1D2635), RoundedCornerShape(6.dp))
+                                        .border(0.6.dp, Color(0xFF334155), RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            val nextOct = (layer.octaveOffset + 1).coerceIn(-3, 3)
+                                            val updated = layer.copy(octaveOffset = nextOct, enabled = true)
                                             layers[idx] = updated
                                             onLayerChanged(updated)
+                                            persistNow()
                                         },
-                                        onValueChangeFinished = { persistNow() },
-                                        modifier = Modifier
-                                            .width(56.dp)
-                                            .graphicsLayer(rotationZ = -90f)
-                                    )
-                                }
-
-                                Text(
-                                    text = "VOL",
-                                    fontSize = 9.sp,
-                                    color = Color(0xFFB0BEC5)
-                                )
+                                    contentAlignment = Alignment.Center
+                                ) { Text("+1", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
                             }
-                        }
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = {
-                                if (!isRecording) {
-                                    stopDawPlayback()
-                                    recordStartMs = System.currentTimeMillis()
-                                    isRecording = true
-                                    Toast.makeText(context, "A gravar nas pistas armadas...", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    isRecording = false
-                                    onAllNotesOff()
-                                    Toast.makeText(context, "Gravação pausada", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isRecording) Color(0xFFD32F2F) else Color(0xFF283548),
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text(if (isRecording) "A GRAVAR (TOCAR)" else "REC", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        }
-
-                        Button(
-                            onClick = {
-                                if (isPlayingDaw) {
-                                    stopDawPlayback()
-                                } else {
-                                    isRecording = false
-                                    startDawPlayback()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isPlayingDaw) Color(0xFFFFB300) else Color(0xFF2E7D32),
-                                contentColor = if (isPlayingDaw) Color.Black else Color.White
-                            ),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text(if (isPlayingDaw) "PARAR" else "PLAY", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                stopDawPlayback()
-                                isRecording = false
-                            },
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text("STOP", fontSize = 11.sp)
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        dawTracks.forEachIndexed { tIdx, track ->
-                            Column(
-                                modifier = Modifier
-                                    .width(175.dp)
-                                    .background(Color(0xFF10151D), RoundedCornerShape(10.dp))
-                                    .border(
-                                        width = if (track.armed) 2.dp else 1.dp,
-                                        color = if (track.armed) Color(0xFFEF5350) else Color(0xFF263040),
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                    .padding(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(track.name, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.White)
-                                    Text("${track.events.size / 2} notas", fontSize = 10.sp, color = Color(0xFF90A4AE))
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    FilterChip(
-                                        selected = track.armed,
-                                        onClick = { dawTracks[tIdx] = track.copy(armed = !track.armed) },
-                                        label = { Text("Armar", fontSize = 10.sp) }
-                                    )
-                                    FilterChip(
-                                        selected = track.muted,
-                                        onClick = {
-                                            val nextMute = !track.muted
-                                            dawTracks[tIdx] = track.copy(muted = nextMute)
-                                            if (nextMute) onAllNotesOff()
-                                        },
-                                        label = { Text(if (track.muted) "Mudo" else "Som", fontSize = 10.sp) }
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = { dawTracks[tIdx] = track.copy(events = emptyList()) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(26.dp)
-                                ) {
-                                    Text("Limpar", fontSize = 10.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(96.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("Oitava: $baseOctave", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .background(Color(0xFF283244), RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = { executeControlAction("octave_down") },
-                                    onLongClick = { openMidiLearn("octave_down", "Oitava -") }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) { Text("-", fontWeight = FontWeight.Bold) }
-
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .background(Color(0xFF283244), RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = { executeControlAction("octave_up") },
-                                    onLongClick = { openMidiLearn("octave_up", "Oitava +") }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) { Text("+", fontWeight = FontWeight.Bold) }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(30.dp)
-                            .background(
-                                if (sustainActive) Color(0xFFFFB300) else Color(0xFF222A38),
-                                RoundedCornerShape(8.dp)
-                            )
-                            .combinedClickable(
-                                onClick = { executeControlAction("sustain") },
-                                onLongClick = { openMidiLearn("sustain", "Sustain") }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Sustain",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (sustainActive) Color.Black else Color.White
-                        )
-                    }
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Geral: ${(masterVolume * 100).toInt()}%", fontSize = 10.sp)
-                        Slider(
-                            value = masterVolume,
-                            onValueChange = {
-                                masterVolume = it
-                                if (!muted) onMasterGain(it)
-                            },
-                            onValueChangeFinished = { persistNow() },
-                            modifier = Modifier.height(22.dp)
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        OutlinedButton(
-                            onClick = { onPitchBend(4096) },
-                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("PB-", fontSize = 10.sp) }
-                        OutlinedButton(
-                            onClick = { onPitchBend(8192) },
-                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("0", fontSize = 10.sp) }
-                        OutlinedButton(
-                            onClick = { onPitchBend(12288) },
-                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("PB+", fontSize = 10.sp) }
-                    }
-                }
-
-                val startMidi = (baseOctave + 1) * 12
-                val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23)
-                val blackSpecs = listOf(
-                    0 to 1,
-                    1 to 3,
-                    3 to 6,
-                    4 to 8,
-                    5 to 10,
-                    7 to 13,
-                    8 to 15,
-                    10 to 18,
-                    11 to 20,
-                    12 to 22
-                )
-                val pressedKeys = remember { mutableStateListOf<Int>() }
-
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF07090C), RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFF222B3A), RoundedCornerShape(12.dp))
-                        .padding(4.dp)
-                ) {
-                    val whiteCount = whiteOffsets.size
-                    val whiteWidth = maxWidth / whiteCount
-                    val blackWidth = whiteWidth * 0.60f
-                    val blackHeight = maxHeight * 0.58f
-
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        whiteOffsets.forEach { offset ->
-                            val midiNote = (startMidi + offset).coerceIn(0, 127)
-                            val isPressed = pressedKeys.contains(midiNote)
-                            val isCNote = (midiNote % 12) == 0
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(
-                                        if (isPressed) Color(0xFFFFC107) else Color(0xFFF3F5F8),
-                                        RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isPressed) Color(0xFFFF8F00) else Color(0xFFCBD5E1),
-                                        shape = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
-                                    )
-                                    .clickable {
-                                        if (isPressed) {
-                                            pressedKeys.remove(midiNote)
-                                            triggerNoteOff(midiNote)
-                                        } else {
-                                            pressedKeys.add(midiNote)
-                                            triggerNoteOn(midiNote, 0.88f)
-                                        }
-                                    },
-                                contentAlignment = Alignment.BottomCenter
-                            ) {
-                                Text(
-                                    text = midiToNoteName(midiNote),
-                                    color = if (isCNote) Color(0xFFB45309) else Color(0xFF334155),
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isCNote) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    modifier = Modifier.padding(bottom = 7.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    blackSpecs.forEach { (wIdx, bOffset) ->
-                        val midiNote = (startMidi + bOffset).coerceIn(0, 127)
-                        val isPressed = pressedKeys.contains(midiNote)
-                        val leftOffset = (whiteWidth * (wIdx + 1)) - (blackWidth / 2f)
-                        Box(
-                            modifier = Modifier
-                                .offset(x = leftOffset, y = 0.dp)
-                                .width(blackWidth)
-                                .height(blackHeight)
-                                .zIndex(3f)
-                                .background(
-                                    if (isPressed) Color(0xFFFF9800) else Color(0xFF141820),
-                                    RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isPressed) Color(0xFFFFE082) else Color(0xFF2D3748),
-                                    shape = RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
-                                )
-                                .clickable {
-                                    if (isPressed) {
-                                        pressedKeys.remove(midiNote)
-                                        triggerNoteOff(midiNote)
-                                    } else {
-                                        pressedKeys.add(midiNote)
-                                        triggerNoteOn(midiNote, 0.90f)
-                                    }
-                                },
-                            contentAlignment = Alignment.BottomCenter
-                        ) {
-                            Text(
-                                text = midiToNoteName(midiNote),
-                                color = if (isPressed) Color.Black else Color(0xFFCBD5E1),
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(bottom = 5.dp)
-                            )
                         }
                     }
                 }
@@ -1699,7 +1884,10 @@ fun TmTimbresApp(
                                 onClick = {
                                     muted = !muted
                                     onMasterGain(if (muted) 0f else masterVolume)
-                                    if (muted) onAllNotesOff()
+                                    if (muted) {
+                                        pressedKeys.clear()
+                                        onAllNotesOff()
+                                    }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -1708,6 +1896,7 @@ fun TmTimbresApp(
 
                             Button(
                                 onClick = {
+                                    pressedKeys.clear()
                                     stopDawPlayback()
                                     onAllNotesOff()
                                     Toast.makeText(context, "Todas as notas paradas", Toast.LENGTH_SHORT).show()
@@ -1755,6 +1944,7 @@ fun TmTimbresApp(
                             }
                             Button(
                                 onClick = {
+                                    pressedKeys.clear()
                                     stopDawPlayback()
                                     onAllNotesOff()
                                 },
