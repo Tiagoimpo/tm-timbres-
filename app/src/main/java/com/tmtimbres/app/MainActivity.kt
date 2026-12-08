@@ -363,7 +363,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshAudioDevices() {
         val am = audioManager ?: return
-        activityScope.launch(Dispatchers.Default) {
+        activityScope.launch {
             val found = mutableListOf<AudioDeviceEntry>()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
@@ -388,29 +388,17 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            withContext(Dispatchers.Main) {
-                availableAudioDevices.clear()
-                availableAudioDevices.addAll(found)
-            }
+            availableAudioDevices.clear()
+            availableAudioDevices.addAll(found)
         }
     }
 
     private fun applyAudioRouting(selectedDeviceId: Int, concurrent: Boolean) {
         requestSharedAudioFocus(concurrent)
         val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (selectedDeviceId > 0) {
-                val target = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == selectedDeviceId }
-                if (target != null) {
-                    am.setCommunicationDevice(target)
-                }
-            } else {
-                am.clearCommunicationDevice()
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = (selectedDeviceId <= 0)
-        }
+        am.mode = AudioManager.MODE_NORMAL
+        @Suppress("DEPRECATION")
+        am.isSpeakerphoneOn = (selectedDeviceId <= 0)
     }
 
     private fun ensureSfFoldersExist() {
