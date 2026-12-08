@@ -105,7 +105,7 @@ data class RecordedEvent(val timeMs: Long, val isNoteOn: Boolean, val key: Int, 
 data class DawTrackState(val id: Int, val name: String, val armed: Boolean = false, val muted: Boolean = false, val events: List<RecordedEvent> = emptyList())
 data class LayerSfLoadResult(val ok: Boolean, val path: String, val label: String, val presets: List<String>)
 data class MidiDeviceEntry(val id: Int, val name: String, val info: MidiDeviceInfo)
-data class AudioDeviceEntry(val id: Int, val label: String, val typeName: String)
+data class AudioDeviceEntry(val id: Int, val label: String, val typeName: String, val isUsbPlate: Boolean = false)
 data class AiChatMessage(val role: String, val text: String)
 data class StemTrackUi(val id: Int, val label: String, val fileName: String = "", val uriString: String = "", val volume01: Float = 0.85f, val muted: Boolean = false, val solo: Boolean = false)
 data class BackupBundle(
@@ -126,6 +126,8 @@ class MainActivity : ComponentActivity() {
 
     private external fun nativeStartAudio(): Boolean
     private external fun nativeStopAudio()
+    private external fun nativeSetAudioOutputConfig(deviceId: Int, bufferBursts: Int): Boolean
+    private external fun nativeGetEstimatedLatencyMs(): Float
     private external fun nativeLoadLayerSoundFont(layerIndex: Int, path: String): Boolean
     private external fun nativeGetLayerPresetCount(layerIndex: Int): Int
     private external fun nativeGetLayerPresetName(layerIndex: Int, presetIndex: Int): String
@@ -153,6 +155,9 @@ class MainActivity : ComponentActivity() {
 
     private var audioManager: AudioManager? = null
     private val audioDevices = mutableStateListOf<AudioDeviceEntry>()
+    private var currentBufferBursts = 2
+    private var autoConnectMidiEnabled = true
+    private var onAutoAudioSelected: ((Int, String) -> Unit)? = null
 
     companion object {
         init { System.loadLibrary("tmtimbres") }
@@ -167,6 +172,8 @@ class MainActivity : ComponentActivity() {
         private const val K_SCENES = "sound_scene_presets_v1"
         private const val K_ACTIVE_SCENE = "active_sound_scene_v1"
         private const val K_AUDIO_ID = "selected_audio_device_id"
+        private const val K_BUFFER_BURSTS = "audio_buffer_bursts_v1"
+        private const val K_AUTO_MIDI = "auto_connect_midi_v1"
         private const val K_CONCURRENT = "concurrent_audio_mode"
         private const val K_AI_KEY = "gemini_api_key_v1"
         private const val K_ORIENT = "screen_orientation_mode"
@@ -215,10 +222,13 @@ class MainActivity : ComponentActivity() {
         applyOrientation(orient)
 
         val concurrent = prefs.getBoolean(K_CONCURRENT, true)
+        currentBufferBursts = prefs.getInt(K_BUFFER_BURSTS, 2).coerceIn(1, 6)
+        autoConnectMidiEnabled = prefs.getBoolean(K_AUTO_MIDI, true)
+
         requestAudioFocus(concurrent)
         nativeStartAudio()
         setupMidi()
-        refreshAudio()
+        refreshAudio(autoPreferPlate = true)
         CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() }
 
         val vol = prefs.getFloat(K_VOL, 0.85f).coerceIn(0f, 1f)
@@ -246,6 +256,8 @@ class MainActivity : ComponentActivity() {
                 initialScenes = scenes,
                 initialActiveSceneName = activeScene,
                 initialSelectedAudioId = prefs.getInt(K_AUDIO_ID, -1),
+                initialBufferBursts = currentBufferBursts,
+                initialAutoConnectMidi = autoConnectMidiEnabled,
                 initialConcurrentAudio = concurrent,
                 initialGeminiApiKey = prefs.getString(K_AI_KEY, "") ?: "",
                 initialOrientationMode = orient,
@@ -262,10 +274,19 @@ class MainActivity : ComponentActivity() {
                 onToggleMidiDevice = ::toggleMidi,
                 onRegisterMidiDetected = { onMidiAdded = it },
                 onRegisterMidiDisconnected = { onMidiRemoved = it },
-                onRefreshAudioDevices = ::refreshAudio,
-                onSelectAudioDevice = { id, conc ->
-                    prefs.edit().putInt(K_AUDIO_ID, id).putBoolean(K_CONCURRENT, conc).apply()
-                    applyAudio(id, conc)
+                onRegisterAutoAudioSelected = { onAutoAudioSelected = it },
+                onRefreshAudioDevices = { refreshAudio(autoPreferPlate = true) },
+                onGetLatencyMs = ::nativeGetEstimatedLatencyMs,
+                onSelectAudioDevice = { id, bursts, autoMidi, conc ->
+                    currentBufferBursts = bursts.coerceIn(1, 6)
+                    autoConnectMidiEnabled = autoMidi
+                    prefs.edit()
+                        .putInt(K_AUDIO_ID, id)
+                        .putInt(K_BUFFER_BURSTS, currentBufferBursts)
+                        .putBoolean(K_AUTO_MIDI, autoMidi)
+                        .putBoolean(K_CONCURRENT, conc)
+                        .apply()
+                    applyAudio(id, currentBufferBursts, conc)
                 },
                 onListSavedSfs = ::listSavedSfs,
                 onLoadLayerSfPath = ::loadSfPath,
@@ -422,14 +443,17 @@ class MainActivity : ComponentActivity() {
         am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, if (concurrent) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK else AudioManager.AUDIOFOCUS_GAIN)
     }
 
-    private fun refreshAudio() {
+    private fun refreshAudio(autoPreferPlate: Boolean = false) {
         val am = audioManager ?: return
         scope.launch {
             val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { dev ->
+                    val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                        dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
+                        dev.type == AudioDeviceInfo.TYPE_USB_HEADSET
                     val typeName = when (dev.type) {
                         AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
-                        AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Headset / DAC"
+                        AudioDeviceInfo.TYPE_USB_HEADSET -> "Placa / DAC USB"
                         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
                         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
                         AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
@@ -437,18 +461,32 @@ class MainActivity : ComponentActivity() {
                         else -> "Saída (${dev.type})"
                     }
                     val prod = dev.productName?.toString()?.takeIf { it.isNotBlank() }
-                    AudioDeviceEntry(dev.id, if (prod != null && prod != typeName) "$prod ($typeName)" else typeName, typeName)
+                    AudioDeviceEntry(dev.id, if (prod != null && prod != typeName) "$prod ($typeName)" else typeName, typeName, isUsb)
                 }
             } else emptyList()
             audioDevices.clear()
             audioDevices.addAll(list)
+
+            if (autoPreferPlate) {
+                val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                val preferredPlate = list.firstOrNull { it.isUsbPlate }
+                val savedId = prefs.getInt(K_AUDIO_ID, -1)
+                val chosen = preferredPlate ?: list.firstOrNull { it.id == savedId } ?: list.firstOrNull()
+                if (chosen != null) {
+                    val conc = prefs.getBoolean(K_CONCURRENT, true)
+                    prefs.edit().putInt(K_AUDIO_ID, chosen.id).apply()
+                    applyAudio(chosen.id, currentBufferBursts, conc)
+                    onAutoAudioSelected?.invoke(chosen.id, chosen.label)
+                }
+            }
         }
     }
 
-    private fun applyAudio(devId: Int, concurrent: Boolean) {
+    private fun applyAudio(devId: Int, bursts: Int, concurrent: Boolean) {
         requestAudioFocus(concurrent)
         @Suppress("DEPRECATION")
         audioManager?.isSpeakerphoneOn = (devId <= 0)
+        nativeSetAudioOutputConfig(if (devId > 0) devId else 0, bursts.coerceIn(1, 6))
     }
 
     private fun listSavedSfs(): List<SavedSfItem> = CATEGORIES.flatMap { cat ->
@@ -508,6 +546,10 @@ class MainActivity : ComponentActivity() {
                 val e = makeMidi(d)
                 mainHandler.post {
                     if (midiDevices.none { it.id == e.id }) midiDevices.add(e)
+                    if (autoConnectMidiEnabled) {
+                        toggleMidi(e, true)
+                        Toast.makeText(this@MainActivity, "MIDI conectado: ${e.name}", Toast.LENGTH_SHORT).show()
+                    }
                     onMidiAdded?.invoke(e)
                 }
             }
@@ -524,10 +566,10 @@ class MainActivity : ComponentActivity() {
         }
         deviceCallback = cb
         @Suppress("DEPRECATION") mgr.registerDeviceCallback(cb, midiIoHandler)
-        refreshMidi(false)
+        refreshMidi(autoConnectOnStart = autoConnectMidiEnabled)
     }
 
-    private fun refreshMidi(notify: Boolean) {
+    private fun refreshMidi(notify: Boolean, autoConnectOnStart: Boolean = false) {
         val mgr = midiManager ?: return
         midiIoHandler.post {
             @Suppress("DEPRECATION") val entries = mgr.devices.map(::makeMidi)
@@ -538,7 +580,11 @@ class MainActivity : ComponentActivity() {
                 entries.forEach { e ->
                     if (midiDevices.none { it.id == e.id }) {
                         midiDevices.add(e)
-                        if (notify) onMidiAdded?.invoke(e)
+                        if (autoConnectOnStart) {
+                            toggleMidi(e, true)
+                        } else if (notify) {
+                            onMidiAdded?.invoke(e)
+                        }
                     }
                 }
             }
@@ -749,15 +795,17 @@ fun TmTimbresApp(
     initialLayers: List<LayerUiState>, initialMidiMap: Map<String, String>,
     initialMidiProfiles: Map<String, Map<String, String>>, initialActiveProfileName: String,
     initialScenes: Map<String, List<LayerUiState>>, initialActiveSceneName: String,
-    initialSelectedAudioId: Int, initialConcurrentAudio: Boolean,
-    initialGeminiApiKey: String, initialOrientationMode: String,
+    initialSelectedAudioId: Int, initialBufferBursts: Int, initialAutoConnectMidi: Boolean,
+    initialConcurrentAudio: Boolean, initialGeminiApiKey: String, initialOrientationMode: String,
     onPasteClipboard: () -> String, onCopyClipboard: (String, String) -> Unit,
     onSelectOrientationMode: (String) -> Unit, onSaveGeminiApiKey: (String) -> Unit,
     midiDevices: List<MidiDeviceEntry>, activeMidiIds: List<Int>, audioDevices: List<AudioDeviceEntry>,
     onToggleMidiDevice: (MidiDeviceEntry, Boolean) -> Unit,
     onRegisterMidiDetected: (((MidiDeviceEntry) -> Unit)?) -> Unit,
     onRegisterMidiDisconnected: (((String) -> Unit)?) -> Unit,
-    onRefreshAudioDevices: () -> Unit, onSelectAudioDevice: (Int, Boolean) -> Unit,
+    onRegisterAutoAudioSelected: (((Int, String) -> Unit)?) -> Unit,
+    onRefreshAudioDevices: () -> Unit, onGetLatencyMs: () -> Float,
+    onSelectAudioDevice: (Int, Int, Boolean, Boolean) -> Unit,
     onListSavedSfs: () -> List<SavedSfItem>,
     onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit,
     onRegisterMidiHandler: (((String, Int) -> Unit)?) -> Unit,
@@ -781,7 +829,10 @@ fun TmTimbresApp(
     var masterVol by remember { mutableFloatStateOf(initialMasterVolume) }
     var muted by remember { mutableStateOf(false) }
     var audioId by remember { mutableIntStateOf(initialSelectedAudioId) }
+    var bufferBursts by remember { mutableIntStateOf(initialBufferBursts.coerceIn(1, 6)) }
+    var autoMidi by remember { mutableStateOf(initialAutoConnectMidi) }
     var concurrent by remember { mutableStateOf(initialConcurrentAudio) }
+    var latencyMs by remember { mutableFloatStateOf(onGetLatencyMs()) }
     var pendingMidi by remember { mutableStateOf<MidiDeviceEntry?>(null) }
     var disconnectMsg by remember { mutableStateOf<String?>(null) }
     var lastMidiSignal by remember { mutableStateOf("AGUARDANDO") }
@@ -973,7 +1024,12 @@ fun TmTimbresApp(
     }
 
     DisposableEffect(Unit) {
-        onRegisterMidiDetected { disconnectMsg = null; pendingMidi = it }
+        onRegisterAutoAudioSelected { id, label ->
+            audioId = id
+            latencyMs = onGetLatencyMs()
+            Toast.makeText(ctx, "Áudio: $label", Toast.LENGTH_SHORT).show()
+        }
+        onRegisterMidiDetected { disconnectMsg = null; if (!autoMidi) pendingMidi = it }
         onRegisterMidiDisconnected { disconnectMsg = "MIDI desconectado: $it" }
         onRegisterMidiHandler { code, cc ->
             lastMidiSignal = "$code ($cc)"
@@ -983,6 +1039,7 @@ fun TmTimbresApp(
             else midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
         }
         onDispose {
+            onRegisterAutoAudioSelected(null)
             onRegisterMidiDetected(null); onRegisterMidiDisconnected(null); onRegisterMidiHandler(null)
             dawHandler.removeCallbacksAndMessages(null); rhythmHandler.removeCallbacksAndMessages(null)
             players.values.forEach { runCatching { it.release() } }; players.clear(); onAllNotesOff()
@@ -1024,7 +1081,7 @@ fun TmTimbresApp(
                 FilledTonalButton(onClick = { saveAll(); Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show() }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
                     Text("Salvar", fontSize = 11.sp)
                 }
-                Box(Modifier.height(28.dp).background(if (muted) Color(0xFFB71C1C) else Color(0xFF222E42), RoundedCornerShape(8.dp)).combinedClickable(onClick = { onRefreshAudioDevices(); dialog = "audio" }, onLongClick = { learnId = "mute"; learnLabel = "Áudio"; dialog = "midi_learn" }).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.height(28.dp).background(if (muted) Color(0xFFB71C1C) else Color(0xFF222E42), RoundedCornerShape(8.dp)).combinedClickable(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs(); dialog = "audio" }, onLongClick = { learnId = "mute"; learnLabel = "Áudio"; dialog = "midi_learn" }).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
                     Text(if (muted) "MUDO" else "Áudio", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 FilledTonalButton(onClick = { dialog = "chords" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) { Text("Cifras", fontSize = 11.sp) }
@@ -1243,7 +1300,19 @@ fun TmTimbresApp(
             "midi_config" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI RACK · $activeProf", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
                 LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        KontaktModuleCard(title = "PERFIL DO CONTROLADOR", badge = "${activeMidiIds.size} ATIVA(S)", accent = Color(0xFF4FC3F7)) {
+                        KontaktModuleCard(title = "AUTO-CONEXÃO E PERFIL", badge = if (autoMidi) "AUTO ON" else "MANUAL", accent = Color(0xFF4FC3F7)) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF0B0E14), RoundedCornerShape(7.dp))
+                                    .clickable { autoMidi = !autoMidi; onSelectAudioDevice(audioId, bufferBursts, autoMidi, concurrent) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Conectar MIDI automaticamente", fontSize = 11.sp)
+                                Checkbox(autoMidi, { autoMidi = it; onSelectAudioDevice(audioId, bufferBursts, it, concurrent) })
+                            }
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 profiles.keys.sorted().forEach { p -> FilterChip(selected = p == activeProf, onClick = { switchProfile(p); saveAll() }, label = { Text(p, fontSize = 10.sp) }) }
                             }
@@ -1296,12 +1365,34 @@ fun TmTimbresApp(
                     }
                 }
             }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
-            "audio" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("AUDIO ENGINE · PA / OUTPUT", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            "audio" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("AUDIO ENGINE · PA / PLACA", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
+                LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         KontaktModuleCard(
-                            title = "GANHO MESTRE E SAÍDA",
-                            badge = if (muted) "MUTED" else "OBOE LOW-LATENCY",
+                            title = "LATÊNCIA / BUFFER (KONTAKT / ASIO)",
+                            badge = "~${String.format("%.1f", latencyMs)} ms · ${bufferBursts}x",
+                            accent = Color(0xFF66BB6A)
+                        ) {
+                            Text("Ajuste o buffer conforme a placa USB ou estabilidade do aparelho:", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1 to "1x Ultra (Palco)", 2 to "2x Padrão", 4 to "4x Estável").forEach { (b, lbl) ->
+                                    FilterChip(
+                                        selected = bufferBursts == b,
+                                        onClick = {
+                                            bufferBursts = b
+                                            onSelectAudioDevice(audioId, b, autoMidi, concurrent)
+                                            latencyMs = onGetLatencyMs()
+                                        },
+                                        label = { Text(lbl, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        KontaktModuleCard(
+                            title = "GANHO MESTRE E ROTEAMENTO",
+                            badge = if (muted) "MUTED" else "PRIORIDADE PLACA",
                             accent = if (muted) Color(0xFFEF5350) else Color(0xFFFFB300)
                         ) {
                             KontaktLevelMeter(level01 = masterVol, muted = muted)
@@ -1324,13 +1415,13 @@ fun TmTimbresApp(
                                 Modifier
                                     .fillMaxWidth()
                                     .background(Color(0xFF0B0E14), RoundedCornerShape(7.dp))
-                                    .clickable { concurrent = !concurrent; onSelectAudioDevice(audioId, concurrent) }
+                                    .clickable { concurrent = !concurrent; onSelectAudioDevice(audioId, bufferBursts, autoMidi, concurrent) }
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Tocar junto com outros apps", fontSize = 11.sp)
-                                Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, it) })
+                                Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, bufferBursts, autoMidi, it) })
                             }
                         }
                     }
@@ -1342,16 +1433,30 @@ fun TmTimbresApp(
                                     Modifier
                                         .fillMaxWidth()
                                         .background(if (sel) Color(0xFF1A2536) else Color(0xFF0B0E14), RoundedCornerShape(7.dp))
-                                        .border(1.dp, if (sel) Color(0xFF4FC3F7) else Color(0xFF222A38), RoundedCornerShape(7.dp))
-                                        .clickable { audioId = d.id; onSelectAudioDevice(d.id, concurrent) }
+                                        .border(1.dp, if (sel || d.isUsbPlate) Color(0xFF4FC3F7) else Color(0xFF222A38), RoundedCornerShape(7.dp))
+                                        .clickable {
+                                            audioId = d.id
+                                            onSelectAudioDevice(d.id, bufferBursts, autoMidi, concurrent)
+                                            latencyMs = onGetLatencyMs()
+                                        }
                                         .padding(horizontal = 6.dp, vertical = 3.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    RadioButton(sel, { audioId = d.id; onSelectAudioDevice(d.id, concurrent) })
-                                    Text(d.label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    RadioButton(sel, {
+                                        audioId = d.id
+                                        onSelectAudioDevice(d.id, bufferBursts, autoMidi, concurrent)
+                                        latencyMs = onGetLatencyMs()
+                                    })
+                                    Text(
+                                        if (d.isUsbPlate) "★ ${d.label}" else d.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (d.isUsbPlate) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
-                            OutlinedButton(onClick = { onRefreshAudioDevices() }, Modifier.fillMaxWidth()) { Text("Atualizar dispositivos", fontSize = 11.sp) }
+                            OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) { Text("Detectar Placa USB / Atualizar", fontSize = 11.sp) }
                         }
                     }
                 }
