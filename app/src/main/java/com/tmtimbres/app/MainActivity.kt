@@ -2,6 +2,7 @@ package com.tmtimbres.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -200,6 +201,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SELECTED_AUDIO_ID = "selected_audio_device_id"
         private const val KEY_CONCURRENT_AUDIO = "concurrent_audio_mode"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key_v1"
+        private const val KEY_ORIENTATION_MODE = "screen_orientation_mode"
         private val SF_CATEGORIES = listOf("pianos", "strings", "pad", "outros")
     }
 
@@ -209,6 +211,14 @@ class MainActivity : ComponentActivity() {
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun applyScreenOrientation(mode: String) {
+        requestedOrientation = when (mode) {
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -225,6 +235,9 @@ class MainActivity : ComponentActivity() {
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedOrientation = prefs.getString(KEY_ORIENTATION_MODE, "auto") ?: "auto"
+        applyScreenOrientation(savedOrientation)
+
         val concurrentMode = prefs.getBoolean(KEY_CONCURRENT_AUDIO, true)
         requestSharedAudioFocus(concurrentMode)
 
@@ -267,6 +280,11 @@ class MainActivity : ComponentActivity() {
                 initialSelectedAudioId = savedAudioId,
                 initialConcurrentAudio = concurrentMode,
                 initialGeminiApiKey = savedApiKey,
+                initialOrientationMode = savedOrientation,
+                onSelectOrientationMode = { mode ->
+                    prefs.edit().putString(KEY_ORIENTATION_MODE, mode).apply()
+                    applyScreenOrientation(mode)
+                },
                 onSaveGeminiApiKey = { key ->
                     prefs.edit().putString(KEY_GEMINI_API_KEY, key.trim()).apply()
                 },
@@ -961,6 +979,8 @@ fun TmTimbresApp(
     initialSelectedAudioId: Int,
     initialConcurrentAudio: Boolean,
     initialGeminiApiKey: String,
+    initialOrientationMode: String,
+    onSelectOrientationMode: (String) -> Unit,
     onSaveGeminiApiKey: (String) -> Unit,
     midiDevices: List<MidiDeviceEntry>,
     activeMidiIds: Set<Int>,
@@ -989,6 +1009,7 @@ fun TmTimbresApp(
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var studySubMode by rememberSaveable { mutableIntStateOf(0) }
+    var orientationMode by rememberSaveable { mutableStateOf(initialOrientationMode) }
 
     var isLoadingSf by remember { mutableStateOf(false) }
     var savedSfItems by remember { mutableStateOf(onListSavedSoundFonts()) }
@@ -1424,6 +1445,7 @@ fun TmTimbresApp(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .background(Color(0xFF141A24), RoundedCornerShape(10.dp))
                     .border(1.dp, Color(0xFF242E3E), RoundedCornerShape(10.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1455,13 +1477,39 @@ fun TmTimbresApp(
                     label = { Text("Estudo / IA", fontSize = 11.sp) }
                 )
 
+                val nextOrientationLabel = when (orientationMode) {
+                    "landscape" -> "Horiz."
+                    "portrait" -> "Vert."
+                    else -> "Auto"
+                }
+                OutlinedButton(
+                    onClick = {
+                        val nextMode = when (orientationMode) {
+                            "auto" -> "landscape"
+                            "landscape" -> "portrait"
+                            else -> "auto"
+                        }
+                        orientationMode = nextMode
+                        onSelectOrientationMode(nextMode)
+                        val msg = when (nextMode) {
+                            "landscape" -> "Orientação: Horizontal"
+                            "portrait" -> "Orientação: Vertical"
+                            else -> "Orientação: Automática"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(nextOrientationLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+
                 Text(
                     text = "MIDI: ${activeMidiIds.size}/${midiDevices.size}",
                     color = Color(0xFFB0BEC5),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    fontSize = 11.sp,
-                    modifier = Modifier.weight(1f)
+                    fontSize = 11.sp
                 )
 
                 FilledTonalButton(
@@ -1648,7 +1696,9 @@ fun TmTimbresApp(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
