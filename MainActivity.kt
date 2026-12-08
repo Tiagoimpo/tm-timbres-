@@ -406,7 +406,6 @@ fun TmTimbresApp(
                 .padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Barra superior compacta com carregamento SF2 e utilitários
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -472,7 +471,6 @@ fun TmTimbresApp(
                 }
             }
 
-            // 12 slots visíveis na tela inicial com botão grande LIGADO/DESLIG., + Add Timbre e volume vertical
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -560,7 +558,6 @@ fun TmTimbresApp(
                             }
                         }
 
-                        // Fader de volume vertical individual por timbre
                         Column(
                             modifier = Modifier
                                 .width(44.dp)
@@ -604,7 +601,6 @@ fun TmTimbresApp(
                 }
             }
 
-            // Área inferior: painel de oitava/sustain/volume geral + teclado com teclas brancas e pretas
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
