@@ -15,13 +15,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -29,11 +30,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -307,6 +310,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun midiToNoteName(midi: Int): String {
+    val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    val octave = (midi / 12) - 1
+    val pitch = names[(midi % 12).coerceIn(0, 11)]
+    return "$pitch$octave"
+}
+
 @Composable
 fun TmTimbresApp(
     initialSfPath: String?,
@@ -325,7 +335,6 @@ fun TmTimbresApp(
     onSaveChords: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     var sfPath by remember { mutableStateOf(initialSfPath) }
     var sfName by remember { mutableStateOf(initialSfName) }
@@ -333,9 +342,10 @@ fun TmTimbresApp(
     var selectedPreset by remember { mutableIntStateOf(initialPresetIndex) }
     var isLoadingSf by remember { mutableStateOf(false) }
 
-    var baseOctave by remember { mutableIntStateOf(4) }
+    var baseOctave by remember { mutableIntStateOf(3) }
     var sustainActive by remember { mutableStateOf(false) }
     var masterVolume by remember { mutableFloatStateOf(0.85f) }
+    var muted by remember { mutableStateOf(false) }
 
     val layers = remember {
         mutableStateListOf<LayerUiState>().apply {
@@ -356,6 +366,7 @@ fun TmTimbresApp(
     }
 
     var activeDialog by remember { mutableStateOf<String?>(null) }
+    var pickingForLayerIndex by remember { mutableIntStateOf(0) }
     var chordsText by remember { mutableStateOf(initialChordsText) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -377,24 +388,11 @@ fun TmTimbresApp(
         }
     }
 
-    LaunchedEffect(initialSfPath) {
-        if (!initialSfPath.isNullOrBlank() && File(initialSfPath).exists()) {
-            isLoadingSf = true
-            withContext(Dispatchers.IO) {
-                val activity = context as? MainActivity
-                activity?.let {
-                    // Recarrega via intent/caminho se necessário
-                }
-            }
-            isLoadingSf = false
-        }
-    }
-
     val darkColorScheme = darkColorScheme(
-        primary = Color(0xFF4FC3F7),
-        secondary = Color(0xFFFFB74D),
-        background = Color(0xFF0E1116),
-        surface = Color(0xFF161B22),
+        primary = Color(0xFFFFB300),
+        secondary = Color(0xFF29B6F6),
+        background = Color(0xFF0B0E13),
+        surface = Color(0xFF151A22),
         onPrimary = Color.Black,
         onBackground = Color.White,
         onSurface = Color.White
@@ -405,114 +403,236 @@ fun TmTimbresApp(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(8.dp)
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = "TM TIMBRES",
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.sp
                 )
 
                 Button(
                     onClick = { sfPickerLauncher.launch(arrayOf("*/*")) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(30.dp)
                 ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isLoadingSf) "Carregando..." else "SF2", fontSize = 12.sp)
+                    Text(if (isLoadingSf) "A carregar..." else "Carregar SF2", fontSize = 11.sp)
                 }
 
-                OutlinedButton(
-                    onClick = { activeDialog = "presets" },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                ) {
-                    val currentLabel = presets.getOrNull(selectedPreset) ?: "Timbre ${selectedPreset + 1}"
-                    Text(
-                        text = "$sfName • $currentLabel",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 12.sp
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { activeDialog = "layers" },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    val activeCount = layers.count { it.enabled }
-                    Text("Camadas ($activeCount)", fontSize = 12.sp)
-                }
+                Text(
+                    text = sfName,
+                    color = Color(0xFFB0BEC5),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f)
+                )
 
                 IconButton(
                     onClick = { activeDialog = "chords" },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Icon(Icons.Default.EditNote, contentDescription = "Cifras")
+                    Icon(Icons.Default.EditNote, contentDescription = "Cifras", modifier = Modifier.size(18.dp))
                 }
 
                 IconButton(
                     onClick = { activeDialog = "web_yt" },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Icon(Icons.Default.Search, contentDescription = "Web e YouTube")
+                    Icon(Icons.Default.Search, contentDescription = "Pesquisar", modifier = Modifier.size(18.dp))
                 }
 
                 IconButton(
-                    onClick = { onAllNotesOff() },
-                    modifier = Modifier.size(34.dp)
+                    onClick = {
+                        muted = !muted
+                        onMasterGain(if (muted) 0f else masterVolume)
+                        if (muted) onAllNotesOff()
+                    },
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Icon(Icons.Default.VolumeOff, contentDescription = "Silenciar", tint = Color(0xFFFF7043))
+                    Icon(
+                        imageVector = if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                        contentDescription = "Áudio",
+                        tint = if (muted) Color(0xFFFF5252) else Color(0xFF66BB6A),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                layers.forEachIndexed { idx, layer ->
+                    val presetLabel = presets.getOrNull(layer.presetIndex) ?: "Timbre ${layer.presetIndex + 1}"
+                    Row(
+                        modifier = Modifier
+                            .width(204.dp)
+                            .background(
+                                if (layer.enabled) Color(0xFF1F2736) else Color(0xFF12161D),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .border(
+                                width = if (layer.enabled) 2.dp else 1.dp,
+                                color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF263040),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Slot ${idx + 1}",
+                                    color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF90A4AE),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+
+                                Button(
+                                    onClick = {
+                                        val nextState = !layer.enabled
+                                        val updated = layer.copy(enabled = nextState)
+                                        layers[idx] = updated
+                                        onLayerChanged(updated)
+                                        if (!nextState) onAllNotesOff()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (layer.enabled) Color(0xFF2E7D32) else Color(0xFF37474F),
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Text(
+                                        text = if (layer.enabled) "LIGADO" else "DESLIG.",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    pickingForLayerIndex = idx
+                                    activeDialog = "pick_layer_preset"
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(34.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (layer.enabled) presetLabel else "+ Add Timbre",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(72.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${(layer.volume01 * 100).toInt()}%",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFFCA28)
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .width(40.dp)
+                                    .height(48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Slider(
+                                    value = layer.volume01,
+                                    onValueChange = { vol ->
+                                        val updated = layer.copy(volume01 = vol, enabled = true)
+                                        layers[idx] = updated
+                                        onLayerChanged(updated)
+                                    },
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .graphicsLayer(rotationZ = -90f)
+                                )
+                            }
+
+                            Text(
+                                text = "VOL",
+                                fontSize = 9.sp,
+                                color = Color(0xFFB0BEC5)
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Column(
                     modifier = Modifier
-                        .width(104.dp)
+                        .width(96.dp)
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                        .padding(8.dp),
+                        .padding(6.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Oitava: $baseOctave", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Oitava: $baseOctave", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilledTonalButton(
                             onClick = {
                                 onAllNotesOff()
-                                baseOctave = (baseOctave - 1).coerceIn(1, 7)
+                                baseOctave = (baseOctave - 1).coerceIn(1, 6)
                             },
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(32.dp)
                         ) { Text("-") }
                         FilledTonalButton(
                             onClick = {
                                 onAllNotesOff()
-                                baseOctave = (baseOctave + 1).coerceIn(1, 7)
+                                baseOctave = (baseOctave + 1).coerceIn(1, 6)
                             },
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(32.dp)
                         ) { Text("+") }
                     }
 
@@ -526,58 +646,115 @@ fun TmTimbresApp(
                     )
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Vol: ${(masterVolume * 100).toInt()}%", fontSize = 11.sp)
+                        Text("Geral: ${(masterVolume * 100).toInt()}%", fontSize = 10.sp)
                         Slider(
                             value = masterVolume,
                             onValueChange = {
                                 masterVolume = it
-                                onMasterGain(it)
+                                if (!muted) onMasterGain(it)
                             },
-                            modifier = Modifier.height(24.dp)
+                            modifier = Modifier.height(22.dp)
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         OutlinedButton(
                             onClick = { onPitchBend(4096) },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(28.dp)
+                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
                         ) { Text("PB-", fontSize = 10.sp) }
                         OutlinedButton(
                             onClick = { onPitchBend(8192) },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(28.dp)
+                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
                         ) { Text("0", fontSize = 10.sp) }
                         OutlinedButton(
                             onClick = { onPitchBend(12288) },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(28.dp)
+                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
                         ) { Text("PB+", fontSize = 10.sp) }
                     }
                 }
 
                 val startMidi = (baseOctave + 1) * 12
                 val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23)
+                val blackAfterWhiteIndex = mapOf(
+                    0 to 1,
+                    1 to 3,
+                    3 to 6,
+                    4 to 8,
+                    5 to 10,
+                    7 to 13,
+                    8 to 15,
+                    10 to 18,
+                    11 to 20,
+                    12 to 22
+                )
                 val pressedKeys = remember { mutableStateListOf<Int>() }
 
-                Row(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color(0xFF090B0E), RoundedCornerShape(10.dp))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        .padding(4.dp)
                 ) {
-                    whiteOffsets.forEach { offset ->
-                        val midiNote = (startMidi + offset).coerceIn(0, 127)
+                    val whiteCount = whiteOffsets.size
+                    val whiteWidth = maxWidth / whiteCount
+                    val blackWidth = whiteWidth * 0.62f
+                    val blackHeight = maxHeight * 0.56f
+
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        whiteOffsets.forEach { offset ->
+                            val midiNote = (startMidi + offset).coerceIn(0, 127)
+                            val isPressed = pressedKeys.contains(midiNote)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (isPressed) Color(0xFFFFD54F) else Color(0xFFF5F7FA),
+                                        RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
+                                    )
+                                    .clickable {
+                                        if (isPressed) {
+                                            pressedKeys.remove(midiNote)
+                                            onNoteOff(midiNote)
+                                        } else {
+                                            pressedKeys.add(midiNote)
+                                            onNoteOn(midiNote, 0.85f)
+                                        }
+                                    },
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                Text(
+                                    text = midiToNoteName(midiNote),
+                                    color = Color.DarkGray,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    blackAfterWhiteIndex.forEach { (wIdx, bOffset) ->
+                        val midiNote = (startMidi + bOffset).coerceIn(0, 127)
                         val isPressed = pressedKeys.contains(midiNote)
+                        val leftOffset = (whiteWidth * (wIdx + 1)) - (blackWidth / 2f)
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
+                                .offset(x = leftOffset, y = 0.dp)
+                                .width(blackWidth)
+                                .height(blackHeight)
+                                .zIndex(2f)
                                 .background(
-                                    if (isPressed) Color(0xFF81D4FA) else Color(0xFFF5F7FA),
-                                    RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
+                                    if (isPressed) Color(0xFFFF8F00) else Color(0xFF1C212B),
+                                    RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
                                 )
+                                .border(1.dp, Color(0xFF37474F), RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
                                 .clickable {
                                     if (isPressed) {
                                         pressedKeys.remove(midiNote)
@@ -590,10 +767,10 @@ fun TmTimbresApp(
                             contentAlignment = Alignment.BottomCenter
                         ) {
                             Text(
-                                text = "N$midiNote",
-                                color = Color.DarkGray,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                text = midiToNoteName(midiNote),
+                                color = Color(0xFFE0E0E0),
+                                fontSize = 8.sp,
+                                modifier = Modifier.padding(bottom = 4.dp)
                             )
                         }
                     }
@@ -601,35 +778,42 @@ fun TmTimbresApp(
             }
         }
 
-        if (activeDialog == "presets") {
+        if (activeDialog == "pick_layer_preset") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
-                title = { Text("Selecionar Timbre (.sf2)") },
+                title = { Text("Adicionar Timbre — Slot ${pickingForLayerIndex + 1}") },
                 text = {
                     if (presets.isEmpty()) {
-                        Text("Carregue um arquivo .sf2 para listar os timbres disponíveis.")
+                        Text("Carrega primeiro um ficheiro .sf2 através do botão 'Carregar SF2'.")
                     } else {
                         LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                            itemsIndexed(presets) { index, name ->
+                            itemsIndexed(presets) { presetIdx, name ->
+                                val currentLayer = layers[pickingForLayerIndex]
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            selectedPreset = index
-                                            layers[0] = layers[0].copy(presetIndex = index, enabled = true)
-                                            onSelectPreset(index, sfPath, sfName)
-                                            onLayerChanged(layers[0])
+                                            val updated = currentLayer.copy(
+                                                presetIndex = presetIdx,
+                                                enabled = true
+                                            )
+                                            layers[pickingForLayerIndex] = updated
+                                            if (pickingForLayerIndex == 0) {
+                                                selectedPreset = presetIdx
+                                                onSelectPreset(presetIdx, sfPath, sfName)
+                                            }
+                                            onLayerChanged(updated)
                                             activeDialog = null
                                         }
                                         .padding(vertical = 10.dp, horizontal = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     RadioButton(
-                                        selected = (index == selectedPreset),
+                                        selected = (presetIdx == currentLayer.presetIndex),
                                         onClick = null
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("${index + 1}. $name", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${presetIdx + 1}. $name", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -637,83 +821,6 @@ fun TmTimbresApp(
                 },
                 confirmButton = {
                     TextButton(onClick = { activeDialog = null }) { Text("Fechar") }
-                }
-            )
-        }
-
-        if (activeDialog == "layers") {
-            AlertDialog(
-                onDismissRequest = { activeDialog = null },
-                title = { Text("Configurar 12 Camadas") },
-                text = {
-                    Column(
-                        modifier = Modifier
-                            .heightIn(max = 340.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        layers.forEachIndexed { idx, layer ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Color(0xFF1F2630), RoundedCornerShape(8.dp))
-                                    .padding(8.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Camada ${idx + 1}", fontWeight = FontWeight.Bold)
-                                    Switch(
-                                        checked = layer.enabled,
-                                        onCheckedChange = { checked ->
-                                            val updated = layer.copy(enabled = checked)
-                                            layers[idx] = updated
-                                            onLayerChanged(updated)
-                                        }
-                                    )
-                                }
-                                Text(
-                                    "Faixa: ${layer.minKey}..${layer.maxKey} | Oitava: ${layer.octaveOffset} | Vol: ${(layer.volume01 * 100).toInt()}%",
-                                    fontSize = 11.sp
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val updated = layer.copy(octaveOffset = (layer.octaveOffset - 1).coerceIn(-3, 3))
-                                            layers[idx] = updated
-                                            onLayerChanged(updated)
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(28.dp)
-                                    ) { Text("Oit -1", fontSize = 11.sp) }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val updated = layer.copy(octaveOffset = (layer.octaveOffset + 1).coerceIn(-3, 3))
-                                            layers[idx] = updated
-                                            onLayerChanged(updated)
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(28.dp)
-                                    ) { Text("Oit +1", fontSize = 11.sp) }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val nextVol = if (layer.volume01 > 0.5f) 0.5f else 1.0f
-                                            val updated = layer.copy(volume01 = nextVol)
-                                            layers[idx] = updated
-                                            onLayerChanged(updated)
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(28.dp)
-                                    ) { Text("Vol 50/100%", fontSize = 11.sp) }
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { activeDialog = null }) { Text("Concluir") }
                 }
             )
         }
@@ -729,14 +836,14 @@ fun TmTimbresApp(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(200.dp),
-                        placeholder = { Text("Digite suas cifras aqui...") }
+                        placeholder = { Text("Escreve aqui as tuas cifras...") }
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         onSaveChords(chordsText)
                         activeDialog = null
-                    }) { Text("Salvar") }
+                    }) { Text("Guardar") }
                 },
                 dismissButton = {
                     TextButton(onClick = { activeDialog = null }) { Text("Cancelar") }
