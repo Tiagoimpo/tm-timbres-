@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
     private var midiManager: MidiManager? = null
     private var connectedDeviceCallback: MidiManager.DeviceCallback? = null
     private val availableMidiDevices = mutableStateListOf<MidiDeviceEntry>()
-    private val activeMidiDeviceIds = mutableStateSetOf<Int>()
+    private val activeMidiDeviceIds = mutableStateListOf<Int>()
     private val openedMidiDevices = mutableMapOf<Int, MidiDevice>()
     private var onIncomingMidiAction: ((String) -> Unit)? = null
     private var onMidiDeviceDetectedCallback: ((MidiDeviceEntry) -> Unit)? = null
@@ -651,7 +651,9 @@ class MainActivity : ComponentActivity() {
     private fun setMidiDeviceEnabled(entry: MidiDeviceEntry, enable: Boolean) {
         val manager = midiManager ?: return
         if (enable) {
-            activeMidiDeviceIds.add(entry.id)
+            if (!activeMidiDeviceIds.contains(entry.id)) {
+                activeMidiDeviceIds.add(entry.id)
+            }
             if (!openedMidiDevices.containsKey(entry.id)) {
                 manager.openDevice(entry.info, { device ->
                     if (device == null) return@openDevice
@@ -983,7 +985,7 @@ fun TmTimbresApp(
     onSelectOrientationMode: (String) -> Unit,
     onSaveGeminiApiKey: (String) -> Unit,
     midiDevices: List<MidiDeviceEntry>,
-    activeMidiIds: Set<Int>,
+    activeMidiIds: List<Int>,
     audioDevices: List<AudioDeviceEntry>,
     onToggleMidiDevice: (MidiDeviceEntry, Boolean) -> Unit,
     onRegisterMidiDetected: (((MidiDeviceEntry) -> Unit)?) -> Unit,
