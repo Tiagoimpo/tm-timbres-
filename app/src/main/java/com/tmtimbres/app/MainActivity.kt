@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -56,6 +57,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -662,6 +665,83 @@ private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Uni
     }
 }
 
+@Composable
+private fun KontaktLevelMeter(level01: Float, muted: Boolean, modifier: Modifier = Modifier) {
+    val clamped = if (muted) 0f else level01.coerceIn(0f, 1f)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xFF090C11), RoundedCornerShape(8.dp))
+            .border(1.dp, Color(0xFF28303D), RoundedCornerShape(8.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("MASTER BUS / PA", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9AA7B8))
+            Text(if (muted) "MUTED" else "${(clamped * 100).toInt()}%", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (muted) Color(0xFFEF5350) else Color(0xFFFFB300))
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFF151B24))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(clamped)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF2E7D32), Color(0xFFFFB300), Color(0xFFE53935))
+                        )
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun KontaktModuleCard(
+    title: String,
+    badge: String,
+    accent: Color = Color(0xFFFFB300),
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF1A202C), Color(0xFF11151D))),
+                RoundedCornerShape(10.dp)
+            )
+            .border(1.dp, Color(0xFF2C3545), RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
+                Text(title, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF3F6FA))
+            }
+            Box(
+                Modifier
+                    .background(Color(0xFF0A0D12), RoundedCornerShape(5.dp))
+                    .border(1.dp, Color(0xFF2A3342), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(badge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+            }
+        }
+        content()
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TmTimbresApp(
@@ -704,6 +784,7 @@ fun TmTimbresApp(
     var concurrent by remember { mutableStateOf(initialConcurrentAudio) }
     var pendingMidi by remember { mutableStateOf<MidiDeviceEntry?>(null) }
     var disconnectMsg by remember { mutableStateOf<String?>(null) }
+    var lastMidiSignal by remember { mutableStateOf("AGUARDANDO") }
     var rhythm by rememberSaveable { mutableStateOf(GospelRhythm.ADORA_4_4) }
     var rhythmOn by remember { mutableStateOf(false) }
     var bpm by remember { mutableIntStateOf(GospelRhythm.ADORA_4_4.defaultBpm) }
@@ -895,6 +976,7 @@ fun TmTimbresApp(
         onRegisterMidiDetected { disconnectMsg = null; pendingMidi = it }
         onRegisterMidiDisconnected { disconnectMsg = "MIDI desconectado: $it" }
         onRegisterMidiHandler { code, cc ->
+            lastMidiSignal = "$code ($cc)"
             if (dialog == "midi_learn" && learnId != null) {
                 midiMap[learnId!!] = code; saveAll(); dialog = null; learnId = null
             } else if (code == "CC:64" && midiMap["sustain"] == null) setSust(cc >= 64)
@@ -934,7 +1016,7 @@ fun TmTimbresApp(
                     Text(when (orient) { "landscape" -> "Horiz."; "portrait" -> "Vert."; else -> "Auto" }, fontSize = 10.sp)
                 }
                 FilledTonalButton(onClick = { onRefreshMidi(); dialog = "midi_config" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
-                    Text("$activeProf (${activeMidiIds.size}/${midiDevices.size})", fontSize = 10.sp, maxLines = 1)
+                    Text("MIDI ${activeMidiIds.size}/${midiDevices.size}", fontSize = 10.sp, maxLines = 1)
                 }
                 FilledTonalButton(onClick = { dialog = "scenes" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
                     Text(activeScene, fontSize = 10.sp, maxLines = 1)
@@ -1123,7 +1205,7 @@ fun TmTimbresApp(
         }
 
         pendingMidi?.let { d ->
-            AlertDialog(onDismissRequest = { pendingMidi = null }, title = { Text("MIDI Detectado") }, text = { Text("Conectar ${d.name}?") },
+            AlertDialog(onDismissRequest = { pendingMidi = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI DETECTADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = { Text("Conectar controlador ${d.name}?", fontSize = 12.sp) },
                 confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Conectar") } },
                 dismissButton = { TextButton(onClick = { onToggleMidiDevice(d, false); pendingMidi = null }) { Text("Ignorar") } })
         }
@@ -1131,7 +1213,7 @@ fun TmTimbresApp(
         when (dialog) {
             "pick_sf" -> {
                 val l = layers[slotIdx]; val ps = presetsCache[slotIdx].orEmpty()
-                AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Slot ${slotIdx + 1}") }, text = {
+                AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Slot ${slotIdx + 1}", fontWeight = FontWeight.Bold) }, text = {
                     LazyColumn(Modifier.heightIn(max = 320.dp)) {
                         item { Button(onClick = { dialog = null; sfPicker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Importar .sf2") } }
                         items(sfItems) { item -> Text("[${item.category}] ${item.name}", fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clickable { onLoadLayerSfPath(slotIdx, item.path, "${item.category}/${item.name}") { r -> if (r.ok) { presetsCache[slotIdx] = r.presets; layers[slotIdx] = l.copy(sfPath = r.path, sfLabel = r.label, presetIndex = 0, presetName = r.presets.firstOrNull() ?: "Timbre 1", enabled = true).also(onLayerChanged); saveAll() } } }.padding(8.dp)) }
@@ -1141,7 +1223,7 @@ fun TmTimbresApp(
             }
             "slot_config" -> {
                 val l = layers[slotIdx]
-                AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Slot ${slotIdx + 1}") }, text = {
+                AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Slot ${slotIdx + 1}", fontWeight = FontWeight.Bold) }, text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Volume: ${(l.volume01 * 100).toInt()}%")
                         Slider(l.volume01, { layers[slotIdx] = l.copy(volume01 = it, enabled = true).also(onLayerChanged) }, onValueChangeFinished = ::saveAll)
@@ -1150,43 +1232,58 @@ fun TmTimbresApp(
                 }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } })
             }
             "midi_learn" -> learnId?.let { id ->
-                AlertDialog(onDismissRequest = { dialog = null; learnId = null }, title = { Text("MIDI: $learnLabel") }, text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Mova um controle MIDI ou digite CC: ${midiMap[id] ?: "Nenhum"}", fontSize = 12.sp)
+                AlertDialog(onDismissRequest = { dialog = null; learnId = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
+                    KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
+                        Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
                         OutlinedTextField(ccInput, { ccInput = it.filter(Char::isDigit) }, singleLine = true, label = { Text("CC (0-127)") })
                     }
                 }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Salvar") } },
                     dismissButton = { TextButton(onClick = { dialog = null; learnId = null }) { Text("Cancelar") } })
             }
-            "midi_config" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("MIDI e Perfis ($activeProf)") }, text = {
-                LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            "midi_config" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI RACK · $activeProf", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            profiles.keys.sorted().forEach { p -> FilterChip(selected = p == activeProf, onClick = { switchProfile(p); saveAll() }, label = { Text(p, fontSize = 10.sp) }) }
+                        KontaktModuleCard(title = "PERFIL DO CONTROLADOR", badge = "${activeMidiIds.size} ATIVA(S)", accent = Color(0xFF4FC3F7)) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                profiles.keys.sorted().forEach { p -> FilterChip(selected = p == activeProf, onClick = { switchProfile(p); saveAll() }, label = { Text(p, fontSize = 10.sp) }) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Novo perfil") }, modifier = Modifier.weight(1f))
+                                Button(onClick = { if (newName.isNotBlank()) { switchProfile(newName, true); newName = ""; saveAll() } }) { Text("Criar") }
+                            }
                         }
                     }
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Novo perfil") }, modifier = Modifier.weight(1f))
-                            Button(onClick = { if (newName.isNotBlank()) { switchProfile(newName, true); newName = ""; saveAll() } }) { Text("Criar") }
-                        }
-                    }
-                    items(midiDevices, key = { it.id }) { d ->
-                        val on = activeMidiIds.contains(d.id)
-                        Row(Modifier.fillMaxWidth().clickable { onToggleMidiDevice(d, !on); if (!on) { switchProfile(d.name); saveAll() } }.padding(6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(d.name, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                            Checkbox(on, { onToggleMidiDevice(d, it); if (it) { switchProfile(d.name); saveAll() } })
-                        }
-                    }
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onRefreshMidi() }, Modifier.weight(1f)) { Text("Atualizar") }
-                            OutlinedButton(onClick = { backupText = onExportBackupJson(profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene); dialog = "backup" }, Modifier.weight(1f)) { Text("Backup") }
+                        KontaktModuleCard(title = "PORTAS MIDI", badge = lastMidiSignal, accent = Color(0xFF66BB6A)) {
+                            if (midiDevices.isEmpty()) {
+                                Text("Nenhum teclado/controlador USB ou Bluetooth detectado.", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                            } else {
+                                midiDevices.forEach { d ->
+                                    val on = activeMidiIds.contains(d.id)
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(if (on) Color(0xFF1A2822) else Color(0xFF0C1017), RoundedCornerShape(7.dp))
+                                            .border(1.dp, if (on) Color(0xFF4CAF50) else Color(0xFF232B3A), RoundedCornerShape(7.dp))
+                                            .clickable { onToggleMidiDevice(d, !on); if (!on) { switchProfile(d.name); saveAll() } }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(d.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                        Checkbox(on, { onToggleMidiDevice(d, it); if (it) { switchProfile(d.name); saveAll() } })
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { onRefreshMidi() }, Modifier.weight(1f)) { Text("Atualizar", fontSize = 11.sp) }
+                                OutlinedButton(onClick = { backupText = onExportBackupJson(profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene); dialog = "backup" }, Modifier.weight(1f)) { Text("Backup", fontSize = 11.sp) }
+                            }
                         }
                     }
                 }
             }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
-            "scenes" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Cenas ($activeScene)") }, text = {
+            "scenes" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Cenas ($activeScene)", fontWeight = FontWeight.Bold) }, text = {
                 LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1199,22 +1296,67 @@ fun TmTimbresApp(
                     }
                 }
             }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
-            "audio" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Áudio") }, text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth().clickable { concurrent = !concurrent; onSelectAudioDevice(audioId, concurrent) }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Tocar junto com outros apps", fontSize = 12.sp)
-                        Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, it) })
+            "audio" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("AUDIO ENGINE · PA / OUTPUT", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        KontaktModuleCard(
+                            title = "GANHO MESTRE E SAÍDA",
+                            badge = if (muted) "MUTED" else "OBOE LOW-LATENCY",
+                            accent = if (muted) Color(0xFFEF5350) else Color(0xFFFFB300)
+                        ) {
+                            KontaktLevelMeter(level01 = masterVol, muted = muted)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Ganho: ${(masterVol * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
+                                OutlinedButton(
+                                    onClick = {
+                                        muted = !muted
+                                        onMasterGain(if (muted) 0f else masterVol)
+                                        if (muted) { stopRhythm(); onAllNotesOff() }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Text(if (muted) "ATIVAR SOM" else "MUDO", fontSize = 10.sp)
+                                }
+                            }
+                            Slider(masterVol, { masterVol = it; muted = it <= 0.01f; onMasterGain(if (muted) 0f else masterVol) }, onValueChangeFinished = ::saveAll)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF0B0E14), RoundedCornerShape(7.dp))
+                                    .clickable { concurrent = !concurrent; onSelectAudioDevice(audioId, concurrent) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Tocar junto com outros apps", fontSize = 11.sp)
+                                Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, it) })
+                            }
+                        }
                     }
-                    Slider(masterVol, { masterVol = it; muted = it <= 0.01f; onMasterGain(if (muted) 0f else masterVol) }, onValueChangeFinished = ::saveAll)
-                    audioDevices.forEach { d ->
-                        Row(Modifier.fillMaxWidth().clickable { audioId = d.id; onSelectAudioDevice(d.id, concurrent) }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(audioId == d.id, { audioId = d.id; onSelectAudioDevice(d.id, concurrent) })
-                            Text(d.label, fontSize = 12.sp)
+                    item {
+                        KontaktModuleCard(title = "DISPOSITIVOS DE SAÍDA", badge = "${audioDevices.size} PORTA(S)", accent = Color(0xFF4FC3F7)) {
+                            audioDevices.forEach { d ->
+                                val sel = audioId == d.id
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(if (sel) Color(0xFF1A2536) else Color(0xFF0B0E14), RoundedCornerShape(7.dp))
+                                        .border(1.dp, if (sel) Color(0xFF4FC3F7) else Color(0xFF222A38), RoundedCornerShape(7.dp))
+                                        .clickable { audioId = d.id; onSelectAudioDevice(d.id, concurrent) }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(sel, { audioId = d.id; onSelectAudioDevice(d.id, concurrent) })
+                                    Text(d.label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            OutlinedButton(onClick = { onRefreshAudioDevices() }, Modifier.fillMaxWidth()) { Text("Atualizar dispositivos", fontSize = 11.sp) }
                         }
                     }
                 }
             }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
-            "backup" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Backup JSON") }, text = {
+            "backup" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Backup JSON", fontWeight = FontWeight.Bold) }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(backupText, { backupText = it }, Modifier.fillMaxWidth().height(150.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1230,10 +1372,10 @@ fun TmTimbresApp(
                     }
                 }
             }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
-            "chords" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Cifras") }, text = {
+            "chords" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Cifras", fontWeight = FontWeight.Bold) }, text = {
                 OutlinedTextField(chords, { chords = it }, Modifier.fillMaxWidth().height(180.dp))
             }, confirmButton = { TextButton(onClick = { onSaveChords(chords); dialog = null }) { Text("Guardar") } })
-            "web" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Pesquisar") }, text = {
+            "web" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Pesquisar", fontWeight = FontWeight.Bold) }, text = {
                 OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") })
             }, confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
