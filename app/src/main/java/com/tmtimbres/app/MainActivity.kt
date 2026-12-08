@@ -1,3 +1,8 @@
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class
+)
+
 package com.tmtimbres.app
 
 import android.annotation.SuppressLint
@@ -30,7 +35,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1080,7 +1084,6 @@ private fun EmbeddedWebPanel(
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TmTimbresApp(
     initialChordsText: String,
