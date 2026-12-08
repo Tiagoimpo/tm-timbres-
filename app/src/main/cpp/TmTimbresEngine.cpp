@@ -4,6 +4,151 @@
 #include <cmath>
 #include <cstring>
 
+namespace {
+
+struct BiquadStage {
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f;
+    float a1 = 0.0f, a2 = 0.0f;
+    float z1 = 0.0f, z2 = 0.0f;
+
+    void configureLowShelf(float freq, float gainDb, float sr) {
+        const float A = std::pow(10.0f, gainDb / 40.0f);
+        const float w0 = 2.0f * static_cast<float>(M_PI) * freq / sr;
+        const float cosw = std::cos(w0);
+        const float sinw = std::sin(w0);
+        const float alpha = sinw * 0.5f * std::sqrt((A + 1.0f / A) * (1.0f / 0.7f - 1.0f) + 2.0f);
+        const float twoSqrtAAlpha = 2.0f * std::sqrt(A) * alpha;
+        const float a0 = (A + 1.0f) + (A - 1.0f) * cosw + twoSqrtAAlpha;
+
+        b0 = (A * ((A + 1.0f) - (A - 1.0f) * cosw + twoSqrtAAlpha)) / a0;
+        b1 = (2.0f * A * ((A - 1.0f) - (A + 1.0f) * cosw)) / a0;
+        b2 = (A * ((A + 1.0f) - (A - 1.0f) * cosw - twoSqrtAAlpha)) / a0;
+        a1 = (-2.0f * ((A - 1.0f) + (A + 1.0f) * cosw)) / a0;
+        a2 = ((A + 1.0f) + (A - 1.0f) * cosw - twoSqrtAAlpha) / a0;
+    }
+
+    void configurePeaking(float freq, float gainDb, float q, float sr) {
+        const float A = std::pow(10.0f, gainDb / 40.0f);
+        const float w0 = 2.0f * static_cast<float>(M_PI) * freq / sr;
+        const float cosw = std::cos(w0);
+        const float sinw = std::sin(w0);
+        const float alpha = sinw / (2.0f * q);
+        const float a0 = 1.0f + alpha / A;
+
+        b0 = (1.0f + alpha * A) / a0;
+        b1 = (-2.0f * cosw) / a0;
+        b2 = (1.0f - alpha * A) / a0;
+        a1 = (-2.0f * cosw) / a0;
+        a2 = (1.0f - alpha / A) / a0;
+    }
+
+    void configureHighShelf(float freq, float gainDb, float sr) {
+        const float A = std::pow(10.0f, gainDb / 40.0f);
+        const float w0 = 2.0f * static_cast<float>(M_PI) * freq / sr;
+        const float cosw = std::cos(w0);
+        const float sinw = std::sin(w0);
+        const float alpha = sinw * 0.5f * std::sqrt((A + 1.0f / A) * (1.0f / 0.7f - 1.0f) + 2.0f);
+        const float twoSqrtAAlpha = 2.0f * std::sqrt(A) * alpha;
+        const float a0 = (A + 1.0f) - (A - 1.0f) * cosw + twoSqrtAAlpha;
+
+        b0 = (A * ((A + 1.0f) + (A - 1.0f) * cosw + twoSqrtAAlpha)) / a0;
+        b1 = (-2.0f * A * ((A - 1.0f) + (A + 1.0f) * cosw)) / a0;
+        b2 = (A * ((A + 1.0f) + (A - 1.0f) * cosw - twoSqrtAAlpha)) / a0;
+        a1 = (2.0f * ((A - 1.0f) - (A + 1.0f) * cosw)) / a0;
+        a2 = ((A + 1.0f) - (A - 1.0f) * cosw - twoSqrtAAlpha) / a0;
+    }
+
+    inline float process(float x) {
+        const float y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return y;
+    }
+};
+
+struct StageMasterDsp {
+    static constexpr int kDelayL = 1760;
+    static constexpr int kDelayR = 2240;
+
+    int configuredSr = 0;
+    BiquadStage lowPunchL, lowPunchR;
+    BiquadStage midCleanL, midCleanR;
+    BiquadStage airPresenceL, airPresenceR;
+
+    std::vector<float> revBufL;
+    std::vector<float> revBufR;
+    int revIdxL = 0;
+    int revIdxR = 0;
+    float revLpL = 0.0f;
+    float revLpR = 0.0f;
+    float envFollower = 0.0f;
+
+    StageMasterDsp() : revBufL(kDelayL, 0.0f), revBufR(kDelayR, 0.0f) {}
+
+    void ensureSampleRate(int sr) {
+        const int validSr = sr > 0 ? sr : 48000;
+        if (configuredSr == validSr) return;
+        configuredSr = validSr;
+
+        // Peso nos graves sem embolar o sub
+        lowPunchL.configureLowShelf(105.0f, 3.2f, static_cast<float>(validSr));
+        lowPunchR.configureLowShelf(105.0f, 3.2f, static_cast<float>(validSr));
+
+        // Limpeza de médios-graves (tira som "encaixotado" no PA)
+        midCleanL.configurePeaking(305.0f, -1.8f, 1.25f, static_cast<float>(validSr));
+        midCleanR.configurePeaking(305.0f, -1.8f, 1.25f, static_cast<float>(validSr));
+
+        // Presença e ataque no PA
+        airPresenceL.configureHighShelf(5500.0f, 2.2f, static_cast<float>(validSr));
+        airPresenceR.configureHighShelf(5500.0f, 2.2f, static_cast<float>(validSr));
+    }
+
+    inline void processStereoSample(float& l, float& r, int sr) {
+        ensureSampleRate(sr);
+
+        l = lowPunchL.process(l);
+        r = lowPunchR.process(r);
+
+        l = midCleanL.process(l);
+        r = midCleanR.process(r);
+
+        l = airPresenceL.process(l);
+        r = airPresenceR.process(r);
+
+        // Reverb estéreo curto e limpo
+        const float dL = revBufL[revIdxL];
+        const float dR = revBufR[revIdxR];
+        revLpL = 0.68f * revLpL + 0.32f * dL;
+        revLpR = 0.68f * revLpR + 0.32f * dR;
+
+        revBufL[revIdxL] = l + revLpR * 0.32f;
+        revBufR[revIdxR] = r + revLpL * 0.32f;
+        revIdxL = (revIdxL + 1) % kDelayL;
+        revIdxR = (revIdxR + 1) % kDelayR;
+
+        const float wet = 0.10f;
+        const float mixedL = l + revLpL * wet;
+        const float mixedR = r + revLpR * wet;
+
+        // Limiter dinâmico + soft clipper para evitar corte duro e dar corpo
+        const float peak = std::max(std::fabs(mixedL), std::fabs(mixedR));
+        if (peak > envFollower) {
+            envFollower = 0.70f * envFollower + 0.30f * peak;
+        } else {
+            envFollower = 0.9992f * envFollower + 0.0008f * peak;
+        }
+        const float gainComp = (envFollower > 0.85f) ? (0.85f / envFollower) : 1.0f;
+        const float norm = std::tanh(1.15f);
+
+        l = std::tanh(mixedL * gainComp * 1.15f) / norm;
+        r = std::tanh(mixedR * gainComp * 1.15f) / norm;
+    }
+};
+
+StageMasterDsp gStageDsp;
+
+} // namespace
+
 TmTimbresEngine::TmTimbresEngine() {
     layers_[0].enabled = true;
     layers_[0].presetIndex = 0;
@@ -125,7 +270,6 @@ bool TmTimbresEngine::loadSoundFontFromPath(const std::string& path) {
     }
 
     for (int attempt = 0; attempt < 200 && pendingDeleteSf_ == nullptr; ++attempt) {
-        // Aguarda troca na thread de áudio sem bloquear indefinidamente
     }
     if (pendingDeleteSf_) {
         tsf_close(pendingDeleteSf_);
@@ -517,8 +661,8 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         }
     }
 
-    for (int s = 0; s < totalSamples; ++s) {
-        out[s] = std::clamp(out[s], -1.0f, 1.0f);
+    for (int i = 0; i < numFrames; ++i) {
+        gStageDsp.processStereoSample(out[i * 2], out[i * 2 + 1], sampleRate_);
     }
 
     return oboe::DataCallbackResult::Continue;
