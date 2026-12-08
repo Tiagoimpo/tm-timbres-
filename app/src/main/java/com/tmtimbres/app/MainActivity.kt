@@ -237,7 +237,7 @@ class MainActivity : ComponentActivity() {
         return items
     }
 
-    private data class LayerSfLoadResult(
+    data class LayerSfLoadResult(
         val ok: Boolean,
         val path: String,
         val label: String,
