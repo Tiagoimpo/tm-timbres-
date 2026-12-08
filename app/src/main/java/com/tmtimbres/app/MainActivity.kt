@@ -15,9 +15,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -83,6 +85,8 @@ class MainActivity : ComponentActivity() {
     private var connectedDeviceCallback: MidiManager.DeviceCallback? = null
     private val connectedMidiNames = mutableStateListOf<String>()
 
+    private var onIncomingMidiAction: ((String) -> Unit)? = null
+
     companion object {
         init {
             System.loadLibrary("tmtimbres")
@@ -96,6 +100,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_LAYERS_STATE = "layers_state_v1"
         private const val KEY_MASTER_VOL = "master_volume_01"
         private const val KEY_BASE_OCTAVE = "base_octave"
+        private const val KEY_MIDI_MAP = "midi_control_map_v1"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,6 +116,7 @@ class MainActivity : ComponentActivity() {
         val savedMasterVol = prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
         val savedOctave = prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
         val savedLayers = loadLayersFromPrefs(prefs, savedPresetIdx)
+        val savedMidiMap = loadMidiMapFromPrefs(prefs)
 
         nativeSetMasterGain(savedMasterVol)
         savedLayers.forEach { layer ->
@@ -134,7 +140,9 @@ class MainActivity : ComponentActivity() {
                 initialMasterVolume = savedMasterVol,
                 initialOctave = savedOctave,
                 initialLayers = savedLayers,
+                initialMidiMap = savedMidiMap,
                 midiDevices = connectedMidiNames,
+                onRegisterMidiHandler = { handler -> onIncomingMidiAction = handler },
                 onRefreshMidi = { refreshConnectedMidiDevices() },
                 onPickSoundFont = { uri, onResult ->
                     importAndLoadSoundFont(uri, onResult)
@@ -158,8 +166,9 @@ class MainActivity : ComponentActivity() {
                         layer.volume01
                     )
                 },
-                onSaveAllConfig = { layersList, masterVol, octave ->
+                onSaveAllConfig = { layersList, masterVol, octave, midiMap ->
                     saveLayersToPrefs(prefs, layersList)
+                    saveMidiMapToPrefs(prefs, midiMap)
                     prefs.edit()
                         .putFloat(KEY_MASTER_VOL, masterVol)
                         .putInt(KEY_BASE_OCTAVE, octave)
@@ -179,6 +188,27 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    private fun loadMidiMapFromPrefs(prefs: android.content.SharedPreferences): MutableMap<String, String> {
+        val map = mutableMapOf<String, String>()
+        val raw = prefs.getString(KEY_MIDI_MAP, null) ?: return map
+        raw.split(";").forEach { item ->
+            val idx = item.indexOf("=")
+            if (idx > 0) {
+                val controlId = item.substring(0, idx)
+                val midiCode = item.substring(idx + 1)
+                if (controlId.isNotBlank() && midiCode.isNotBlank()) {
+                    map[controlId] = midiCode
+                }
+            }
+        }
+        return map
+    }
+
+    private fun saveMidiMapToPrefs(prefs: android.content.SharedPreferences, map: Map<String, String>) {
+        val serialized = map.entries.joinToString(";") { "${it.key}=${it.value}" }
+        prefs.edit().putString(KEY_MIDI_MAP, serialized).apply()
     }
 
     private fun loadLayersFromPrefs(
@@ -342,6 +372,12 @@ class MainActivity : ComponentActivity() {
         }, mainHandler)
     }
 
+    private fun dispatchMidiCode(code: String) {
+        mainHandler.post {
+            onIncomingMidiAction?.invoke(code)
+        }
+    }
+
     private fun parseMidiBytes(msg: ByteArray, offset: Int, count: Int) {
         var i = offset
         val end = offset + count
@@ -360,6 +396,7 @@ class MainActivity : ComponentActivity() {
                         if (vel == 0) {
                             nativeNoteOff(note)
                         } else {
+                            dispatchMidiCode("NOTE:$note")
                             nativeNoteOn(note, vel / 127f)
                         }
                     }
@@ -376,6 +413,9 @@ class MainActivity : ComponentActivity() {
                     if (i + 2 < end) {
                         val cc = msg[i + 1].toInt() and 0x7F
                         val val7 = msg[i + 2].toInt() and 0x7F
+                        if (val7 >= 64) {
+                            dispatchMidiCode("CC:$cc")
+                        }
                         if (cc == 64) {
                             nativeSetSustain(val7 >= 64)
                         } else if (cc == 120 || cc == 123) {
@@ -420,6 +460,7 @@ private fun midiToNoteName(midi: Int): String {
     return "$pitch$octave"
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TmTimbresApp(
     initialSfPath: String?,
@@ -429,12 +470,14 @@ fun TmTimbresApp(
     initialMasterVolume: Float,
     initialOctave: Int,
     initialLayers: List<LayerUiState>,
+    initialMidiMap: Map<String, String>,
     midiDevices: List<String>,
+    onRegisterMidiHandler: (((String) -> Unit)?) -> Unit,
     onRefreshMidi: () -> Unit,
     onPickSoundFont: (Uri, (Boolean, String, List<String>) -> Unit) -> Unit,
     onSelectPreset: (Int, String?, String) -> Unit,
     onLayerChanged: (LayerUiState) -> Unit,
-    onSaveAllConfig: (List<LayerUiState>, Float, Int) -> Unit,
+    onSaveAllConfig: (List<LayerUiState>, Float, Int, Map<String, String>) -> Unit,
     onNoteOn: (Int, Float) -> Unit,
     onNoteOff: (Int) -> Unit,
     onPitchBend: (Int) -> Unit,
@@ -465,13 +508,93 @@ fun TmTimbresApp(
         }
     }
 
+    val midiMap = remember {
+        mutableStateMapOf<String, String>().apply {
+            putAll(initialMidiMap)
+        }
+    }
+
     var activeDialog by remember { mutableStateOf<String?>(null) }
     var configLayerIndex by remember { mutableIntStateOf(0) }
+    var learningControlId by remember { mutableStateOf<String?>(null) }
+    var learningControlLabel by remember { mutableStateOf("") }
+    var manualCcInput by remember { mutableStateOf("74") }
     var chordsText by remember { mutableStateOf(initialChordsText) }
     var searchQuery by remember { mutableStateOf("") }
 
     fun persistNow() {
-        onSaveAllConfig(layers.toList(), masterVolume, baseOctave)
+        onSaveAllConfig(layers.toList(), masterVolume, baseOctave, midiMap.toMap())
+    }
+
+    fun openMidiLearn(controlId: String, label: String) {
+        learningControlId = controlId
+        learningControlLabel = label
+        val currentCode = midiMap[controlId]
+        if (currentCode != null && currentCode.startsWith("CC:")) {
+            manualCcInput = currentCode.removePrefix("CC:")
+        }
+        activeDialog = "midi_learn"
+    }
+
+    fun executeControlAction(controlId: String) {
+        if (controlId.startsWith("slot_") && controlId.endsWith("_toggle")) {
+            val idx = controlId.removePrefix("slot_").removeSuffix("_toggle").toIntOrNull()?.minus(1)
+            if (idx != null && idx in 0 until 12) {
+                val layer = layers[idx]
+                val nextState = !layer.enabled
+                val updated = layer.copy(enabled = nextState)
+                layers[idx] = updated
+                onLayerChanged(updated)
+                persistNow()
+                if (!nextState) onAllNotesOff()
+            }
+            return
+        }
+        when (controlId) {
+            "octave_down" -> {
+                onAllNotesOff()
+                baseOctave = (baseOctave - 1).coerceIn(1, 6)
+                persistNow()
+            }
+            "octave_up" -> {
+                onAllNotesOff()
+                baseOctave = (baseOctave + 1).coerceIn(1, 6)
+                persistNow()
+            }
+            "sustain" -> {
+                sustainActive = !sustainActive
+                onSustain(sustainActive)
+            }
+            "mute" -> {
+                muted = !muted
+                onMasterGain(if (muted) 0f else masterVolume)
+                if (muted) onAllNotesOff()
+            }
+            "panic" -> {
+                onAllNotesOff()
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onRegisterMidiHandler { code ->
+            if (activeDialog == "midi_learn" && learningControlId != null) {
+                val targetId = learningControlId!!
+                midiMap[targetId] = code
+                persistNow()
+                Toast.makeText(context, "MIDI vinculado: $code", Toast.LENGTH_SHORT).show()
+                activeDialog = null
+                learningControlId = null
+                return@onRegisterMidiHandler
+            }
+            val matchedControl = midiMap.entries.firstOrNull { it.value == code }?.key
+            if (matchedControl != null) {
+                executeControlAction(matchedControl)
+            }
+        }
+        onDispose {
+            onRegisterMidiHandler(null)
+        }
     }
 
     val sfPickerLauncher = rememberLauncherForActivityResult(
@@ -513,7 +636,6 @@ fun TmTimbresApp(
                 .padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Barra superior: Carregar SF2, Salvar, Config Áudio, MIDI, Cifras, Pesquisar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -551,657 +673,23 @@ fun TmTimbresApp(
                 IconButton(
                     onClick = {
                         persistNow()
-                        Toast.makeText(context, "Configuração dos 12 slots salva!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Configuração dos 12 slots e MIDI salva!", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(Icons.Default.Save, contentDescription = "Salvar", tint = Color(0xFFFFCA28), modifier = Modifier.size(18.dp))
                 }
 
-                IconButton(
-                    onClick = { activeDialog = "audio_config" },
-                    modifier = Modifier.size(30.dp)
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .combinedClickable(
+                            onClick = { activeDialog = "audio_config" },
+                            onLongClick = { openMidiLearn("mute", "Silenciar / Áudio") }
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
                         contentDescription = "Áudio",
-                        tint = if (muted) Color(0xFFFF5252) else Color(0xFF66BB6A),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        onRefreshMidi()
-                        activeDialog = "midi_config"
-                    },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.Usb, contentDescription = "MIDI", tint = Color(0xFF29B6F6), modifier = Modifier.size(18.dp))
-                }
-
-                IconButton(
-                    onClick = { activeDialog = "chords" },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.EditNote, contentDescription = "Cifras", modifier = Modifier.size(18.dp))
-                }
-
-                IconButton(
-                    onClick = { activeDialog = "web_yt" },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = "Pesquisar", modifier = Modifier.size(18.dp))
-                }
-            }
-
-            // 12 slots na tela inicial: LIGADO/DESLIG., + Add Timbre (carrega ao tocar), Config do timbre e fader vertical
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                layers.forEachIndexed { idx, layer ->
-                    val presetLabel = presets.getOrNull(layer.presetIndex) ?: "Timbre ${layer.presetIndex + 1}"
-                    Row(
-                        modifier = Modifier
-                            .width(214.dp)
-                            .background(
-                                if (layer.enabled) Color(0xFF1F2736) else Color(0xFF12161D),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .border(
-                                width = if (layer.enabled) 2.dp else 1.dp,
-                                color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF263040),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Slot ${idx + 1}${if (layer.octaveOffset != 0) " (${if (layer.octaveOffset > 0) "+${layer.octaveOffset}" else layer.octaveOffset})" else ""}",
-                                    color = if (layer.enabled) Color(0xFFFFB300) else Color(0xFF90A4AE),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                IconButton(
-                                    onClick = {
-                                        configLayerIndex = idx
-                                        activeDialog = "slot_config"
-                                    },
-                                    modifier = Modifier.size(26.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Tune,
-                                        contentDescription = "Config Timbre",
-                                        tint = Color(0xFFB0BEC5),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-
-                                Button(
-                                    onClick = {
-                                        val nextState = !layer.enabled
-                                        val updated = layer.copy(enabled = nextState)
-                                        layers[idx] = updated
-                                        onLayerChanged(updated)
-                                        persistNow()
-                                        if (!nextState) onAllNotesOff()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (layer.enabled) Color(0xFF2E7D32) else Color(0xFF37474F),
-                                        contentColor = Color.White
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.height(30.dp)
-                                ) {
-                                    Text(
-                                        text = if (layer.enabled) "LIGADO" else "DESLIG.",
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    configLayerIndex = idx
-                                    activeDialog = "pick_layer_preset"
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(34.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (layer.enabled || presets.isNotEmpty()) presetLabel else "+ Add Timbre",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        // Fader de volume vertical individual por timbre
-                        Column(
-                            modifier = Modifier
-                                .width(44.dp)
-                                .height(72.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${(layer.volume01 * 100).toInt()}%",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFFCA28)
-                            )
-
-                            Box(
-                                modifier = Modifier
-                                    .width(40.dp)
-                                    .height(48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Slider(
-                                    value = layer.volume01,
-                                    onValueChange = { vol ->
-                                        val updated = layer.copy(volume01 = vol, enabled = true)
-                                        layers[idx] = updated
-                                        onLayerChanged(updated)
-                                    },
-                                    onValueChangeFinished = { persistNow() },
-                                    modifier = Modifier
-                                        .width(56.dp)
-                                        .graphicsLayer(rotationZ = -90f)
-                                )
-                            }
-
-                            Text(
-                                text = "VOL",
-                                fontSize = 9.sp,
-                                color = Color(0xFFB0BEC5)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Painel lateral esquerdo + teclado com teclas brancas e pretas
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(96.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("Oitava: $baseOctave", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalButton(
-                            onClick = {
-                                onAllNotesOff()
-                                baseOctave = (baseOctave - 1).coerceIn(1, 6)
-                                persistNow()
-                            },
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(32.dp)
-                        ) { Text("-") }
-                        FilledTonalButton(
-                            onClick = {
-                                onAllNotesOff()
-                                baseOctave = (baseOctave + 1).coerceIn(1, 6)
-                                persistNow()
-                            },
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(32.dp)
-                        ) { Text("+") }
-                    }
-
-                    FilterChip(
-                        selected = sustainActive,
-                        onClick = {
-                            sustainActive = !sustainActive
-                            onSustain(sustainActive)
-                        },
-                        label = { Text("Sustain", fontSize = 11.sp) }
-                    )
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Geral: ${(masterVolume * 100).toInt()}%", fontSize = 10.sp)
-                        Slider(
-                            value = masterVolume,
-                            onValueChange = {
-                                masterVolume = it
-                                if (!muted) onMasterGain(it)
-                            },
-                            onValueChangeFinished = { persistNow() },
-                            modifier = Modifier.height(22.dp)
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        OutlinedButton(
-                            onClick = { onPitchBend(4096) },
-                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("PB-", fontSize = 10.sp) }
-                        OutlinedButton(
-                            onClick = { onPitchBend(8192) },
-                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("0", fontSize = 10.sp) }
-                        OutlinedButton(
-                            onClick = { onPitchBend(12288) },
-                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("PB+", fontSize = 10.sp) }
-                    }
-                }
-
-                val startMidi = (baseOctave + 1) * 12
-                val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23)
-                val blackAfterWhiteIndex = mapOf(
-                    0 to 1,
-                    1 to 3,
-                    3 to 6,
-                    4 to 8,
-                    5 to 10,
-                    7 to 13,
-                    8 to 15,
-                    10 to 18,
-                    11 to 20,
-                    12 to 22
-                )
-                val pressedKeys = remember { mutableStateListOf<Int>() }
-
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF090B0E), RoundedCornerShape(10.dp))
-                        .padding(4.dp)
-                ) {
-                    val whiteCount = whiteOffsets.size
-                    val whiteWidth = maxWidth / whiteCount
-                    val blackWidth = whiteWidth * 0.62f
-                    val blackHeight = maxHeight * 0.56f
-
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        whiteOffsets.forEach { offset ->
-                            val midiNote = (startMidi + offset).coerceIn(0, 127)
-                            val isPressed = pressedKeys.contains(midiNote)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(
-                                        if (isPressed) Color(0xFFFFD54F) else Color(0xFFF5F7FA),
-                                        RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
-                                    )
-                                    .clickable {
-                                        if (isPressed) {
-                                            pressedKeys.remove(midiNote)
-                                            onNoteOff(midiNote)
-                                        } else {
-                                            pressedKeys.add(midiNote)
-                                            onNoteOn(midiNote, 0.85f)
-                                        }
-                                    },
-                                contentAlignment = Alignment.BottomCenter
-                            ) {
-                                Text(
-                                    text = midiToNoteName(midiNote),
-                                    color = Color.DarkGray,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    blackAfterWhiteIndex.forEach { (wIdx, bOffset) ->
-                        val midiNote = (startMidi + bOffset).coerceIn(0, 127)
-                        val isPressed = pressedKeys.contains(midiNote)
-                        val leftOffset = (whiteWidth * (wIdx + 1)) - (blackWidth / 2f)
-                        Box(
-                            modifier = Modifier
-                                .offset(x = leftOffset, y = 0.dp)
-                                .width(blackWidth)
-                                .height(blackHeight)
-                                .zIndex(2f)
-                                .background(
-                                    if (isPressed) Color(0xFFFF8F00) else Color(0xFF1C212B),
-                                    RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
-                                )
-                                .border(1.dp, Color(0xFF37474F), RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
-                                .clickable {
-                                    if (isPressed) {
-                                        pressedKeys.remove(midiNote)
-                                        onNoteOff(midiNote)
-                                    } else {
-                                        pressedKeys.add(midiNote)
-                                        onNoteOn(midiNote, 0.85f)
-                                    }
-                                },
-                            contentAlignment = Alignment.BottomCenter
-                        ) {
-                            Text(
-                                text = midiToNoteName(midiNote),
-                                color = Color(0xFFE0E0E0),
-                                fontSize = 8.sp,
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Seleção de timbre: ao tocar no nome já carrega, ativa e fecha na hora
-        if (activeDialog == "pick_layer_preset") {
-            AlertDialog(
-                onDismissRequest = { activeDialog = null },
-                title = { Text("Escolher Timbre — Slot ${configLayerIndex + 1}") },
-                text = {
-                    if (presets.isEmpty()) {
-                        Text("Carregue primeiro um arquivo .sf2 pelo botão 'SF2' na barra superior.")
-                    } else {
-                        LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                            itemsIndexed(presets) { presetIdx, name ->
-                                val currentLayer = layers[configLayerIndex]
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            val updated = currentLayer.copy(
-                                                presetIndex = presetIdx,
-                                                enabled = true
-                                            )
-                                            layers[configLayerIndex] = updated
-                                            if (configLayerIndex == 0) {
-                                                selectedPreset = presetIdx
-                                                onSelectPreset(presetIdx, sfPath, sfName)
-                                            }
-                                            onLayerChanged(updated)
-                                            persistNow()
-                                            activeDialog = null
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = (presetIdx == currentLayer.presetIndex),
-                                        onClick = null
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("${presetIdx + 1}. $name", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { activeDialog = null }) { Text("Fechar") }
-                }
-            )
-        }
-
-        // Configurações individuais do timbre (Oitava do slot, Volume e reset de faixa)
-        if (activeDialog == "slot_config") {
-            val currentLayer = layers[configLayerIndex]
-            AlertDialog(
-                onDismissRequest = { activeDialog = null },
-                title = { Text("Configurações — Slot ${configLayerIndex + 1}") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "Timbre: ${presets.getOrNull(currentLayer.presetIndex) ?: "Timbre ${currentLayer.presetIndex + 1}"}",
-                            fontWeight = FontWeight.SemiBold
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Oitava do timbre: ${currentLayer.octaveOffset}")
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        val nextOct = (currentLayer.octaveOffset - 1).coerceIn(-3, 3)
-                                        val updated = currentLayer.copy(octaveOffset = nextOct, enabled = true)
-                                        layers[configLayerIndex] = updated
-                                        onLayerChanged(updated)
-                                        persistNow()
-                                    }
-                                ) { Text("-1") }
-                                FilledTonalButton(
-                                    onClick = {
-                                        val nextOct = (currentLayer.octaveOffset + 1).coerceIn(-3, 3)
-                                        val updated = currentLayer.copy(octaveOffset = nextOct, enabled = true)
-                                        layers[configLayerIndex] = updated
-                                        onLayerChanged(updated)
-                                        persistNow()
-                                    }
-                                ) { Text("+1") }
-                            }
-                        }
-
-                        Column {
-                            Text("Volume do timbre: ${(currentLayer.volume01 * 100).toInt()}%")
-                            Slider(
-                                value = currentLayer.volume01,
-                                onValueChange = { vol ->
-                                    val updated = layers[configLayerIndex].copy(volume01 = vol, enabled = true)
-                                    layers[configLayerIndex] = updated
-                                    onLayerChanged(updated)
-                                },
-                                onValueChangeFinished = { persistNow() }
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val resetLayer = currentLayer.copy(
-                                    minKey = 0,
-                                    maxKey = 127,
-                                    octaveOffset = 0,
-                                    volume01 = 1.0f
-                                )
-                                layers[configLayerIndex] = resetLayer
-                                onLayerChanged(resetLayer)
-                                persistNow()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Resetar ajustes deste slot")
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { activeDialog = null }) { Text("Concluir") }
-                }
-            )
-        }
-
-        // Configurações de Áudio (Volume Geral, Mudo e All Notes Off)
-        if (activeDialog == "audio_config") {
-            AlertDialog(
-                onDismissRequest = { activeDialog = null },
-                title = { Text("Configurações de Áudio") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Volume Geral: ${(masterVolume * 100).toInt()}%")
-                        Slider(
-                            value = masterVolume,
-                            onValueChange = { vol ->
-                                masterVolume = vol
-                                if (!muted) onMasterGain(vol)
-                            },
-                            onValueChangeFinished = { persistNow() }
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    muted = !muted
-                                    onMasterGain(if (muted) 0f else masterVolume)
-                                    if (muted) onAllNotesOff()
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(if (muted) "Ativar Som" else "Silenciar")
-                            }
-
-                            Button(
-                                onClick = {
-                                    onAllNotesOff()
-                                    Toast.makeText(context, "Todas as notas paradas", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Parar Notas")
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { activeDialog = null }) { Text("Fechar") }
-                }
-            )
-        }
-
-        // Configurações MIDI (Dispositivos conectados, atualizar e All Notes Off)
-        if (activeDialog == "midi_config") {
-            AlertDialog(
-                onDismissRequest = { activeDialog = null },
-                title = { Text("Configurações MIDI") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (midiDevices.isEmpty()) {
-                            Text("Nenhum controlador MIDI detectado. Conecte via cabo USB OTG ou Bluetooth e toque em Atualizar.")
-                        } else {
-                            midiDevices.forEach { devName ->
-                                Text("• $devName", fontWeight = FontWeight.Medium)
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { onRefreshMidi() },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Atualizar MIDI")
-                            }
-                            Button(
-                                onClick = { onAllNotesOff() },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Panic MIDI")
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { activeDialog = null }) { Text("Fechar") }
-                }
-            )
-        }
-
-        if (activeDialog == "chords") {
-            AlertDialog(
-                onDismissRequest = { activeDialog = null },
-                title = { Text("Bloco de Cifras") },
-                text = {
-                    OutlinedTextField(
-                        value = chordsText,
-                        onValueChange = { chordsText = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(200.dp),
-                        placeholder = { Text("Escreva aqui as suas cifras...") }
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        onSaveChords(chordsText)
-                        activeDialog = null
-                    }) { Text("Guardar") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { activeDialog = null }) { Text("Cancelar") }
-                }
-            )
-        }
-
-        if (activeDialog == "web_yt") {
-            AlertDialog(
-                onDismissRequest = { activeDialog = null },
-                title = { Text("Pesquisar Cifra / Aula") },
-                text = {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        label = { Text("Música ou timbre") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                },
-                confirmButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            val q = Uri.encode(searchQuery.ifBlank { "cifra teclado" })
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q"))
-                            context.startActivity(intent)
-                            activeDialog = null
-                        }) { Text("Web") }
-
-                        TextButton(onClick = {
-                            val q = Uri.encode(searchQuery.ifBlank { "tutorial teclado" })
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q"))
-                            context.startActivity(intent)
-                            activeDialog = null
-                        }) { Text("YouTube") }
-                    }
-                }
-            )
-        }
-    }
-}
+                        tint = if (muted) Color(0xFFFF5252) else Color(0xFF6
