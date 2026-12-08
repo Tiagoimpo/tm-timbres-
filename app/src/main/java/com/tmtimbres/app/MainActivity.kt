@@ -52,7 +52,10 @@ import java.io.FileOutputStream
 data class LayerUiState(
     val index: Int,
     val enabled: Boolean = false,
+    val sfPath: String = "",
+    val sfLabel: String = "",
     val presetIndex: Int = -1,
+    val presetName: String = "",
     val minKey: Int = 0,
     val maxKey: Int = 127,
     val octaveOffset: Int = 0,
@@ -84,12 +87,11 @@ class MainActivity : ComponentActivity() {
 
     private external fun nativeStartAudio(): Boolean
     private external fun nativeStopAudio()
-    private external fun nativeLoadSoundFont(path: String): Boolean
-    private external fun nativeGetPresetCount(): Int
-    private external fun nativeGetPresetName(index: Int): String
+    private external fun nativeLoadLayerSoundFont(layerIndex: Int, path: String): Boolean
+    private external fun nativeGetLayerPresetCount(layerIndex: Int): Int
+    private external fun nativeGetLayerPresetName(layerIndex: Int, presetIndex: Int): String
     private external fun nativeNoteOn(key: Int, velocity: Float)
     private external fun nativeNoteOff(key: Int)
-    private external fun nativeSetMainPreset(presetIndex: Int)
     private external fun nativeSetLayerConfig(
         layerIndex: Int,
         enabled: Boolean,
@@ -116,11 +118,8 @@ class MainActivity : ComponentActivity() {
         }
 
         private const val PREFS_NAME = "tm_timbres_prefs"
-        private const val KEY_SF_PATH = "last_sf_path"
-        private const val KEY_SF_NAME = "last_sf_name"
-        private const val KEY_PRESET_IDX = "last_preset_idx"
         private const val KEY_CHORDS_TEXT = "chords_notepad_text"
-        private const val KEY_LAYERS_STATE = "layers_state_v2"
+        private const val KEY_LAYERS_STATE = "layers_state_v3"
         private const val KEY_MASTER_VOL = "master_volume_01"
         private const val KEY_BASE_OCTAVE = "base_octave"
         private const val KEY_MIDI_MAP = "midi_control_map_v1"
@@ -134,9 +133,6 @@ class MainActivity : ComponentActivity() {
         ensureSfFoldersExist()
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val savedSfPath = prefs.getString(KEY_SF_PATH, null)
-        val savedSfName = prefs.getString(KEY_SF_NAME, "Nenhum SoundFont (.sf2)") ?: "Nenhum SoundFont (.sf2)"
-        val savedPresetIdx = prefs.getInt(KEY_PRESET_IDX, -1)
         val savedChords = prefs.getString(KEY_CHORDS_TEXT, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: ""
         val savedMasterVol = prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
         val savedOctave = prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
@@ -145,6 +141,9 @@ class MainActivity : ComponentActivity() {
 
         nativeSetMasterGain(savedMasterVol)
         savedLayers.forEach { layer ->
+            if (layer.sfPath.isNotBlank() && File(layer.sfPath).exists()) {
+                nativeLoadLayerSoundFont(layer.index, layer.sfPath)
+            }
             nativeSetLayerConfig(
                 layer.index,
                 layer.enabled,
@@ -158,9 +157,6 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             TmTimbresApp(
-                initialSfPath = savedSfPath,
-                initialSfName = savedSfName,
-                initialPresetIndex = savedPresetIdx,
                 initialChordsText = savedChords,
                 initialMasterVolume = savedMasterVol,
                 initialOctave = savedOctave,
@@ -168,21 +164,13 @@ class MainActivity : ComponentActivity() {
                 initialMidiMap = savedMidiMap,
                 midiDevices = connectedMidiNames,
                 onListSavedSoundFonts = { listSavedSoundFonts() },
-                onLoadSavedSoundFont = { path, name, onResult ->
-                    loadExistingSoundFont(path, name, onResult)
+                onLoadLayerSfPath = { layerIdx, path, label, onResult ->
+                    loadSoundFontForLayer(layerIdx, path, label, onResult)
                 },
                 onRegisterMidiHandler = { handler -> onIncomingMidiAction = handler },
                 onRefreshMidi = { refreshConnectedMidiDevices() },
-                onPickSoundFont = { uri, onResult ->
-                    importAndLoadSoundFont(uri, onResult)
-                },
-                onSelectPreset = { idx, sfPath, sfName ->
-                    if (idx >= 0) nativeSetMainPreset(idx)
-                    prefs.edit()
-                        .putInt(KEY_PRESET_IDX, idx)
-                        .putString(KEY_SF_PATH, sfPath)
-                        .putString(KEY_SF_NAME, sfName)
-                        .apply()
+                onPickSoundFontForLayer = { layerIdx, uri, onResult ->
+                    importAndLoadSoundFontForLayer(layerIdx, uri, onResult)
                 },
                 onLayerChanged = { layer ->
                     nativeSetLayerConfig(
@@ -249,43 +237,87 @@ class MainActivity : ComponentActivity() {
         return items
     }
 
-    private fun loadExistingSoundFont(
+    private data class LayerSfLoadResult(
+        val ok: Boolean,
+        val path: String,
+        val label: String,
+        val presets: List<String>
+    )
+
+    private fun loadSoundFontForLayer(
+        layerIndex: Int,
         path: String,
-        displayName: String,
-        onResult: (Boolean, String, String, List<String>) -> Unit
+        label: String,
+        onResult: (LayerSfLoadResult) -> Unit
     ) {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    val ok = nativeLoadSoundFont(path)
+                    val ok = nativeLoadLayerSoundFont(layerIndex, path)
                     if (!ok) {
-                        return@withContext QuadResult(false, path, displayName, emptyList())
+                        return@withContext LayerSfLoadResult(false, path, label, emptyList())
                     }
-                    val count = nativeGetPresetCount()
+                    val count = nativeGetLayerPresetCount(layerIndex)
                     val names = (0 until count).map { i ->
-                        nativeGetPresetName(i).ifBlank { "Timbre ${i + 1}" }
+                        nativeGetLayerPresetName(layerIndex, i).ifBlank { "Timbre ${i + 1}" }
                     }
-                    getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_SF_PATH, path)
-                        .putString(KEY_SF_NAME, displayName)
-                        .apply()
-                    QuadResult(true, path, displayName, names)
+                    LayerSfLoadResult(true, path, label, names)
                 } catch (_: Exception) {
-                    QuadResult(false, path, displayName, emptyList())
+                    LayerSfLoadResult(false, path, label, emptyList())
                 }
             }
-            onResult(result.ok, result.path, result.name, result.presets)
+            onResult(result)
         }
     }
 
-    private data class QuadResult(
-        val ok: Boolean,
-        val path: String,
-        val name: String,
-        val presets: List<String>
-    )
+    private fun importAndLoadSoundFontForLayer(
+        layerIndex: Int,
+        uri: Uri,
+        onResult: (LayerSfLoadResult) -> Unit
+    ) {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    ensureSfFoldersExist()
+                    val displayName = queryDisplayName(uri) ?: "soundfont.sf2"
+                    val category = detectCategoryFromName(displayName)
+                    val sfDir = File(filesDir, "soundfonts/$category").apply { mkdirs() }
+                    val outFile = File(sfDir, displayName)
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(outFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    } ?: return@withContext LayerSfLoadResult(false, "", displayName, emptyList())
+
+                    val ok = nativeLoadLayerSoundFont(layerIndex, outFile.absolutePath)
+                    if (!ok) {
+                        return@withContext LayerSfLoadResult(false, outFile.absolutePath, displayName, emptyList())
+                    }
+
+                    val count = nativeGetLayerPresetCount(layerIndex)
+                    val names = (0 until count).map { i ->
+                        nativeGetLayerPresetName(layerIndex, i).ifBlank { "Timbre ${i + 1}" }
+                    }
+                    LayerSfLoadResult(true, outFile.absolutePath, "$category/$displayName", names)
+                } catch (_: Exception) {
+                    LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList())
+                }
+            }
+            onResult(result)
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) {
+                return cursor.getString(idx)
+            }
+        }
+        return uri.lastPathSegment
+    }
 
     private fun loadMidiMapFromPrefs(prefs: android.content.SharedPreferences): MutableMap<String, String> {
         val map = mutableMapOf<String, String>()
@@ -314,7 +346,10 @@ class MainActivity : ComponentActivity() {
             LayerUiState(
                 index = idx,
                 enabled = false,
+                sfPath = "",
+                sfLabel = "",
                 presetIndex = -1,
+                presetName = "",
                 minKey = 0,
                 maxKey = 127,
                 octaveOffset = 0,
@@ -323,20 +358,23 @@ class MainActivity : ComponentActivity() {
         }
         if (raw.isNullOrBlank()) return baseList
 
-        raw.split(";").forEach { entry ->
-            val parts = entry.split(",")
-            if (parts.size >= 7) {
+        raw.split("|").forEach { entry ->
+            val parts = entry.split("~~")
+            if (parts.size >= 9) {
                 val idx = parts[0].toIntOrNull() ?: return@forEach
                 if (idx in 0 until 12) {
-                    val pIdx = parts[2].toIntOrNull() ?: -1
+                    val pIdx = parts[4].toIntOrNull() ?: -1
                     baseList[idx] = LayerUiState(
                         index = idx,
                         enabled = parts[1] == "1",
+                        sfPath = parts[2],
+                        sfLabel = parts[3],
                         presetIndex = if (pIdx >= 0) pIdx else -1,
-                        minKey = (parts[3].toIntOrNull() ?: 0).coerceIn(0, 127),
-                        maxKey = (parts[4].toIntOrNull() ?: 127).coerceIn(0, 127),
-                        octaveOffset = (parts[5].toIntOrNull() ?: 0).coerceIn(-3, 3),
-                        volume01 = (parts[6].toFloatOrNull() ?: 1.0f).coerceIn(0f, 1f)
+                        presetName = parts[5],
+                        minKey = (parts[6].toIntOrNull() ?: 0).coerceIn(0, 127),
+                        maxKey = (parts[7].toIntOrNull() ?: 127).coerceIn(0, 127),
+                        octaveOffset = (parts[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
+                        volume01 = (parts.getOrNull(9)?.toFloatOrNull() ?: 1.0f).coerceIn(0f, 1f)
                     )
                 }
             }
@@ -348,64 +386,22 @@ class MainActivity : ComponentActivity() {
         prefs: android.content.SharedPreferences,
         layersList: List<LayerUiState>
     ) {
-        val serialized = layersList.joinToString(";") { l ->
+        val serialized = layersList.joinToString("|") { l ->
             val en = if (l.enabled) 1 else 0
-            "${l.index},$en,${l.presetIndex},${l.minKey},${l.maxKey},${l.octaveOffset},${l.volume01}"
+            listOf(
+                l.index,
+                en,
+                l.sfPath.replace("|", "").replace("~~", ""),
+                l.sfLabel.replace("|", "").replace("~~", ""),
+                l.presetIndex,
+                l.presetName.replace("|", "").replace("~~", ""),
+                l.minKey,
+                l.maxKey,
+                l.octaveOffset,
+                l.volume01
+            ).joinToString("~~")
         }
         prefs.edit().putString(KEY_LAYERS_STATE, serialized).apply()
-    }
-
-    private fun importAndLoadSoundFont(
-        uri: Uri,
-        onResult: (Boolean, String, String, List<String>) -> Unit
-    ) {
-        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    ensureSfFoldersExist()
-                    val displayName = queryDisplayName(uri) ?: "soundfont.sf2"
-                    val category = detectCategoryFromName(displayName)
-                    val sfDir = File(filesDir, "soundfonts/$category").apply { mkdirs() }
-                    val outFile = File(sfDir, displayName)
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    } ?: return@withContext QuadResult(false, "", displayName, emptyList())
-
-                    val ok = nativeLoadSoundFont(outFile.absolutePath)
-                    if (!ok) {
-                        return@withContext QuadResult(false, outFile.absolutePath, displayName, emptyList())
-                    }
-
-                    val count = nativeGetPresetCount()
-                    val names = (0 until count).map { i ->
-                        nativeGetPresetName(i).ifBlank { "Timbre ${i + 1}" }
-                    }
-                    getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_SF_PATH, outFile.absolutePath)
-                        .putString(KEY_SF_NAME, "$category/$displayName")
-                        .apply()
-
-                    QuadResult(true, outFile.absolutePath, "$category/$displayName", names)
-                } catch (_: Exception) {
-                    QuadResult(false, "", "Erro ao carregar .sf2", emptyList())
-                }
-            }
-            onResult(result.ok, result.path, result.name, result.presets)
-        }
-    }
-
-    private fun queryDisplayName(uri: Uri): String? {
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && cursor.moveToFirst()) {
-                return cursor.getString(idx)
-            }
-        }
-        return uri.lastPathSegment
     }
 
     private fun setupMidiListener() {
@@ -560,9 +556,6 @@ private fun midiToNoteName(midi: Int): String {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TmTimbresApp(
-    initialSfPath: String?,
-    initialSfName: String,
-    initialPresetIndex: Int,
     initialChordsText: String,
     initialMasterVolume: Float,
     initialOctave: Int,
@@ -570,11 +563,10 @@ fun TmTimbresApp(
     initialMidiMap: Map<String, String>,
     midiDevices: List<String>,
     onListSavedSoundFonts: () -> List<SavedSfItem>,
-    onLoadSavedSoundFont: (String, String, (Boolean, String, String, List<String>) -> Unit) -> Unit,
+    onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit,
     onRegisterMidiHandler: (((String) -> Unit)?) -> Unit,
     onRefreshMidi: () -> Unit,
-    onPickSoundFont: (Uri, (Boolean, String, String, List<String>) -> Unit) -> Unit,
-    onSelectPreset: (Int, String?, String) -> Unit,
+    onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
     onLayerChanged: (LayerUiState) -> Unit,
     onSaveAllConfig: (List<LayerUiState>, Float, Int, Map<String, String>) -> Unit,
     onNoteOn: (Int, Float) -> Unit,
@@ -588,11 +580,6 @@ fun TmTimbresApp(
     val context = LocalContext.current
 
     var selectedTab by remember { mutableIntStateOf(0) }
-
-    var sfPath by remember { mutableStateOf(initialSfPath) }
-    var sfName by remember { mutableStateOf(initialSfName) }
-    var presets by remember { mutableStateOf<List<String>>(emptyList()) }
-    var selectedPreset by remember { mutableIntStateOf(initialPresetIndex) }
     var isLoadingSf by remember { mutableStateOf(false) }
     var savedSfItems by remember { mutableStateOf(onListSavedSoundFonts()) }
 
@@ -608,6 +595,10 @@ fun TmTimbresApp(
                 add(LayerUiState(index = size, enabled = false, presetIndex = -1))
             }
         }
+    }
+
+    val layerPresetsCache = remember {
+        mutableStateMapOf<Int, List<String>>()
     }
 
     val midiMap = remember {
@@ -706,14 +697,26 @@ fun TmTimbresApp(
         onSaveAllConfig(layers.toList(), masterVolume, baseOctave, midiMap.toMap())
     }
 
-    fun applyLoadedSf(loadedPath: String, loadedName: String, loadedPresets: List<String>) {
-        sfPath = loadedPath
-        sfName = loadedName
-        presets = loadedPresets
+    fun onSfLoadedForTargetLayer(targetIdx: Int, res: LayerSfLoadResult) {
+        isLoadingSf = false
+        if (!res.ok) {
+            Toast.makeText(context, "Falha ao carregar o ficheiro .sf2", Toast.LENGTH_SHORT).show()
+            return
+        }
         savedSfItems = onListSavedSoundFonts()
-        val validIdx = if (loadedPresets.isEmpty()) -1 else selectedPreset.coerceIn(0, loadedPresets.size - 1)
-        selectedPreset = validIdx
-        onSelectPreset(validIdx, loadedPath, loadedName)
+        layerPresetsCache[targetIdx] = res.presets
+        val firstName = res.presets.firstOrNull() ?: "Timbre 1"
+        val updated = layers[targetIdx].copy(
+            sfPath = res.path,
+            sfLabel = res.label,
+            presetIndex = 0,
+            presetName = firstName,
+            enabled = true
+        )
+        layers[targetIdx] = updated
+        onLayerChanged(updated)
+        persistNow()
+        Toast.makeText(context, "Slot ${targetIdx + 1}: $firstName", Toast.LENGTH_SHORT).show()
     }
 
     fun openMidiLearn(controlId: String, label: String) {
@@ -792,15 +795,10 @@ fun TmTimbresApp(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
+            val targetIdx = configLayerIndex
             isLoadingSf = true
-            onPickSoundFont(uri) { ok, loadedPath, loadedName, loadedPresets ->
-                isLoadingSf = false
-                if (ok) {
-                    applyLoadedSf(loadedPath, loadedName, loadedPresets)
-                    Toast.makeText(context, "Salvo em $loadedName", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Falha ao ler o arquivo .sf2", Toast.LENGTH_SHORT).show()
-                }
+            onPickSoundFontForLayer(targetIdx, uri) { res ->
+                onSfLoadedForTargetLayer(targetIdx, res)
             }
         }
     }
@@ -850,16 +848,8 @@ fun TmTimbresApp(
                     label = { Text("DAW", fontSize = 11.sp) }
                 )
 
-                Button(
-                    onClick = { sfPickerLauncher.launch(arrayOf("*/*")) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text(if (isLoadingSf) "..." else "SF2", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-
                 Text(
-                    text = sfName,
+                    text = "12 Slots Independentes",
                     color = Color(0xFFB0BEC5),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -935,8 +925,8 @@ fun TmTimbresApp(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     layers.forEachIndexed { idx, layer ->
-                        val presetLabel = if (layer.presetIndex >= 0 && layer.presetIndex < presets.size) {
-                            presets[layer.presetIndex]
+                        val presetLabel = if (layer.presetName.isNotBlank()) {
+                            layer.presetName
                         } else {
                             "+ Add Timbre"
                         }
@@ -1020,6 +1010,11 @@ fun TmTimbresApp(
                                     onClick = {
                                         savedSfItems = onListSavedSoundFonts()
                                         configLayerIndex = idx
+                                        if (layer.sfPath.isNotBlank() && layerPresetsCache[idx] == null) {
+                                            onLoadLayerSfPath(idx, layer.sfPath, layer.sfLabel) { res ->
+                                                if (res.ok) layerPresetsCache[idx] = res.presets
+                                            }
+                                        }
                                         activeDialog = "pick_layer_preset"
                                     },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -1028,7 +1023,7 @@ fun TmTimbresApp(
                                         .fillMaxWidth()
                                         .height(34.dp)
                                 ) {
-                                    if (layer.presetIndex < 0) {
+                                    if (layer.presetName.isBlank()) {
                                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(Modifier.width(4.dp))
                                     }
@@ -1104,7 +1099,7 @@ fun TmTimbresApp(
                                     stopDawPlayback()
                                     recordStartMs = System.currentTimeMillis()
                                     isRecording = true
-                                    Toast.makeText(context, "Gravando nas pistas armadas...", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "A gravar nas pistas armadas...", Toast.LENGTH_SHORT).show()
                                 } else {
                                     isRecording = false
                                     onAllNotesOff()
@@ -1117,7 +1112,7 @@ fun TmTimbresApp(
                             ),
                             modifier = Modifier.height(34.dp)
                         ) {
-                            Text(if (isRecording) "GRAVANDO (TOCAR)" else "REC", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text(if (isRecording) "A GRAVAR (TOCAR)" else "REC", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
 
                         Button(
@@ -1428,7 +1423,7 @@ fun TmTimbresApp(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Aperte um botão/pad no seu controlador MIDI agora para capturar automaticamente, ou digite um número CC abaixo:",
+                            text = "Prima um botão/pad no seu controlador MIDI agora para capturar automaticamente, ou indique um número CC abaixo:",
                             fontSize = 12.sp
                         )
                         Text(
@@ -1464,7 +1459,7 @@ fun TmTimbresApp(
                             }
                             activeDialog = null
                             learningControlId = null
-                        }) { Text("Salvar CC") }
+                        }) { Text("Guardar CC") }
                     }
                 },
                 dismissButton = {
@@ -1477,33 +1472,62 @@ fun TmTimbresApp(
         }
 
         if (activeDialog == "pick_layer_preset") {
+            val currentLayer = layers[configLayerIndex]
+            val slotPresets = layerPresetsCache[configLayerIndex] ?: emptyList()
+
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
-                title = { Text("Escolher Timbre — Slot ${configLayerIndex + 1}") },
+                title = { Text("Slot ${configLayerIndex + 1} — Ficheiro SF2 e Timbre") },
                 text = {
                     LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                        item {
+                            Button(
+                                onClick = {
+                                    activeDialog = null
+                                    sfPickerLauncher.launch(arrayOf("*/*"))
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (isLoadingSf) "A importar..." else "Importar novo .sf2 para este Slot")
+                            }
+                            if (currentLayer.sfLabel.isNotBlank()) {
+                                Text(
+                                    text = "SF2 atual do Slot ${configLayerIndex + 1}: ${currentLayer.sfLabel}",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFB0BEC5),
+                                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                                )
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        }
+
                         if (savedSfItems.isNotEmpty()) {
                             item {
                                 Text(
-                                    text = "Pastas salvas no app (pianos / strings / pad / outros):",
+                                    text = "Ficheiros guardados no app (pianos / strings / pad / outros):",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     color = Color(0xFFFFCA28),
-                                    modifier = Modifier.padding(bottom = 4.dp)
+                                    modifier = Modifier.padding(vertical = 4.dp)
                                 )
                             }
                             items(savedSfItems) { sfItem ->
+                                val isCurrentSf = currentLayer.sfPath == sfItem.path
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .background(
+                                            if (isCurrentSf) Color(0xFF1F2B3D) else Color.Transparent,
+                                            RoundedCornerShape(6.dp)
+                                        )
                                         .clickable {
                                             isLoadingSf = true
-                                            onLoadSavedSoundFont(sfItem.path, "${sfItem.category}/${sfItem.name}") { ok, p, n, list ->
-                                                isLoadingSf = false
-                                                if (ok) {
-                                                    applyLoadedSf(p, n, list)
-                                                    Toast.makeText(context, "Carregado: ${sfItem.name}", Toast.LENGTH_SHORT).show()
-                                                }
+                                            onLoadLayerSfPath(
+                                                configLayerIndex,
+                                                sfItem.path,
+                                                "${sfItem.category}/${sfItem.name}"
+                                            ) { res ->
+                                                onSfLoadedForTargetLayer(configLayerIndex, res)
                                             }
                                         }
                                         .padding(vertical = 8.dp, horizontal = 6.dp),
@@ -1512,7 +1536,7 @@ fun TmTimbresApp(
                                     Text(
                                         text = "[${sfItem.category}] ${sfItem.name}",
                                         fontSize = 12.sp,
-                                        color = Color(0xFF81D4FA),
+                                        color = if (isCurrentSf) Color(0xFFFFCA28) else Color(0xFF81D4FA),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1521,27 +1545,27 @@ fun TmTimbresApp(
                             item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
                         }
 
-                        if (presets.isEmpty()) {
+                        if (slotPresets.isEmpty()) {
                             item {
-                                Text("Carregue um arquivo .sf2 pelo botão 'SF2' para salvar na pasta da categoria e listar os timbres.")
+                                Text("Escolha ou importe um ficheiro .sf2 acima para listar os timbres deste slot.")
                             }
                         } else {
                             item {
                                 Text(
-                                    text = "Timbres do arquivo atual:",
+                                    text = "Timbres deste ficheiro (.sf2):",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(bottom = 4.dp)
                                 )
                             }
-                            itemsIndexed(presets) { presetIdx, name ->
-                                val currentLayer = layers[configLayerIndex]
+                            itemsIndexed(slotPresets) { presetIdx, name ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
                                             val updated = currentLayer.copy(
                                                 presetIndex = presetIdx,
+                                                presetName = name,
                                                 enabled = true
                                             )
                                             layers[configLayerIndex] = updated
@@ -1577,7 +1601,7 @@ fun TmTimbresApp(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = "Timbre: ${if (currentLayer.presetIndex >= 0 && currentLayer.presetIndex < presets.size) presets[currentLayer.presetIndex] else "Não definido"}",
+                            text = "Timbre: ${currentLayer.presetName.ifBlank { "Não definido" }}",
                             fontWeight = FontWeight.SemiBold
                         )
 
@@ -1625,7 +1649,10 @@ fun TmTimbresApp(
                         OutlinedButton(
                             onClick = {
                                 val resetLayer = currentLayer.copy(
+                                    sfPath = "",
+                                    sfLabel = "",
                                     presetIndex = -1,
+                                    presetName = "",
                                     enabled = false,
                                     minKey = 0,
                                     maxKey = 127,
@@ -1638,7 +1665,7 @@ fun TmTimbresApp(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Resetar ajustes deste slot")
+                            Text("Limpar e resetar este slot")
                         }
                     }
                 },
@@ -1705,7 +1732,7 @@ fun TmTimbresApp(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (midiDevices.isEmpty()) {
-                            Text("Nenhum controlador MIDI detectado. Conecte via cabo USB OTG ou Bluetooth e toque em Atualizar.")
+                            Text("Nenhum controlador MIDI detetado. Ligue via cabo USB OTG ou Bluetooth e toque em Atualizar.")
                         } else {
                             midiDevices.forEach { devName ->
                                 Text("• $devName", fontWeight = FontWeight.Medium)
