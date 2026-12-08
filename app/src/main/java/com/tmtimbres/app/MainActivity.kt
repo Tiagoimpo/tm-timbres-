@@ -7,9 +7,9 @@ package com.tmtimbres.app
 
 import android.annotation.SuppressLint
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
@@ -26,8 +26,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.OpenableColumns
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -58,7 +56,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -100,61 +97,14 @@ data class LayerUiState(
     val volume01: Float = 1.0f
 )
 
-data class SavedSfItem(
-    val category: String,
-    val name: String,
-    val path: String
-)
-
-data class RecordedEvent(
-    val timeMs: Long,
-    val isNoteOn: Boolean,
-    val key: Int,
-    val velocity: Float
-)
-
-data class DawTrackState(
-    val id: Int,
-    val name: String,
-    val armed: Boolean = false,
-    val muted: Boolean = false,
-    val events: List<RecordedEvent> = emptyList()
-)
-
-data class LayerSfLoadResult(
-    val ok: Boolean,
-    val path: String,
-    val label: String,
-    val presets: List<String>
-)
-
-data class MidiDeviceEntry(
-    val id: Int,
-    val name: String,
-    val info: MidiDeviceInfo
-)
-
-data class AudioDeviceEntry(
-    val id: Int,
-    val label: String,
-    val typeName: String
-)
-
-data class AiChatMessage(
-    val role: String,
-    val text: String
-)
-
-data class StemTrackUi(
-    val id: Int,
-    val label: String,
-    val fileName: String = "",
-    val uriString: String = "",
-    val volume01: Float = 0.85f,
-    val muted: Boolean = false,
-    val solo: Boolean = false
-)
-
+data class SavedSfItem(val category: String, val name: String, val path: String)
+data class RecordedEvent(val timeMs: Long, val isNoteOn: Boolean, val key: Int, val velocity: Float)
+data class DawTrackState(val id: Int, val name: String, val armed: Boolean = false, val muted: Boolean = false, val events: List<RecordedEvent> = emptyList())
+data class LayerSfLoadResult(val ok: Boolean, val path: String, val label: String, val presets: List<String>)
+data class MidiDeviceEntry(val id: Int, val name: String, val info: MidiDeviceInfo)
+data class AudioDeviceEntry(val id: Int, val label: String, val typeName: String)
+data class AiChatMessage(val role: String, val text: String)
+data class StemTrackUi(val id: Int, val label: String, val fileName: String = "", val uriString: String = "", val volume01: Float = 0.85f, val muted: Boolean = false, val solo: Boolean = false)
 data class BackupBundle(
     val profiles: Map<String, MutableMap<String, String>>,
     val scenes: Map<String, List<LayerUiState>>,
@@ -178,97 +128,67 @@ class MainActivity : ComponentActivity() {
     private external fun nativeGetLayerPresetName(layerIndex: Int, presetIndex: Int): String
     private external fun nativeNoteOn(key: Int, velocity: Float)
     private external fun nativeNoteOff(key: Int)
-    private external fun nativeSetLayerConfig(
-        layerIndex: Int,
-        enabled: Boolean,
-        presetIndex: Int,
-        minKey: Int,
-        maxKey: Int,
-        octaveOffset: Int,
-        volume01: Float
-    )
+    private external fun nativeSetLayerConfig(layerIndex: Int, enabled: Boolean, presetIndex: Int, minKey: Int, maxKey: Int, octaveOffset: Int, volume01: Float)
     private external fun nativeSetPitchBend(pitchWheel14Bit: Int)
     private external fun nativeSetSustain(down: Boolean)
     private external fun nativeSetMasterGain(gain: Float)
     private external fun nativeAllNotesOff()
-    private external fun nativeSetOutputDeviceId(deviceId: Int)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val midiIoThread = HandlerThread("TmMidiIoThread").apply { start() }
     private val midiIoHandler = Handler(midiIoThread.looper)
-    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var midiManager: MidiManager? = null
-    private var connectedDeviceCallback: MidiManager.DeviceCallback? = null
-    private val availableMidiDevices = mutableStateListOf<MidiDeviceEntry>()
-    private val activeMidiDeviceIds = mutableStateListOf<Int>()
+    private var deviceCallback: MidiManager.DeviceCallback? = null
+    private val midiDevices = mutableStateListOf<MidiDeviceEntry>()
+    private val activeMidiIds = mutableStateListOf<Int>()
     private val openedMidiDevices = mutableMapOf<Int, MidiDevice>()
-    private var onIncomingMidiCode: ((code: String, ccValue: Int) -> Unit)? = null
-    private var onMidiDeviceDetectedCallback: ((MidiDeviceEntry) -> Unit)? = null
-    private var onMidiDeviceDisconnectedCallback: ((String) -> Unit)? = null
+    private var onMidiCode: ((String, Int) -> Unit)? = null
+    private var onMidiAdded: ((MidiDeviceEntry) -> Unit)? = null
+    private var onMidiRemoved: ((String) -> Unit)? = null
 
     private var audioManager: AudioManager? = null
-    private val availableAudioDevices = mutableStateListOf<AudioDeviceEntry>()
+    private val audioDevices = mutableStateListOf<AudioDeviceEntry>()
 
     companion object {
-        init {
-            System.loadLibrary("tmtimbres")
-        }
-
-        private const val PREFS_NAME = "tm_timbres_prefs"
-        private const val KEY_CHORDS_TEXT = "chords_notepad_text"
-        private const val KEY_LAYERS_STATE = "layers_state_v3"
-        private const val KEY_MASTER_VOL = "master_volume_01"
-        private const val KEY_BASE_OCTAVE = "base_octave"
-        private const val KEY_MIDI_MAP = "midi_control_map_v1"
-        private const val KEY_MIDI_PROFILES = "midi_controller_profiles_v1"
-        private const val KEY_ACTIVE_MIDI_PROFILE = "active_midi_profile_name_v1"
-        private const val KEY_SCENE_PRESETS = "sound_scene_presets_v1"
-        private const val KEY_ACTIVE_SCENE = "active_sound_scene_v1"
-        private const val KEY_SELECTED_AUDIO_ID = "selected_audio_device_id"
-        private const val KEY_CONCURRENT_AUDIO = "concurrent_audio_mode"
-        private const val KEY_GEMINI_API_KEY = "gemini_api_key_v1"
-        private const val KEY_ORIENTATION_MODE = "screen_orientation_mode"
-        private val SF_CATEGORIES = listOf("pianos", "strings", "pad", "outros")
+        init { System.loadLibrary("tmtimbres") }
+        private const val PREFS = "tm_timbres_prefs"
+        private const val K_CHORDS = "chords_notepad_text"
+        private const val K_LAYERS = "layers_state_v3"
+        private const val K_VOL = "master_volume_01"
+        private const val K_OCT = "base_octave"
+        private const val K_MIDI_MAP = "midi_control_map_v1"
+        private const val K_PROFILES = "midi_controller_profiles_v1"
+        private const val K_ACTIVE_PROF = "active_midi_profile_name_v1"
+        private const val K_SCENES = "sound_scene_presets_v1"
+        private const val K_ACTIVE_SCENE = "active_sound_scene_v1"
+        private const val K_AUDIO_ID = "selected_audio_device_id"
+        private const val K_CONCURRENT = "concurrent_audio_mode"
+        private const val K_AI_KEY = "gemini_api_key_v1"
+        private const val K_ORIENT = "screen_orientation_mode"
+        private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
     }
 
-    private fun readOptionalBuildConfigGeminiKey(): String {
-        return try {
-            val clazz = Class.forName("$packageName.BuildConfig")
-            val field = clazz.getField("GEMINI_API_KEY")
-            (field.get(null) as? String)?.trim().orEmpty()
-        } catch (_: Exception) {
-            ""
-        }
+    private fun clipboardRead(): String {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+        return cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
     }
 
-    private fun readClipboardText(): String {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
-        if (!clipboard.hasPrimaryClip()) return ""
-        val desc = clipboard.primaryClipDescription
-        if (desc != null && !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) &&
-            !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
-        ) {
-            return ""
-        }
-        val item = clipboard.primaryClip?.getItemAt(0) ?: return ""
-        return item.coerceToText(this)?.toString()?.trim().orEmpty()
+    private fun clipboardWrite(label: String, text: String) {
+        (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+            ?.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
-    private fun writeClipboardText(label: String, text: String) {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-    }
-
-    private fun hideSystemBarsImmersive() {
+    private fun hideBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
-    private fun applyScreenOrientation(mode: String) {
+    private fun applyOrientation(mode: String) {
         requestedOrientation = when (mode) {
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -278,828 +198,1049 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            hideSystemBarsImmersive()
-        }
+        if (hasFocus) hideBars()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        hideSystemBarsImmersive()
+        hideBars()
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val savedOrientation = prefs.getString(KEY_ORIENTATION_MODE, "auto") ?: "auto"
-        applyScreenOrientation(savedOrientation)
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val orient = prefs.getString(K_ORIENT, "auto") ?: "auto"
+        applyOrientation(orient)
 
-        val concurrentMode = prefs.getBoolean(KEY_CONCURRENT_AUDIO, true)
-        requestSharedAudioFocus(concurrentMode)
-
+        val concurrent = prefs.getBoolean(K_CONCURRENT, true)
+        requestAudioFocus(concurrent)
         nativeStartAudio()
-        setupMidiListener()
-        refreshAudioDevices()
-        ensureSfFoldersExist()
+        setupMidi()
+        refreshAudio()
+        CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() }
 
-        val savedChords = prefs.getString(KEY_CHORDS_TEXT, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: ""
-        val savedMasterVol = prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
-        val savedOctave = prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
-        val savedAudioId = prefs.getInt(KEY_SELECTED_AUDIO_ID, -1)
-        val buildConfigApiKey = readOptionalBuildConfigGeminiKey()
-        val savedApiKey = prefs.getString(KEY_GEMINI_API_KEY, null)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: buildConfigApiKey
-        val savedLayers = loadLayersFromPrefs(prefs)
-        val legacyMidiMap = loadMidiMapFromPrefs(prefs)
-        val savedProfiles = loadMidiProfilesFromPrefs(prefs, legacyMidiMap)
-        val savedActiveProfile = prefs.getString(KEY_ACTIVE_MIDI_PROFILE, null)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: savedProfiles.keys.firstOrNull()
-            ?: "Controlador Padrão"
+        val vol = prefs.getFloat(K_VOL, 0.85f).coerceIn(0f, 1f)
+        val oct = prefs.getInt(K_OCT, 3).coerceIn(1, 6)
+        val layers = deserializeLayers(prefs.getString(K_LAYERS, null))
+        val legacyMap = parseMap(prefs.getString(K_MIDI_MAP, null))
+        val profiles = loadProfiles(prefs, legacyMap)
+        val activeProf = prefs.getString(K_ACTIVE_PROF, null)?.trim()?.takeIf { it.isNotBlank() }
+            ?: profiles.keys.firstOrNull() ?: "Controlador Padrão"
+        val scenes = loadScenes(prefs)
+        val activeScene = prefs.getString(K_ACTIVE_SCENE, "Cena Padrão") ?: "Cena Padrão"
 
-        val savedScenes = loadScenesFromPrefs(prefs)
-        val savedActiveScene = prefs.getString(KEY_ACTIVE_SCENE, "Cena Padrão") ?: "Cena Padrão"
-
-        val activeProfileMap = savedProfiles[savedActiveProfile] ?: legacyMidiMap
-
-        nativeSetMasterGain(savedMasterVol)
-        savedLayers.forEach { layer ->
-            if (layer.sfPath.isNotBlank() && File(layer.sfPath).exists()) {
-                nativeLoadLayerSoundFont(layer.index, layer.sfPath)
-            }
-            nativeSetLayerConfig(
-                layer.index,
-                layer.enabled,
-                layer.presetIndex.coerceAtLeast(0),
-                layer.minKey,
-                layer.maxKey,
-                layer.octaveOffset,
-                layer.volume01
-            )
-        }
+        nativeSetMasterGain(vol)
+        applyLayersNative(layers)
 
         setContent {
             TmTimbresApp(
-                initialChordsText = savedChords,
-                initialMasterVolume = savedMasterVol,
-                initialOctave = savedOctave,
-                initialLayers = savedLayers,
-                initialMidiMap = activeProfileMap,
-                initialMidiProfiles = savedProfiles,
-                initialActiveProfileName = savedActiveProfile,
-                initialScenes = savedScenes,
-                initialActiveSceneName = savedActiveScene,
-                initialSelectedAudioId = savedAudioId,
-                initialConcurrentAudio = concurrentMode,
-                initialGeminiApiKey = savedApiKey,
-                initialOrientationMode = savedOrientation,
-                onPasteClipboard = { readClipboardText() },
-                onCopyClipboard = { label, text -> writeClipboardText(label, text) },
-                onSelectOrientationMode = { mode ->
-                    prefs.edit().putString(KEY_ORIENTATION_MODE, mode).apply()
-                    applyScreenOrientation(mode)
+                initialChordsText = prefs.getString(K_CHORDS, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: "",
+                initialMasterVolume = vol,
+                initialOctave = oct,
+                initialLayers = layers,
+                initialMidiMap = profiles[activeProf] ?: legacyMap,
+                initialMidiProfiles = profiles,
+                initialActiveProfileName = activeProf,
+                initialScenes = scenes,
+                initialActiveSceneName = activeScene,
+                initialSelectedAudioId = prefs.getInt(K_AUDIO_ID, -1),
+                initialConcurrentAudio = concurrent,
+                initialGeminiApiKey = prefs.getString(K_AI_KEY, "") ?: "",
+                initialOrientationMode = orient,
+                onPasteClipboard = ::clipboardRead,
+                onCopyClipboard = ::clipboardWrite,
+                onSelectOrientationMode = { m ->
+                    prefs.edit().putString(K_ORIENT, m).apply()
+                    applyOrientation(m)
                 },
-                onSaveGeminiApiKey = { key ->
-                    prefs.edit().putString(KEY_GEMINI_API_KEY, key.trim()).apply()
+                onSaveGeminiApiKey = { k -> prefs.edit().putString(K_AI_KEY, k.trim()).apply() },
+                midiDevices = midiDevices,
+                activeMidiIds = activeMidiIds,
+                audioDevices = audioDevices,
+                onToggleMidiDevice = ::toggleMidi,
+                onRegisterMidiDetected = { onMidiAdded = it },
+                onRegisterMidiDisconnected = { onMidiRemoved = it },
+                onRefreshAudioDevices = ::refreshAudio,
+                onSelectAudioDevice = { id, conc ->
+                    prefs.edit().putInt(K_AUDIO_ID, id).putBoolean(K_CONCURRENT, conc).apply()
+                    applyAudio(id, conc)
                 },
-                midiDevices = availableMidiDevices,
-                activeMidiIds = activeMidiDeviceIds,
-                audioDevices = availableAudioDevices,
-                onToggleMidiDevice = { entry, enable ->
-                    setMidiDeviceEnabled(entry, enable)
-                },
-                onRegisterMidiDetected = { cb -> onMidiDeviceDetectedCallback = cb },
-                onRegisterMidiDisconnected = { cb -> onMidiDeviceDisconnectedCallback = cb },
-                onRefreshAudioDevices = { refreshAudioDevices() },
-                onSelectAudioDevice = { devId, concurrent ->
+                onListSavedSoundFonts = ::listSavedSfs,
+                onLoadLayerSfPath = ::loadSfPath,
+                onRegisterMidiHandler = { onMidiCode = it },
+                onRefreshMidi = { refreshMidi(false) },
+                onPickSoundFontForLayer = ::importSf,
+                onLayerChanged = ::applySingleLayerNative,
+                onApplyFullLayers = ::applyLayersNative,
+                onSaveAllConfig = { lList, mVol, bOct, mMap, profs, aProf, scns, aScn ->
                     prefs.edit()
-                        .putInt(KEY_SELECTED_AUDIO_ID, devId)
-                        .putBoolean(KEY_CONCURRENT_AUDIO, concurrent)
+                        .putString(K_LAYERS, serializeLayers(lList))
+                        .putString(K_MIDI_MAP, serializeMap(mMap))
+                        .putFloat(K_VOL, mVol)
+                        .putInt(K_OCT, bOct)
                         .apply()
-                    applyAudioRouting(devId, concurrent)
+                    saveProfiles(prefs, profs, aProf)
+                    saveScenes(prefs, scns, aScn)
                 },
-                onListSavedSoundFonts = { listSavedSoundFonts() },
-                onLoadLayerSfPath = { layerIdx, path, label, onResult ->
-                    loadSoundFontForLayer(layerIdx, path, label, onResult)
-                },
-                onRegisterMidiHandler = { handler -> onIncomingMidiCode = handler },
-                onRefreshMidi = { refreshConnectedMidiDevices(notifyNew = false) },
-                onPickSoundFontForLayer = { layerIdx, uri, onResult ->
-                    importAndLoadSoundFontForLayer(layerIdx, uri, onResult)
-                },
-                onLayerChanged = { layer ->
-                    nativeSetLayerConfig(
-                        layer.index,
-                        layer.enabled,
-                        layer.presetIndex.coerceAtLeast(0),
-                        layer.minKey,
-                        layer.maxKey,
-                        layer.octaveOffset,
-                        layer.volume01
-                    )
-                },
-                onApplyFullLayers = { newLayers ->
-                    newLayers.forEach { layer ->
-                        if (layer.sfPath.isNotBlank() && File(layer.sfPath).exists()) {
-                            nativeLoadLayerSoundFont(layer.index, layer.sfPath)
-                        }
-                        nativeSetLayerConfig(
-                            layer.index,
-                            layer.enabled,
-                            layer.presetIndex.coerceAtLeast(0),
-                            layer.minKey,
-                            layer.maxKey,
-                            layer.octaveOffset,
-                            layer.volume01
-                        )
-                    }
-                },
-                onSaveAllConfig = { layersList, masterVol, octave, midiMap, profiles, activeProfile, scenesMap, activeScene ->
-                    saveLayersToPrefs(prefs, layersList)
-                    saveMidiMapToPrefs(prefs, midiMap)
-                    saveMidiProfilesToPrefs(prefs, profiles, activeProfile)
-                    saveScenesToPrefs(prefs, scenesMap, activeScene)
-                    prefs.edit()
-                        .putFloat(KEY_MASTER_VOL, masterVol)
-                        .putInt(KEY_BASE_OCTAVE, octave)
-                        .apply()
-                },
-                onExportBackupJson = { profiles, activeProfile, scenesMap, activeScene ->
-                    buildBackupJson(profiles, activeProfile, scenesMap, activeScene)
-                },
-                onImportBackupJson = { jsonStr ->
-                    parseBackupJson(jsonStr)
-                },
-                onNoteOn = { key, vel -> nativeNoteOn(key, vel) },
-                onNoteOff = { key -> nativeNoteOff(key) },
-                onPitchBend = { bend -> nativeSetPitchBend(bend) },
-                onSustain = { down -> nativeSetSustain(down) },
-                onMasterGain = { gain ->
-                    nativeSetMasterGain(gain)
-                    prefs.edit().putFloat(KEY_MASTER_VOL, gain.coerceIn(0f, 1f)).apply()
+                onExportBackupJson = ::buildBackup,
+                onImportBackupJson = ::parseBackup,
+                onNoteOn = ::nativeNoteOn,
+                onNoteOff = ::nativeNoteOff,
+                onPitchBend = ::nativeSetPitchBend,
+                onSustain = ::nativeSetSustain,
+                onMasterGain = { g ->
+                    nativeSetMasterGain(g)
+                    prefs.edit().putFloat(K_VOL, g.coerceIn(0f, 1f)).apply()
                 },
                 onAllNotesOff = {
                     nativeSetSustain(false)
                     nativeAllNotesOff()
                 },
-                onSaveChords = { text ->
-                    prefs.edit().putString(KEY_CHORDS_TEXT, text).apply()
-                }
+                onSaveChords = { txt -> prefs.edit().putString(K_CHORDS, txt).apply() }
             )
         }
     }
 
-    private fun parseMapString(raw: String?): MutableMap<String, String> {
-        val map = mutableMapOf<String, String>()
-        if (raw.isNullOrBlank()) return map
-        raw.split(";").forEach { item ->
-            val idx = item.indexOf("=")
-            if (idx > 0) {
-                val controlId = item.substring(0, idx).trim()
-                val midiCode = item.substring(idx + 1).trim()
-                if (controlId.isNotBlank() && midiCode.isNotBlank()) {
-                    map[controlId] = midiCode
-                }
-            }
+    private fun applySingleLayerNative(l: LayerUiState) {
+        nativeSetLayerConfig(l.index, l.enabled, l.presetIndex.coerceAtLeast(0), l.minKey, l.maxKey, l.octaveOffset, l.volume01)
+    }
+
+    private fun applyLayersNative(list: List<LayerUiState>) {
+        list.forEach { l ->
+            if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) nativeLoadLayerSoundFont(l.index, l.sfPath)
+            applySingleLayerNative(l)
         }
-        return map
     }
 
-    private fun serializeMap(map: Map<String, String>): String {
-        return map.entries.joinToString(";") { "${it.key}=${it.value}" }
-    }
+    private fun parseMap(raw: String?): MutableMap<String, String> =
+        raw?.split(";")?.mapNotNull {
+            val i = it.indexOf("=")
+            if (i > 0) it.substring(0, i).trim() to it.substring(i + 1).trim() else null
+        }?.toMap()?.toMutableMap() ?: mutableMapOf()
 
-    private fun loadMidiProfilesFromPrefs(
-        prefs: android.content.SharedPreferences,
-        fallbackMap: Map<String, String>
-    ): MutableMap<String, MutableMap<String, String>> {
-        val profiles = mutableMapOf<String, MutableMap<String, String>>()
-        val raw = prefs.getString(KEY_MIDI_PROFILES, null)
-        if (!raw.isNullOrBlank()) {
-            try {
+    private fun serializeMap(map: Map<String, String>): String =
+        map.entries.joinToString(";") { "${it.key}=${it.value}" }
+
+    private fun loadProfiles(prefs: SharedPreferences, fallback: Map<String, String>): MutableMap<String, MutableMap<String, String>> {
+        val out = mutableMapOf<String, MutableMap<String, String>>()
+        prefs.getString(K_PROFILES, null)?.let { raw ->
+            runCatching {
                 val obj = JSONObject(raw)
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val profileName = keys.next().trim()
-                    if (profileName.isNotBlank()) {
-                        profiles[profileName] = parseMapString(obj.optString(profileName, ""))
-                    }
-                }
-            } catch (_: Exception) {
+                obj.keys().forEach { k -> if (k.isNotBlank()) out[k.trim()] = parseMap(obj.optString(k, "")) }
             }
         }
-        if (profiles.isEmpty()) {
-            profiles["Controlador Padrão"] = fallbackMap.toMutableMap()
-        }
-        return profiles
+        if (out.isEmpty()) out["Controlador Padrão"] = fallback.toMutableMap()
+        return out
     }
 
-    private fun saveMidiProfilesToPrefs(
-        prefs: android.content.SharedPreferences,
-        profiles: Map<String, Map<String, String>>,
-        activeProfileName: String
-    ) {
-        val obj = JSONObject()
-        profiles.forEach { (profileName, map) ->
-            obj.put(profileName, serializeMap(map))
-        }
-        prefs.edit()
-            .putString(KEY_MIDI_PROFILES, obj.toString())
-            .putString(KEY_ACTIVE_MIDI_PROFILE, activeProfileName)
-            .apply()
+    private fun saveProfiles(prefs: SharedPreferences, profs: Map<String, Map<String, String>>, active: String) {
+        val obj = JSONObject().apply { profs.forEach { (k, v) -> put(k, serializeMap(v)) } }
+        prefs.edit().putString(K_PROFILES, obj.toString()).putString(K_ACTIVE_PROF, active).apply()
     }
 
-    private fun serializeLayersList(layersList: List<LayerUiState>): String {
-        return layersList.joinToString("|") { l ->
-            val en = if (l.enabled) 1 else 0
+    private fun serializeLayers(list: List<LayerUiState>): String =
+        list.joinToString("|") { l ->
             listOf(
-                l.index,
-                en,
+                l.index, if (l.enabled) 1 else 0,
                 l.sfPath.replace("|", "").replace("~~", ""),
                 l.sfLabel.replace("|", "").replace("~~", ""),
-                l.presetIndex,
-                l.presetName.replace("|", "").replace("~~", ""),
-                l.minKey,
-                l.maxKey,
-                l.octaveOffset,
-                l.volume01
+                l.presetIndex, l.presetName.replace("|", "").replace("~~", ""),
+                l.minKey, l.maxKey, l.octaveOffset, l.volume01
             ).joinToString("~~")
         }
-    }
 
-    private fun deserializeLayersList(raw: String?): List<LayerUiState> {
-        val baseList = MutableList(12) { idx ->
-            LayerUiState(
-                index = idx,
-                enabled = false,
-                sfPath = "",
-                sfLabel = "",
-                presetIndex = -1,
-                presetName = "",
-                minKey = 0,
-                maxKey = 127,
-                octaveOffset = 0,
-                volume01 = 1.0f
-            )
-        }
-        if (raw.isNullOrBlank()) return baseList
-
-        raw.split("|").forEach { entry ->
-            val parts = entry.split("~~")
-            if (parts.size >= 9) {
-                val idx = parts[0].toIntOrNull() ?: return@forEach
-                if (idx in 0 until 12) {
-                    val pIdx = parts[4].toIntOrNull() ?: -1
-                    baseList[idx] = LayerUiState(
-                        index = idx,
-                        enabled = parts[1] == "1",
-                        sfPath = parts[2],
-                        sfLabel = parts[3],
-                        presetIndex = if (pIdx >= 0) pIdx else -1,
-                        presetName = parts[5],
-                        minKey = (parts[6].toIntOrNull() ?: 0).coerceIn(0, 127),
-                        maxKey = (parts[7].toIntOrNull() ?: 127).coerceIn(0, 127),
-                        octaveOffset = (parts[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
-                        volume01 = (parts.getOrNull(9)?.toFloatOrNull() ?: 1.0f).coerceIn(0f, 1f)
-                    )
-                }
+    private fun deserializeLayers(raw: String?): List<LayerUiState> {
+        val base = MutableList(12) { LayerUiState(it, enabled = false, presetIndex = -1) }
+        raw?.split("|")?.forEach { entry ->
+            val p = entry.split("~~")
+            val idx = p.getOrNull(0)?.toIntOrNull()
+            if (p.size >= 9 && idx != null && idx in 0 until 12) {
+                val pIdx = p[4].toIntOrNull() ?: -1
+                base[idx] = LayerUiState(
+                    index = idx,
+                    enabled = p[1] == "1",
+                    sfPath = p[2],
+                    sfLabel = p[3],
+                    presetIndex = if (pIdx >= 0) pIdx else -1,
+                    presetName = p[5],
+                    minKey = (p[6].toIntOrNull() ?: 0).coerceIn(0, 127),
+                    maxKey = (p[7].toIntOrNull() ?: 127).coerceIn(0, 127),
+                    octaveOffset = (p[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
+                    volume01 = (p.getOrNull(9)?.toFloatOrNull() ?: 1f).coerceIn(0f, 1f)
+                )
             }
         }
-        return baseList
+        return base
     }
 
-    private fun loadScenesFromPrefs(prefs: android.content.SharedPreferences): MutableMap<String, List<LayerUiState>> {
-        val scenes = mutableMapOf<String, List<LayerUiState>>()
-        val raw = prefs.getString(KEY_SCENE_PRESETS, null)
-        if (!raw.isNullOrBlank()) {
-            try {
+    private fun loadScenes(prefs: SharedPreferences): MutableMap<String, List<LayerUiState>> {
+        val out = mutableMapOf<String, List<LayerUiState>>()
+        prefs.getString(K_SCENES, null)?.let { raw ->
+            runCatching {
                 val obj = JSONObject(raw)
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val sceneName = keys.next().trim()
-                    if (sceneName.isNotBlank()) {
-                        scenes[sceneName] = deserializeLayersList(obj.optString(sceneName, ""))
-                    }
-                }
-            } catch (_: Exception) {
+                obj.keys().forEach { k -> if (k.isNotBlank()) out[k.trim()] = deserializeLayers(obj.optString(k, "")) }
             }
         }
-        return scenes
+        return out
     }
 
-    private fun saveScenesToPrefs(
-        prefs: android.content.SharedPreferences,
-        scenes: Map<String, List<LayerUiState>>,
-        activeSceneName: String
-    ) {
-        val obj = JSONObject()
-        scenes.forEach { (name, list) ->
-            obj.put(name, serializeLayersList(list))
-        }
-        prefs.edit()
-            .putString(KEY_SCENE_PRESETS, obj.toString())
-            .putString(KEY_ACTIVE_SCENE, activeSceneName)
-            .apply()
+    private fun saveScenes(prefs: SharedPreferences, scenes: Map<String, List<LayerUiState>>, active: String) {
+        val obj = JSONObject().apply { scenes.forEach { (k, v) -> put(k, serializeLayers(v)) } }
+        prefs.edit().putString(K_SCENES, obj.toString()).putString(K_ACTIVE_SCENE, active).apply()
     }
 
-    private fun buildBackupJson(
-        profiles: Map<String, Map<String, String>>,
-        activeProfile: String,
-        scenes: Map<String, List<LayerUiState>>,
-        activeScene: String
-    ): String {
-        val root = JSONObject()
-        root.put("version", 1)
-        root.put("activeProfile", activeProfile)
-        root.put("activeScene", activeScene)
+    private fun buildBackup(profs: Map<String, Map<String, String>>, activeProf: String, scns: Map<String, List<LayerUiState>>, activeScn: String): String =
+        JSONObject().apply {
+            put("version", 1)
+            put("activeProfile", activeProf)
+            put("activeScene", activeScn)
+            put("midiProfiles", JSONObject().apply { profs.forEach { (k, v) -> put(k, serializeMap(v)) } })
+            put("scenes", JSONObject().apply { scns.forEach { (k, v) -> put(k, serializeLayers(v)) } })
+        }.toString()
 
-        val profilesObj = JSONObject()
-        profiles.forEach { (k, v) -> profilesObj.put(k, serializeMap(v)) }
-        root.put("midiProfiles", profilesObj)
-
-        val scenesObj = JSONObject()
-        scenes.forEach { (k, v) -> scenesObj.put(k, serializeLayersList(v)) }
-        root.put("scenes", scenesObj)
-        return root.toString()
-    }
-
-    private fun parseBackupJson(rawJson: String): BackupBundle? {
-        return try {
-            val root = JSONObject(rawJson.trim())
-            val profiles = mutableMapOf<String, MutableMap<String, String>>()
-            val profilesObj = root.optJSONObject("midiProfiles")
-            if (profilesObj != null) {
-                val keys = profilesObj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next().trim()
-                    if (k.isNotBlank()) {
-                        profiles[k] = parseMapString(profilesObj.optString(k, ""))
-                    }
-                }
+    private fun parseBackup(raw: String): BackupBundle? = runCatching {
+        val root = JSONObject(raw.trim())
+        val profs = mutableMapOf<String, MutableMap<String, String>>().apply {
+            root.optJSONObject("midiProfiles")?.let { o ->
+                o.keys().forEach { k -> if (k.isNotBlank()) put(k.trim(), parseMap(o.optString(k, ""))) }
             }
-            val scenes = mutableMapOf<String, List<LayerUiState>>()
-            val scenesObj = root.optJSONObject("scenes")
-            if (scenesObj != null) {
-                val keys = scenesObj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next().trim()
-                    if (k.isNotBlank()) {
-                        scenes[k] = deserializeLayersList(scenesObj.optString(k, ""))
-                    }
-                }
-            }
-            val activeProf = root.optString("activeProfile", "")
-            val activeScn = root.optString("activeScene", "")
-            BackupBundle(
-                profiles = profiles,
-                scenes = scenes,
-                activeProfile = activeProf,
-                activeScene = activeScn
-            )
-        } catch (_: Exception) {
-            null
         }
-    }
+        val scns = mutableMapOf<String, List<LayerUiState>>().apply {
+            root.optJSONObject("scenes")?.let { o ->
+                o.keys().forEach { k -> if (k.isNotBlank()) put(k.trim(), deserializeLayers(o.optString(k, ""))) }
+            }
+        }
+        BackupBundle(profs, scns, root.optString("activeProfile", ""), root.optString("activeScene", ""))
+    }.getOrNull()
 
-    private fun requestSharedAudioFocus(concurrent: Boolean) {
+    private fun requestAudioFocus(concurrent: Boolean) {
         val am = audioManager ?: return
         am.mode = AudioManager.MODE_NORMAL
         @Suppress("DEPRECATION")
-        am.requestAudioFocus(
-            null,
-            AudioManager.STREAM_MUSIC,
-            if (concurrent) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK else AudioManager.AUDIOFOCUS_GAIN
-        )
+        am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, if (concurrent) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK else AudioManager.AUDIOFOCUS_GAIN)
     }
 
-    private fun refreshAudioDevices() {
+    private fun refreshAudio() {
         val am = audioManager ?: return
-        activityScope.launch {
-            val found = mutableListOf<AudioDeviceEntry>()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                outputs.forEach { dev ->
-                    val typeLabel = when (dev.type) {
+        scope.launch {
+            val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { dev ->
+                    val typeName = when (dev.type) {
                         AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
                         AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Headset / DAC"
                         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
                         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
                         AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
                         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Celular"
-                        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Cápsula do Celular"
-                        else -> "Saída de Áudio (${dev.type})"
+                        else -> "Saída (${dev.type})"
                     }
-                    val prodName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: typeLabel
-                    found.add(
-                        AudioDeviceEntry(
-                            id = dev.id,
-                            label = if (prodName == typeLabel) typeLabel else "$prodName ($typeLabel)",
-                            typeName = typeLabel
-                        )
-                    )
+                    val prod = dev.productName?.toString()?.takeIf { it.isNotBlank() }
+                    AudioDeviceEntry(dev.id, if (prod != null && prod != typeName) "$prod ($typeName)" else typeName, typeName)
                 }
-            }
-            availableAudioDevices.clear()
-            availableAudioDevices.addAll(found)
+            } else emptyList()
+            audioDevices.clear()
+            audioDevices.addAll(list)
         }
     }
 
-    private fun applyAudioRouting(selectedDeviceId: Int, concurrent: Boolean) {
-        requestSharedAudioFocus(concurrent)
-        val am = audioManager ?: return
-        am.mode = AudioManager.MODE_NORMAL
+    private fun applyAudio(devId: Int, concurrent: Boolean) {
+        requestAudioFocus(concurrent)
         @Suppress("DEPRECATION")
-        am.isSpeakerphoneOn = (selectedDeviceId <= 0)
-        nativeSetOutputDeviceId(if (selectedDeviceId > 0) selectedDeviceId else 0)
+        audioManager?.isSpeakerphoneOn = (devId <= 0)
     }
 
-    private fun ensureSfFoldersExist() {
-        val baseDir = File(filesDir, "soundfonts")
-        SF_CATEGORIES.forEach { cat ->
-            File(baseDir, cat).mkdirs()
-        }
+    private fun listSavedSfs(): List<SavedSfItem> = CATEGORIES.flatMap { cat ->
+        File(filesDir, "soundfonts/$cat").listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase() }
+            ?.map { SavedSfItem(cat, it.name, it.absolutePath) } ?: emptyList()
     }
 
-    private fun detectCategoryFromName(fileName: String): String {
-        val lower = fileName.lowercase()
-        return when {
-            lower.contains("piano") || lower.contains("rhodes") || lower.contains("upright") || lower.contains("grand") -> "pianos"
-            lower.contains("string") || lower.contains("viol") || lower.contains("cello") || lower.contains("orch") -> "strings"
-            lower.contains("pad") || lower.contains("ambient") || lower.contains("synth") || lower.contains("choir") -> "pad"
-            else -> "outros"
-        }
-    }
+    private fun readPresets(layerIdx: Int): List<String> =
+        (0 until nativeGetLayerPresetCount(layerIdx)).map { i -> nativeGetLayerPresetName(layerIdx, i).ifBlank { "Timbre ${i + 1}" } }
 
-    private fun listSavedSoundFonts(): List<SavedSfItem> {
-        ensureSfFoldersExist()
-        val baseDir = File(filesDir, "soundfonts")
-        val items = mutableListOf<SavedSfItem>()
-        SF_CATEGORIES.forEach { cat ->
-            val catDir = File(baseDir, cat)
-            catDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase() }?.forEach { file ->
-                items.add(SavedSfItem(category = cat, name = file.name, path = file.absolutePath))
+    private fun loadSfPath(layerIdx: Int, path: String, label: String, onResult: (LayerSfLoadResult) -> Unit) {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (!nativeLoadLayerSoundFont(layerIdx, path)) LayerSfLoadResult(false, path, label, emptyList())
+                    else LayerSfLoadResult(true, path, label, readPresets(layerIdx))
+                }.getOrElse { LayerSfLoadResult(false, path, label, emptyList()) }
             }
+            onResult(res)
         }
-        return items
     }
 
-    private fun loadSoundFontForLayer(
-        layerIndex: Int,
-        path: String,
-        label: String,
-        onResult: (LayerSfLoadResult) -> Unit
-    ) {
-        activityScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    val ok = nativeLoadLayerSoundFont(layerIndex, path)
-                    if (!ok) {
-                        return@withContext LayerSfLoadResult(false, path, label, emptyList())
+    private fun importSf(layerIdx: Int, uri: Uri, onResult: (LayerSfLoadResult) -> Unit) {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (i >= 0 && c.moveToFirst()) c.getString(i) else null
+                    } ?: (uri.lastPathSegment ?: "soundfont.sf2")
+                    val lower = name.lowercase()
+                    val cat = when {
+                        listOf("piano", "rhodes", "upright", "grand").any { lower.contains(it) } -> "pianos"
+                        listOf("string", "viol", "cello", "orch").any { lower.contains(it) } -> "strings"
+                        listOf("pad", "ambient", "synth", "choir").any { lower.contains(it) } -> "pad"
+                        else -> "outros"
                     }
-                    val count = nativeGetLayerPresetCount(layerIndex)
-                    val names = (0 until count).map { i ->
-                        nativeGetLayerPresetName(layerIndex, i).ifBlank { "Timbre ${i + 1}" }
-                    }
-                    LayerSfLoadResult(true, path, label, names)
-                } catch (_: Exception) {
-                    LayerSfLoadResult(false, path, label, emptyList())
-                }
+                    val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
+                    contentResolver.openInputStream(uri)?.use { inp -> FileOutputStream(out).use { inp.copyTo(it) } }
+                        ?: return@withContext LayerSfLoadResult(false, "", name, emptyList())
+                    if (!nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) LayerSfLoadResult(false, out.absolutePath, name, emptyList())
+                    else LayerSfLoadResult(true, out.absolutePath, "$cat/$name", readPresets(layerIdx))
+                }.getOrElse { LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList()) }
             }
-            onResult(result)
+            onResult(res)
         }
     }
 
-    private fun importAndLoadSoundFontForLayer(
-        layerIndex: Int,
-        uri: Uri,
-        onResult: (LayerSfLoadResult) -> Unit
-    ) {
-        activityScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    ensureSfFoldersExist()
-                    val displayName = queryDisplayName(uri) ?: "soundfont.sf2"
-                    val category = detectCategoryFromName(displayName)
-                    val sfDir = File(filesDir, "soundfonts/$category").apply { mkdirs() }
-                    val outFile = File(sfDir, displayName)
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    } ?: return@withContext LayerSfLoadResult(false, "", displayName, emptyList())
+    private fun makeMidi(info: MidiDeviceInfo) =
+        MidiDeviceEntry(info.id, info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Teclado MIDI #${info.id}", info)
 
-                    val ok = nativeLoadLayerSoundFont(layerIndex, outFile.absolutePath)
-                    if (!ok) {
-                        return@withContext LayerSfLoadResult(false, outFile.absolutePath, displayName, emptyList())
-                    }
-
-                    val count = nativeGetLayerPresetCount(layerIndex)
-                    val names = (0 until count).map { i ->
-                        nativeGetLayerPresetName(layerIndex, i).ifBlank { "Timbre ${i + 1}" }
-                    }
-                    LayerSfLoadResult(true, outFile.absolutePath, "$category/$displayName", names)
-                } catch (_: Exception) {
-                    LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList())
-                }
-            }
-            onResult(result)
-        }
-    }
-
-    private fun queryDisplayName(uri: Uri): String? {
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && cursor.moveToFirst()) {
-                return cursor.getString(idx)
-            }
-        }
-        return uri.lastPathSegment
-    }
-
-    private fun loadMidiMapFromPrefs(prefs: android.content.SharedPreferences): MutableMap<String, String> {
-        return parseMapString(prefs.getString(KEY_MIDI_MAP, null))
-    }
-
-    private fun saveMidiMapToPrefs(prefs: android.content.SharedPreferences, map: Map<String, String>) {
-        prefs.edit().putString(KEY_MIDI_MAP, serializeMap(map)).apply()
-    }
-
-    private fun loadLayersFromPrefs(prefs: android.content.SharedPreferences): List<LayerUiState> {
-        return deserializeLayersList(prefs.getString(KEY_LAYERS_STATE, null))
-    }
-
-    private fun saveLayersToPrefs(
-        prefs: android.content.SharedPreferences,
-        layersList: List<LayerUiState>
-    ) {
-        prefs.edit().putString(KEY_LAYERS_STATE, serializeLayersList(layersList)).apply()
-    }
-
-    private fun makeMidiEntry(info: MidiDeviceInfo): MidiDeviceEntry {
-        val label = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
-            ?: "Teclado MIDI #${info.id}"
-        return MidiDeviceEntry(id = info.id, name = label, info = info)
-    }
-
-    private fun setupMidiListener() {
-        val manager = getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
-        midiManager = manager
-
-        val callback = object : MidiManager.DeviceCallback() {
-            override fun onDeviceAdded(device: MidiDeviceInfo) {
-                val entry = makeMidiEntry(device)
+    private fun setupMidi() {
+        val mgr = getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
+        midiManager = mgr
+        val cb = object : MidiManager.DeviceCallback() {
+            override fun onDeviceAdded(d: MidiDeviceInfo) {
+                val e = makeMidi(d)
                 mainHandler.post {
-                    if (availableMidiDevices.none { it.id == entry.id }) {
-                        availableMidiDevices.add(entry)
-                    }
-                    onMidiDeviceDetectedCallback?.invoke(entry)
+                    if (midiDevices.none { it.id == e.id }) midiDevices.add(e)
+                    onMidiAdded?.invoke(e)
                 }
             }
-
-            override fun onDeviceRemoved(device: MidiDeviceInfo) {
-                val removedName = device.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
-                    ?: "Dispositivo MIDI #${device.id}"
+            override fun onDeviceRemoved(d: MidiDeviceInfo) {
+                val nm = d.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI #${d.id}"
                 mainHandler.post {
-                    val wasActive = activeMidiDeviceIds.contains(device.id)
-                    activeMidiDeviceIds.remove(device.id)
-                    openedMidiDevices.remove(device.id)?.close()
-                    availableMidiDevices.removeAll { it.id == device.id }
-                    nativeSetSustain(false)
-                    nativeAllNotesOff()
-                    if (wasActive) {
-                        onMidiDeviceDisconnectedCallback?.invoke(removedName)
-                    }
+                    val active = activeMidiIds.remove(d.id)
+                    openedMidiDevices.remove(d.id)?.close()
+                    midiDevices.removeAll { it.id == d.id }
+                    nativeSetSustain(false); nativeAllNotesOff()
+                    if (active) onMidiRemoved?.invoke(nm)
                 }
             }
         }
-        connectedDeviceCallback = callback
-
-        @Suppress("DEPRECATION")
-        manager.registerDeviceCallback(callback, midiIoHandler)
-        refreshConnectedMidiDevices(notifyNew = false)
+        deviceCallback = cb
+        @Suppress("DEPRECATION") mgr.registerDeviceCallback(cb, midiIoHandler)
+        refreshMidi(false)
     }
 
-    private fun refreshConnectedMidiDevices(notifyNew: Boolean) {
-        val manager = midiManager ?: return
+    private fun refreshMidi(notify: Boolean) {
+        val mgr = midiManager ?: return
         midiIoHandler.post {
-            @Suppress("DEPRECATION")
-            val infos = manager.devices.toList()
-            val entries = infos.map { makeMidiEntry(it) }
-            val currentIds = entries.map { it.id }.toSet()
-
+            @Suppress("DEPRECATION") val entries = mgr.devices.map(::makeMidi)
+            val ids = entries.map { it.id }.toSet()
             mainHandler.post {
-                availableMidiDevices.removeAll { it.id !in currentIds }
-                activeMidiDeviceIds.removeAll { it !in currentIds }
-
-                entries.forEach { entry ->
-                    val isNew = availableMidiDevices.none { it.id == entry.id }
-                    if (isNew) {
-                        availableMidiDevices.add(entry)
-                        if (notifyNew) {
-                            onMidiDeviceDetectedCallback?.invoke(entry)
-                        }
+                midiDevices.removeAll { it.id !in ids }
+                activeMidiIds.removeAll { it !in ids }
+                entries.forEach { e ->
+                    if (midiDevices.none { it.id == e.id }) {
+                        midiDevices.add(e)
+                        if (notify) onMidiAdded?.invoke(e)
                     }
                 }
             }
         }
     }
 
-    private fun setMidiDeviceEnabled(entry: MidiDeviceEntry, enable: Boolean) {
-        val manager = midiManager ?: return
+    private fun toggleMidi(entry: MidiDeviceEntry, enable: Boolean) {
+        val mgr = midiManager ?: return
         if (enable) {
-            if (!activeMidiDeviceIds.contains(entry.id)) {
-                activeMidiDeviceIds.add(entry.id)
-            }
+            if (!activeMidiIds.contains(entry.id)) activeMidiIds.add(entry.id)
             if (!openedMidiDevices.containsKey(entry.id)) {
-                manager.openDevice(entry.info, { device ->
-                    if (device == null) return@openDevice
-                    openedMidiDevices[entry.id] = device
-                    val portCount = entry.info.outputPortCount
-                    for (portIndex in 0 until portCount) {
-                        val outPort = device.openOutputPort(portIndex) ?: continue
-                        outPort.connect(object : MidiReceiver() {
-                            override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                                if (activeMidiDeviceIds.contains(entry.id)) {
-                                    parseMidiBytes(msg, offset, count)
-                                }
+                mgr.openDevice(entry.info, { dev ->
+                    if (dev == null) return@openDevice
+                    openedMidiDevices[entry.id] = dev
+                    for (p in 0 until entry.info.outputPortCount) {
+                        dev.openOutputPort(p)?.connect(object : MidiReceiver() {
+                            override fun onSend(msg: ByteArray, off: Int, cnt: Int, ts: Long) {
+                                if (activeMidiIds.contains(entry.id)) parseMidi(msg, off, cnt)
                             }
                         })
                     }
                 }, midiIoHandler)
             }
         } else {
-            activeMidiDeviceIds.remove(entry.id)
-            midiIoHandler.post {
-                openedMidiDevices.remove(entry.id)?.close()
-            }
-            nativeSetSustain(false)
-            nativeAllNotesOff()
+            activeMidiIds.remove(entry.id)
+            midiIoHandler.post { openedMidiDevices.remove(entry.id)?.close() }
+            nativeSetSustain(false); nativeAllNotesOff()
         }
     }
 
-    private fun dispatchMidiCode(code: String, ccValue: Int = 127) {
-        mainHandler.post {
-            onIncomingMidiCode?.invoke(code, ccValue)
-        }
-    }
-
-    private fun parseMidiBytes(msg: ByteArray, offset: Int, count: Int) {
+    private fun parseMidi(msg: ByteArray, offset: Int, count: Int) {
         var i = offset
         val end = offset + count
         while (i < end) {
-            val statusByte = msg[i].toInt() and 0xFF
-            if (statusByte >= 0xF8) {
-                i += 1
-                continue
-            }
-            val msgType = statusByte and 0xF0
-            when (msgType) {
+            val st = msg[i].toInt() and 0xFF
+            if (st >= 0xF8) { i++; continue }
+            when (st and 0xF0) {
                 0x90 -> {
                     if (i + 2 < end) {
-                        val note = msg[i + 1].toInt() and 0x7F
-                        val vel = msg[i + 2].toInt() and 0x7F
-                        if (vel == 0) {
-                            nativeNoteOff(note)
-                        } else {
-                            dispatchMidiCode("NOTE:$note", vel)
-                            nativeNoteOn(note, vel / 127f)
-                        }
+                        val n = msg[i + 1].toInt() and 0x7F
+                        val v = msg[i + 2].toInt() and 0x7F
+                        if (v == 0) nativeNoteOff(n) else { mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }; nativeNoteOn(n, v / 127f) }
                     }
                     i += 3
                 }
-                0x80 -> {
-                    if (i + 2 < end) {
-                        val note = msg[i + 1].toInt() and 0x7F
-                        nativeNoteOff(note)
-                    }
-                    i += 3
-                }
+                0x80 -> { if (i + 2 < end) nativeNoteOff(msg[i + 1].toInt() and 0x7F); i += 3 }
                 0xB0 -> {
                     if (i + 2 < end) {
                         val cc = msg[i + 1].toInt() and 0x7F
-                        val val7 = msg[i + 2].toInt() and 0x7F
-                        if (cc == 64) {
-                            val down = val7 >= 64
-                            nativeSetSustain(down)
-                            dispatchMidiCode("CC:$cc", val7)
-                        } else if (cc == 120 || cc == 123) {
-                            nativeSetSustain(false)
-                            nativeAllNotesOff()
-                        } else {
-                            dispatchMidiCode("CC:$cc", val7)
-                        }
+                        val v7 = msg[i + 2].toInt() and 0x7F
+                        if (cc == 64) { nativeSetSustain(v7 >= 64); mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) } }
+                        else if (cc == 120 || cc == 123) { nativeSetSustain(false); nativeAllNotesOff() }
+                        else mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
                     }
                     i += 3
                 }
-                0xE0 -> {
-                    if (i + 2 < end) {
-                        val lsb = msg[i + 1].toInt() and 0x7F
-                        val msb = msg[i + 2].toInt() and 0x7F
-                        val bend14 = (msb shl 7) or lsb
-                        nativeSetPitchBend(bend14)
-                    }
-                    i += 3
-                }
-                else -> i += 1
+                0xE0 -> { if (i + 2 < end) nativeSetPitchBend(((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F)); i += 3 }
+                else -> i++
             }
         }
     }
 
-    override fun onPause() {
-        super.onPause()
-        nativeSetSustain(false)
-        nativeAllNotesOff()
-    }
+    override fun onPause() { super.onPause(); nativeSetSustain(false); nativeAllNotesOff() }
 
     override fun onDestroy() {
-        nativeSetSustain(false)
-        nativeAllNotesOff()
-        activityScope.cancel()
-        openedMidiDevices.values.forEach {
-            try {
-                it.close()
-            } catch (_: Exception) {
-            }
-        }
+        nativeSetSustain(false); nativeAllNotesOff()
+        scope.cancel()
+        openedMidiDevices.values.forEach { runCatching { it.close() } }
         openedMidiDevices.clear()
-        connectedDeviceCallback?.let { cb ->
-            midiManager?.unregisterDeviceCallback(cb)
-        }
+        deviceCallback?.let { midiManager?.unregisterDeviceCallback(it) }
         midiIoThread.quitSafely()
-        if (!isChangingConfigurations) {
-            nativeStopAudio()
-        }
+        nativeStopAudio()
         super.onDestroy()
     }
 }
 
-private suspend fun askGeminiMusicAssistant(
-    apiKey: String,
-    prompt: String,
-    chordsContext: String
-): String = withContext(Dispatchers.IO) {
-    if (apiKey.isBlank()) {
-        return@withContext "Cole sua chave da API Gemini no campo acima (ou toque em Colar) para usar o assistente musical."
-    }
-    var conn: HttpURLConnection? = null
-    try {
-        val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
-        conn = (endpoint.openConnection() as HttpURLConnection).apply {
+private suspend fun askGemini(apiKey: String, prompt: String, chords: String): String = withContext(Dispatchers.IO) {
+    if (apiKey.isBlank()) return@withContext "Cole sua chave da API Gemini para usar o assistente."
+    runCatching {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            connectTimeout = 15000
-            readTimeout = 25000
-            doOutput = true
+            connectTimeout = 15000; readTimeout = 25000; doOutput = true
         }
-
-        val fullPrompt = buildString {
-            append("Você é um assistente de teclado, harmonia, cifras e treino musical. Responda de forma clara e prática em português.\n")
-            if (chordsContext.isNotBlank()) {
-                append("Cifras atuais do usuário:\n$chordsContext\n\n")
-            }
+        val text = buildString {
+            append("Assistente de teclado e harmonia em português.\n")
+            if (chords.isNotBlank()) append("Cifras:\n$chords\n\n")
             append("Pedido: $prompt")
         }
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))))
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()); it.flush() }
+        val code = conn.responseCode
+        val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { BufferedReader(InputStreamReader(it)).readText() }.orEmpty()
+        conn.disconnect()
+        if (code !in 200..299) "Erro da API ($code)."
+        else JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+            ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")?.trim().takeUnless { it.isNullOrBlank() } ?: "Sem resposta."
+    }.getOrElse { "Falha de rede: ${it.message}" }
+}
 
-        val bodyJson = JSONObject().apply {
-            put("contents", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", fullPrompt))
-                    })
-                })
+private fun noteName(midi: Int): String {
+    val n = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    return "${n[(midi % 12).coerceIn(0, 11)]}${(midi / 12) - 1}"
+}
+
+@Composable
+private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Unit, onDone: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier) {
+    BoxWithConstraints(
+        modifier = modifier
+            .pointerInput(active) {
+                detectVerticalDragGestures(onDragEnd = onDone, onDragCancel = onDone) { ch, dy ->
+                    ch.consume()
+                    onChange((value - dy / size.height.coerceAtLeast(1)).coerceIn(0f, 1f))
+                }
+            }
+            .combinedClickable(onClick = { onChange(if (value > 0.05f) 0f else 1f); onDone() }, onLongClick = onLongPress),
+        contentAlignment = Alignment.Center
+    ) {
+        val travel = (maxHeight - 18.dp).coerceAtLeast(1.dp)
+        Box(Modifier.width(6.dp).fillMaxHeight().background(Color(0xFF0C1017), RoundedCornerShape(3.dp)))
+        Box(Modifier.align(Alignment.TopCenter).offset(y = travel * (1f - value.coerceIn(0f, 1f))).width(34.dp).height(18.dp)
+            .background(if (active) Color(0xFFFFB300) else Color(0xFF78909C), RoundedCornerShape(4.dp)))
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun TmTimbresApp(
+    initialChordsText: String, initialMasterVolume: Float, initialOctave: Int,
+    initialLayers: List<LayerUiState>, initialMidiMap: Map<String, String>,
+    initialMidiProfiles: Map<String, Map<String, String>>, initialActiveProfileName: String,
+    initialScenes: Map<String, List<LayerUiState>>, initialActiveSceneName: String,
+    initialSelectedAudioId: Int, initialConcurrentAudio: Boolean,
+    initialGeminiApiKey: String, initialOrientationMode: String,
+    onPasteClipboard: () -> String, onCopyClipboard: (String, String) -> Unit,
+    onSelectOrientationMode: (String) -> Unit, onSaveGeminiApiKey: (String) -> Unit,
+    midiDevices: List<MidiDeviceEntry>, activeMidiIds: List<Int>, audioDevices: List<AudioDeviceEntry>,
+    onToggleMidiDevice: (MidiDeviceEntry, Boolean) -> Unit,
+    onRegisterMidiDetected: (((MidiDeviceEntry) -> Unit)?) -> Unit,
+    onRegisterMidiDisconnected: (((String) -> Unit)?) -> Unit,
+    onRefreshAudioDevices: () -> Unit, onSelectAudioDevice: (Int, Boolean) -> Unit,
+    onListSavedSoundFonts: () -> List<SavedSfItem>,
+    onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit,
+    onRegisterMidiHandler: (((String, Int) -> Unit)?) -> Unit,
+    onRefreshMidi: () -> Unit, onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
+    onLayerChanged: (LayerUiState) -> Unit, onApplyFullLayers: (List<LayerUiState>) -> Unit,
+    onSaveAllConfig: (List<LayerUiState>, Float, Int, Map<String, String>, Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> Unit,
+    onExportBackupJson: (Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> String,
+    onImportBackupJson: (String) -> BackupBundle?,
+    onNoteOn: (Int, Float) -> Unit, onNoteOff: (Int) -> Unit, onPitchBend: (Int) -> Unit,
+    onSustain: (Boolean) -> Unit, onMasterGain: (Float) -> Unit, onAllNotesOff: () -> Unit,
+    onSaveChords: (String) -> Unit
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var studyTab by rememberSaveable { mutableIntStateOf(0) }
+    var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
+    var sfItems by remember { mutableStateOf(onListSavedSoundFonts()) }
+    var octave by remember { mutableIntStateOf(initialOctave) }
+    var sustain by remember { mutableStateOf(false) }
+    var masterVol by remember { mutableFloatStateOf(initialMasterVolume) }
+    var muted by remember { mutableStateOf(false) }
+    var audioId by remember { mutableIntStateOf(initialSelectedAudioId) }
+    var concurrent by remember { mutableStateOf(initialConcurrentAudio) }
+    var pendingMidi by remember { mutableStateOf<MidiDeviceEntry?>(null) }
+    var disconnectMsg by remember { mutableStateOf<String?>(null) }
+    var rhythm by rememberSaveable { mutableStateOf(GospelRhythm.ADORA_4_4) }
+    var rhythmOn by remember { mutableStateOf(false) }
+    var bpm by remember { mutableIntStateOf(GospelRhythm.ADORA_4_4.defaultBpm) }
+    var rhythmVol by remember { mutableFloatStateOf(0.55f) }
+    var step by remember { mutableIntStateOf(0) }
+    val rhythmHandler = remember { Handler(Looper.getMainLooper()) }
+
+    val layers = remember { mutableStateListOf<LayerUiState>().apply { addAll(initialLayers.take(12)) } }
+    val presetsCache = remember { mutableStateMapOf<Int, List<String>>() }
+    var activeProf by remember { mutableStateOf(initialActiveProfileName) }
+    val profiles = remember { mutableStateMapOf<String, MutableMap<String, String>>().apply { initialMidiProfiles.forEach { (k, v) -> put(k, v.toMutableMap()) } } }
+    val midiMap = remember { mutableStateMapOf<String, String>().apply { putAll(profiles[initialActiveProfileName] ?: initialMidiMap) } }
+    var activeScene by remember { mutableStateOf(initialActiveSceneName) }
+    val scenes = remember { mutableStateMapOf<String, List<LayerUiState>>().apply { putAll(initialScenes); if (isEmpty()) put("Cena Padrão", initialLayers.take(12)) } }
+
+    val pressed = remember { mutableStateListOf<Int>() }
+    val pendingRelease = remember { mutableSetOf<Int>() }
+    val tracks = remember { mutableStateListOf(DawTrackState(1, "Pista 1", true), DawTrackState(2, "Pista 2"), DawTrackState(3, "Pista 3"), DawTrackState(4, "Pista 4")) }
+    var recording by remember { mutableStateOf(false) }
+    var playingDaw by remember { mutableStateOf(false) }
+    var recStart by remember { mutableLongStateOf(0L) }
+    val dawHandler = remember { Handler(Looper.getMainLooper()) }
+
+    fun saveAll() {
+        profiles[activeProf] = midiMap.toMutableMap()
+        onSaveAllConfig(layers.toList(), masterVol, octave, midiMap.toMap(), profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene)
+    }
+
+    fun switchProfile(name: String, copy: Boolean = false) {
+        val clean = name.trim().ifBlank { "Controlador Padrão" }
+        profiles[activeProf] = midiMap.toMutableMap()
+        if (!profiles.containsKey(clean)) profiles[clean] = if (copy) midiMap.toMutableMap() else mutableMapOf()
+        activeProf = clean
+        midiMap.clear(); midiMap.putAll(profiles[clean].orEmpty())
+    }
+
+    fun applyScene(name: String) {
+        val l = scenes[name] ?: return
+        activeScene = name
+        layers.clear(); layers.addAll(l.take(12))
+        onAllNotesOff(); onApplyFullLayers(layers.toList()); saveAll()
+    }
+
+    fun setSust(down: Boolean) {
+        sustain = down; onSustain(down)
+        if (!down) {
+            val rel = pendingRelease.filter { !pressed.contains(it) }
+            pendingRelease.clear(); rel.forEach(onNoteOff)
+        }
+    }
+
+    fun noteDown(k: Int, v: Float) {
+        val vel = v.coerceIn(0.25f, 1f)
+        pendingRelease.remove(k)
+        if (!pressed.contains(k)) pressed.add(k)
+        onNoteOn(k, vel)
+        if (recording) {
+            val t = (System.currentTimeMillis() - recStart).coerceAtLeast(0L)
+            tracks.indices.filter { tracks[it].armed }.forEach { i -> tracks[i] = tracks[i].copy(events = tracks[i].events + RecordedEvent(t, true, k, vel)) }
+        }
+    }
+
+    fun noteUp(k: Int) {
+        pressed.remove(k)
+        if (sustain) pendingRelease.add(k) else onNoteOff(k)
+        if (recording) {
+            val t = (System.currentTimeMillis() - recStart).coerceAtLeast(0L)
+            tracks.indices.filter { tracks[it].armed }.forEach { i -> tracks[i] = tracks[i].copy(events = tracks[i].events + RecordedEvent(t, false, k, 0f)) }
+        }
+    }
+
+    fun stopRhythm() { rhythmHandler.removeCallbacksAndMessages(null); rhythmOn = false; step = 0; onNoteOff(36); onNoteOff(42) }
+    fun startRhythm() {
+        stopRhythm()
+        if (muted || rhythmVol <= 0.02f) return
+        rhythmOn = true
+        rhythmHandler.post(object : Runnable {
+            override fun run() {
+                if (!rhythmOn) return
+                val total = if (rhythm == GospelRhythm.PENTEC_6_8) 6 else 8
+                val s = step % total
+                val v = (rhythmVol * if (s % 4 == 0) 0.9f else 0.55f).coerceIn(0.15f, 1f)
+                onNoteOff(36); onNoteOff(42)
+                val kick = when (rhythm) {
+                    GospelRhythm.ADORA_4_4 -> s == 0 || s == 5
+                    GospelRhythm.PENTEC_6_8 -> s == 0 || s == 3
+                    GospelRhythm.MARCHA_FORTE -> s % 2 == 0
+                    GospelRhythm.BALLAD_GOSPEL -> s == 0 || s == 4 || s == 6
+                }
+                if (kick) onNoteOn(36, v)
+                if (s % 2 == 1 || s == 0) onNoteOn(42, (v * 0.65f).coerceIn(0.12f, 0.85f))
+                step = (s + 1) % total
+                rhythmHandler.postDelayed(this, ((60_000L / bpm.coerceIn(50, 190)) / 2L).coerceAtLeast(90L))
+            }
+        })
+    }
+
+    fun stopDaw() { dawHandler.removeCallbacksAndMessages(null); playingDaw = false; onAllNotesOff() }
+    fun startDaw() {
+        stopDaw(); playingDaw = true
+        var maxT = 0L
+        tracks.filter { !it.muted }.forEach { tr ->
+            tr.events.forEach { ev ->
+                if (ev.timeMs > maxT) maxT = ev.timeMs
+                dawHandler.postDelayed({ if (playingDaw) if (ev.isNoteOn) onNoteOn(ev.key, ev.velocity) else onNoteOff(ev.key) }, ev.timeMs)
+            }
+        }
+        dawHandler.postDelayed({ if (playingDaw) { playingDaw = false; onAllNotesOff() } }, maxT + 250L)
+    }
+
+    var chords by remember { mutableStateOf(initialChordsText) }
+    var webUrl by rememberSaveable { mutableStateOf("https://www.cifraclub.com.br/") }
+    var ytUrl by rememberSaveable { mutableStateOf("https://m.youtube.com/") }
+    var ytQuery by rememberSaveable { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf(initialGeminiApiKey) }
+    var aiInput by remember { mutableStateOf("") }
+    var aiLoading by remember { mutableStateOf(false) }
+    val aiMsgs = remember { mutableStateListOf(AiChatMessage("assistant", "Peça cifras, rearmonização ou plano de treino.")) }
+
+    val stems = remember { mutableStateListOf(StemTrackUi(0, "VOZ"), StemTrackUi(1, "BATERIA"), StemTrackUi(2, "BAIXO"), StemTrackUi(3, "BASE")) }
+    val players = remember { mutableMapOf<Int, MediaPlayer>() }
+    var playingStems by remember { mutableStateOf(false) }
+    var pickStemIdx by remember { mutableIntStateOf(0) }
+
+    fun syncStems() {
+        val hasSolo = stems.any { it.solo && it.uriString.isNotBlank() }
+        stems.forEach { st ->
+            val g = if (st.uriString.isBlank() || st.muted || (hasSolo && !st.solo)) 0f else st.volume01.coerceIn(0f, 1f)
+            runCatching { players[st.id]?.setVolume(g, g) }
+        }
+    }
+
+    val stemPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val name = ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (i >= 0 && c.moveToFirst()) c.getString(i) else null
+            } ?: "faixa"
+            players[pickStemIdx]?.release()
+            runCatching {
+                players[pickStemIdx] = MediaPlayer().apply {
+                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    setDataSource(ctx, uri); isLooping = true; prepare()
+                }
+                stems[pickStemIdx] = stems[pickStemIdx].copy(fileName = name, uriString = uri.toString(), muted = false)
+                syncStems()
+            }
+        }
+    }
+
+    var dialog by remember { mutableStateOf<String?>(null) }
+    var slotIdx by remember { mutableIntStateOf(0) }
+    var learnId by remember { mutableStateOf<String?>(null) }
+    var learnLabel by remember { mutableStateOf("") }
+    var ccInput by remember { mutableStateOf("7") }
+    var newName by remember { mutableStateOf("") }
+    var backupText by remember { mutableStateOf("") }
+
+    fun execControl(id: String, ccVal: Int = 127) {
+        if (id.startsWith("slot_") && id.endsWith("_vol")) {
+            val i = id.removePrefix("slot_").removeSuffix("_vol").toIntOrNull()?.minus(1)
+            if (i != null && i in 0 until 12) {
+                val v = ccVal.coerceIn(0, 127) / 127f
+                layers[i] = layers[i].copy(volume01 = v, enabled = if (v > 0.01f) true else layers[i].enabled).also(onLayerChanged)
+            }
+            return
+        }
+        if (id.startsWith("slot_") && id.endsWith("_toggle")) {
+            val i = id.removePrefix("slot_").removeSuffix("_toggle").toIntOrNull()?.minus(1)
+            if (i != null && i in 0 until 12 && ccVal >= 64) {
+                val next = !layers[i].enabled
+                layers[i] = layers[i].copy(enabled = next).also(onLayerChanged)
+                saveAll(); if (!next) onAllNotesOff()
+            }
+            return
+        }
+        when (id) {
+            "octave_down" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); onAllNotesOff(); octave = (octave - 1).coerceIn(1, 6); saveAll() }
+            "octave_up" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); onAllNotesOff(); octave = (octave + 1).coerceIn(1, 6); saveAll() }
+            "sustain" -> setSust(ccVal >= 64)
+            "sustain_toggle" -> if (ccVal >= 64) setSust(!sustain)
+            "gospel_toggle" -> if (ccVal >= 64) if (rhythmOn) stopRhythm() else startRhythm()
+            "mute" -> if (ccVal >= 64) { muted = !muted; onMasterGain(if (muted) 0f else masterVol); if (muted) { stopRhythm(); onAllNotesOff() } }
+            "panic" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); stopDaw(); stopRhythm(); setSust(false); onAllNotesOff() }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onRegisterMidiDetected { disconnectMsg = null; pendingMidi = it }
+        onRegisterMidiDisconnected { disconnectMsg = "MIDI desconectado: $it" }
+        onRegisterMidiHandler { code, cc ->
+            if (dialog == "midi_learn" && learnId != null) {
+                midiMap[learnId!!] = code; saveAll(); dialog = null; learnId = null
+            } else if (code == "CC:64" && midiMap["sustain"] == null) setSust(cc >= 64)
+            else midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
+        }
+        onDispose {
+            onRegisterMidiDetected(null); onRegisterMidiDisconnected(null); onRegisterMidiHandler(null)
+            dawHandler.removeCallbacksAndMessages(null); rhythmHandler.removeCallbacksAndMessages(null)
+            players.values.forEach { runCatching { it.release() } }; players.clear(); onAllNotesOff()
+        }
+    }
+
+    val sfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val target = slotIdx
+            onPickSoundFontForLayer(target, uri) { res ->
+                if (res.ok) {
+                    sfItems = onListSavedSfs(); presetsCache[target] = res.presets
+                    layers[target] = layers[target].copy(sfPath = res.path, sfLabel = res.label, presetIndex = 0, presetName = res.presets.firstOrNull() ?: "Timbre 1", enabled = true).also(onLayerChanged)
+                    saveAll()
+                }
+            }
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFFFB300), background = Color(0xFF090C10), surface = Color(0xFF131821))) {
+        Column(Modifier.fillMaxSize().background(Color(0xFF090C10)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).background(Color(0xFF141A24), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("TM TIMBRES", color = Color(0xFFFFB300), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                listOf(0 to "Faders", 3 to "Piano", 1 to "DAW", 2 to "Estudo / IA").forEach { (i, lbl) ->
+                    FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(lbl, fontSize = 11.sp) })
+                }
+                OutlinedButton(onClick = {
+                    orient = when (orient) { "auto" -> "landscape"; "landscape" -> "portrait"; else -> "auto" }
+                    onSelectOrientationMode(orient)
+                }, contentPadding = PaddingValues(horizontal = 7.dp), modifier = Modifier.height(28.dp)) {
+                    Text(when (orient) { "landscape" -> "Horiz."; "portrait" -> "Vert."; else -> "Auto" }, fontSize = 10.sp)
+                }
+                FilledTonalButton(onClick = { onRefreshMidi(); dialog = "midi_config" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
+                    Text("$activeProf (${activeMidiIds.size}/${midiDevices.size})", fontSize = 10.sp, maxLines = 1)
+                }
+                FilledTonalButton(onClick = { dialog = "scenes" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
+                    Text(activeScene, fontSize = 10.sp, maxLines = 1)
+                }
+                FilledTonalButton(onClick = { saveAll(); Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show() }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
+                    Text("Salvar", fontSize = 11.sp)
+                }
+                Box(Modifier.height(28.dp).background(if (muted) Color(0xFFB71C1C) else Color(0xFF222E42), RoundedCornerShape(8.dp)).combinedClickable(onClick = { onRefreshAudioDevices(); dialog = "audio" }, onLongClick = { learnId = "mute"; learnLabel = "Áudio"; dialog = "midi_learn" }).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(if (muted) "MUDO" else "Áudio", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                FilledTonalButton(onClick = { dialog = "chords" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) { Text("Cifras", fontSize = 11.sp) }
+                IconButton(onClick = { dialog = "web" }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Search, null, Modifier.size(16.dp)) }
+            }
+
+            disconnectMsg?.let { msg ->
+                Row(Modifier.fillMaxWidth().background(Color(0xFF3B1518), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(msg, color = Color(0xFFFFCDD2), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { disconnectMsg = null }) { Text("OK", fontSize = 10.sp) }
+                }
+            }
+
+            when (tab) {
+                3 -> {
+                    Column(Modifier.fillMaxWidth().weight(1f).background(Color(0xFF10151E), RoundedCornerShape(12.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { execControl("octave_down") }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("OCT -", fontSize = 10.sp) }
+                            Text("Oitava $octave", color = Color(0xFFFFCA28), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            OutlinedButton(onClick = { execControl("octave_up") }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("OCT +", fontSize = 10.sp) }
+                            Button(onClick = { execControl("sustain_toggle") }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (sustain) "SUSTAIN ON" else "SUSTAIN", fontSize = 10.sp) }
+                            Button(onClick = { if (rhythmOn) stopRhythm() else startRhythm() }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (rhythmOn) "PARAR RITMO" else "RITMO", fontSize = 10.sp) }
+                            GospelRhythm.entries.forEach { r -> FilterChip(selected = rhythm == r, onClick = { rhythm = r; bpm = r.defaultBpm; if (rhythmOn) startRhythm() }, label = { Text(r.title, fontSize = 10.sp) }) }
+                            Text("${bpm} BPM", fontSize = 11.sp, color = Color(0xFFFBBF24))
+                            OutlinedButton(onClick = { execControl("panic") }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("PANIC", fontSize = 10.sp) }
+                        }
+
+                        val start = (octave * 12).coerceIn(12, 96)
+                        val whites = listOf(0, 2, 4, 5, 7, 9, 11)
+                        val blacks = listOf(0 to 1, 1 to 3, 3 to 6, 4 to 8, 5 to 10)
+                        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).background(Color(0xFF05070A), RoundedCornerShape(12.dp)).padding(4.dp)) {
+                            val kw = (maxWidth / 9f).coerceAtLeast(46.dp)
+                            val bw = kw * 0.62f
+                            val bh = maxHeight * 0.58f
+                            Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+                                Box(Modifier.width(kw * 14).fillMaxHeight()) {
+                                    Row(Modifier.fillMaxSize()) {
+                                        repeat(2) { oct ->
+                                            whites.forEach { off ->
+                                                val n = (start + oct * 12 + off).coerceIn(0, 127)
+                                                val down = pressed.contains(n)
+                                                Box(Modifier.width(kw).fillMaxHeight().padding(0.6.dp).background(if (down) Color(0xFF38BDF8) else Color.White, RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                                                    .pointerInput(n) { detectTapGestures(onPress = { noteDown(n, 0.45f + (it.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.55f); try { tryAwaitRelease() } finally { noteUp(n) } }) },
+                                                    contentAlignment = Alignment.BottomCenter
+                                                ) { Text(noteName(n), color = Color(0xFF0F172A), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 10.dp)) }
+                                            }
+                                        }
+                                    }
+                                    repeat(2) { oct ->
+                                        blacks.forEach { (wi, bo) ->
+                                            val n = (start + oct * 12 + bo).coerceIn(0, 127)
+                                            val down = pressed.contains(n)
+                                            Box(Modifier.offset(x = kw * (oct * 7 + wi + 1) - bw / 2f).width(bw).height(bh).zIndex(3f)
+                                                .background(if (down) Color(0xFFFBBF24) else Color(0xFF1E293B), RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp))
+                                                .pointerInput(n) { detectTapGestures(onPress = { noteDown(n, 0.5f + (it.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.5f); try { tryAwaitRelease() } finally { noteUp(n) } }) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    Row(Modifier.fillMaxWidth().background(Color(0xFF141A24), RoundedCornerShape(10.dp)).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { if (!recording) { stopDaw(); recStart = System.currentTimeMillis(); recording = true } else { recording = false; onAllNotesOff() } }) { Text(if (recording) "A GRAVAR" else "REC", fontSize = 11.sp) }
+                        Button(onClick = { if (playingDaw) stopDaw() else { recording = false; startDaw() } }) { Text(if (playingDaw) "PARAR" else "PLAY", fontSize = 11.sp) }
+                        OutlinedButton(onClick = { stopDaw(); recording = false }) { Text("STOP", fontSize = 11.sp) }
+                        tracks.forEachIndexed { idx, tr ->
+                            Row(Modifier.background(Color(0xFF0E131B), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("${tr.name} (${tr.events.size / 2}n)", fontSize = 10.sp)
+                                Text("ARM", fontSize = 9.sp, color = if (tr.armed) Color(0xFFEF5350) else Color.Gray, modifier = Modifier.clickable { tracks[idx] = tr.copy(armed = !tr.armed) })
+                                Text("MUD", fontSize = 9.sp, color = if (tr.muted) Color(0xFFFFB300) else Color.Gray, modifier = Modifier.clickable { tracks[idx] = tr.copy(muted = !tr.muted); if (!tr.muted) onAllNotesOff() })
+                            }
+                        }
+                    }
+                }
+
+                2 -> {
+                    Column(Modifier.fillMaxWidth().weight(1f).background(Color(0xFF121721), RoundedCornerShape(12.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0 to "Cifras & Web", 1 to "YouTube", 2 to "IA", 3 to "Stems").forEach { (i, l) ->
+                                FilterChip(selected = studyTab == i, onClick = { studyTab = i }, label = { Text(l, fontSize = 11.sp) })
+                            }
+                        }
+                        when (studyTab) {
+                            0 -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(webUrl, { webUrl = it }, singleLine = true, modifier = Modifier.weight(1f))
+                                    Button(onClick = { if (!webUrl.startsWith("http")) webUrl = "https://$webUrl" }) { Text("Abrir") }
+                                }
+                                AndroidView({ WebView(it).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(webUrl) } }, modifier = Modifier.weight(1f).fillMaxWidth())
+                            }
+                            1 -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Buscar no YouTube") }, modifier = Modifier.weight(1f))
+                                    Button(onClick = { ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery)}" }) { Text("Buscar") }
+                                }
+                                AndroidView({ WebView(it).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(ytUrl) } }, modifier = Modifier.weight(1f).fillMaxWidth())
+                            }
+                            2 -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(apiKey, { apiKey = it; onSaveGeminiApiKey(it) }, singleLine = true, label = { Text("API Key Gemini") }, modifier = Modifier.weight(1f))
+                                    FilledTonalButton(onClick = { onPasteClipboard().takeIf { p -> p.isNotBlank() }?.let { apiKey = it; onSaveGeminiApiKey(it) } }) { Text("Colar") }
+                                }
+                                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                                    items(aiMsgs) { m -> Text("${if (m.role == "user") "Você" else "IA"}: ${m.text}", fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp)) }
+                                    if (aiLoading) item { Text("Gerando...", fontSize = 11.sp, color = Color(0xFFFFCA28)) }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(aiInput, { aiInput = it }, singleLine = true, modifier = Modifier.weight(1f))
+                                    Button(enabled = !aiLoading && aiInput.isNotBlank(), onClick = {
+                                        val q = aiInput.trim(); aiInput = ""; aiMsgs.add(AiChatMessage("user", q)); aiLoading = true
+                                        scope.launch { aiMsgs.add(AiChatMessage("assistant", askGemini(apiKey, q, chords))); aiLoading = false }
+                                    }) { Text("Enviar") }
+                                }
+                            }
+                            else -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        if (playingStems) { playingStems = false; players.values.forEach { runCatching { it.pause(); it.seekTo(0) } } }
+                                        else { syncStems(); playingStems = players.values.any { runCatching { it.start() }.isSuccess } }
+                                    }) { Text(if (playingStems) "PAUSAR" else "TOCAR STEMS", fontSize = 11.sp) }
+                                }
+                                stems.forEachIndexed { i, st ->
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(st.label, fontSize = 11.sp, modifier = Modifier.width(70.dp))
+                                        OutlinedButton(onClick = { pickStemIdx = i; stemPicker.launch(arrayOf("audio/*")) }) { Text("Áudio", fontSize = 10.sp) }
+                                        Slider(st.volume01, { stems[i] = st.copy(volume01 = it); syncStems() }, modifier = Modifier.weight(1f))
+                                        Text("MUD", fontSize = 10.sp, color = if (st.muted) Color.Red else Color.White, modifier = Modifier.clickable { stems[i] = st.copy(muted = !st.muted); syncStems() })
+                                        Text("SOLO", fontSize = 10.sp, color = if (st.solo) Color(0xFFFFB300) else Color.White, modifier = Modifier.clickable { stems[i] = st.copy(solo = !st.solo); syncStems() })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    Row(Modifier.fillMaxWidth().weight(1f).horizontalScroll(rememberScrollState()).background(Color(0xFF10151E), RoundedCornerShape(12.dp)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        layers.forEachIndexed { idx, l ->
+                            Column(
+                                Modifier.width(116.dp).fillMaxHeight()
+                                    .background(if (l.enabled) Color(0xFF1A2230) else Color(0xFF12161F), RoundedCornerShape(12.dp))
+                                    .border(if (l.enabled) 1.5.dp else 1.dp, if (l.enabled) Color(0xFFFFB300) else Color(0xFF232C3B), RoundedCornerShape(12.dp))
+                                    .padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Slot ${idx + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (l.enabled) Color(0xFFFFCA28) else Color.Gray)
+                                    IconButton(onClick = { slotIdx = idx; dialog = "slot_config" }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Settings, null, Modifier.size(13.dp)) }
+                                }
+                                Box(Modifier.fillMaxWidth().height(22.dp).background(if (l.enabled) Color(0xFF2E7D32) else Color(0xFF26323E), RoundedCornerShape(6.dp))
+                                    .combinedClickable(onClick = { execControl("slot_${idx + 1}_toggle") }, onLongClick = { learnId = "slot_${idx + 1}_toggle"; learnLabel = "Slot ${idx + 1} Liga/Desl"; dialog = "midi_learn" }), contentAlignment = Alignment.Center) {
+                                    Text(if (l.enabled) "LIGADO" else "DESLIG.", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(onClick = {
+                                    sfItems = onListSavedSfs(); slotIdx = idx
+                                    if (l.sfPath.isNotBlank() && presetsCache[idx] == null) onLoadLayerSfPath(idx, l.sfPath, l.sfLabel) { r -> if (r.ok) presetsCache[idx] = r.presets }
+                                    dialog = "pick_sf"
+                                }, contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.fillMaxWidth().height(26.dp)) {
+                                    if (l.presetName.isBlank()) Icon(Icons.Default.Add, null, Modifier.size(12.dp))
+                                    Text(l.presetName.ifBlank { "Timbre" }, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text("${(l.volume01 * 100).toInt()}%${midiMap["slot_${idx + 1}_vol"]?.let { " · $it" } ?: ""}", fontSize = 10.sp, color = Color(0xFFFFCA28))
+                                ChannelFader(l.volume01, l.enabled, { v -> layers[idx] = l.copy(volume01 = v, enabled = true).also(onLayerChanged) }, ::saveAll, { learnId = "slot_${idx + 1}_vol"; learnLabel = "Vol ${idx + 1}"; dialog = "midi_learn" }, Modifier.width(44.dp).weight(1f))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("-1", fontSize = 9.sp, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset - 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
+                                    Text("OCT ${l.octaveOffset}", fontSize = 9.sp)
+                                    Text("+1", fontSize = 9.sp, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset + 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        pendingMidi?.let { d ->
+            AlertDialog(onDismissRequest = { pendingMidi = null }, title = { Text("MIDI Detectado") }, text = { Text("Conectar ${d.name}?") },
+                confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Conectar") } },
+                dismissButton = { TextButton(onClick = { onToggleMidiDevice(d, false); pendingMidi = null }) { Text("Ignorar") } })
+        }
+
+        when (dialog) {
+            "pick_sf" -> {
+                val l = layers[slotIdx]; val ps = presetsCache[slotIdx].orEmpty()
+                AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Slot ${slotIdx + 1}") }, text = {
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        item { Button(onClick = { dialog = null; sfPicker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Importar .sf2") } }
+                        items(sfItems) { item -> Text("[${item.category}] ${item.name}", fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clickable { onLoadLayerSfPath(slotIdx, item.path, "${item.category}/${item.name}") { r -> if (r.ok) { presetsCache[slotIdx] = r.presets; layers[slotIdx] = l.copy(sfPath = r.path, sfLabel = r.label, presetIndex = 0, presetName = r.presets.firstOrNull() ?: "Timbre 1", enabled = true).also(onLayerChanged); saveAll() } } }.padding(8.dp)) }
+                        itemsIndexed(ps) { pi, pn -> Text("${pi + 1}. $pn", fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clickable { layers[slotIdx] = l.copy(presetIndex = pi, presetName = pn, enabled = true).also(onLayerChanged); saveAll(); dialog = null }.padding(8.dp)) }
+                    }
+                }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
+            }
+            "slot_config" -> {
+                val l = layers[slotIdx]
+                AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Slot ${slotIdx + 1}") }, text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Volume: ${(l.volume01 * 100).toInt()}%")
+                        Slider(l.volume01, { layers[slotIdx] = l.copy(volume01 = it, enabled = true).also(onLayerChanged) }, onValueChangeFinished = ::saveAll)
+                        OutlinedButton(onClick = { layers[slotIdx] = LayerUiState(slotIdx, enabled = false, presetIndex = -1).also(onLayerChanged); saveAll() }, Modifier.fillMaxWidth()) { Text("Limpar slot") }
+                    }
+                }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } })
+            }
+            "midi_learn" -> learnId?.let { id ->
+                AlertDialog(onDismissRequest = { dialog = null; learnId = null }, title = { Text("MIDI: $learnLabel") }, text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Mova um controle MIDI ou digite CC: ${midiMap[id] ?: "Nenhum"}", fontSize = 12.sp)
+                        OutlinedTextField(ccInput, { ccInput = it.filter(Char::isDigit) }, singleLine = true, label = { Text("CC (0-127)") })
+                    }
+                }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Salvar") } },
+                    dismissButton = { TextButton(onClick = { dialog = null; learnId = null }) { Text("Cancelar") } })
+            }
+            "midi_config" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("MIDI e Perfis ($activeProf)") }, text = {
+                LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            profiles.keys.sorted().forEach { p -> FilterChip(selected = p == activeProf, onClick = { switchProfile(p); saveAll() }, label = { Text(p, fontSize = 10.sp) }) }
+                        }
+                    }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Novo perfil") }, modifier = Modifier.weight(1f))
+                            Button(onClick = { if (newName.isNotBlank()) { switchProfile(newName, true); newName = ""; saveAll() } }) { Text("Criar") }
+                        }
+                    }
+                    items(midiDevices, key = { it.id }) { d ->
+                        val on = activeMidiIds.contains(d.id)
+                        Row(Modifier.fillMaxWidth().clickable { onToggleMidiDevice(d, !on); if (!on) { switchProfile(d.name); saveAll() } }.padding(6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(d.name, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Checkbox(on, { onToggleMidiDevice(d, it); if (it) { switchProfile(d.name); saveAll() } })
+                        }
+                    }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onRefreshMidi() }, Modifier.weight(1f)) { Text("Atualizar") }
+                            OutlinedButton(onClick = { backupText = onExportBackupJson(profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene); dialog = "backup" }, Modifier.weight(1f)) { Text("Backup") }
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
+            "scenes" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Cenas ($activeScene)") }, text = {
+                LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome da cena") }, modifier = Modifier.weight(1f))
+                            Button(onClick = { if (newName.isNotBlank()) { scenes[newName.trim()] = layers.toList(); activeScene = newName.trim(); newName = ""; saveAll() } }) { Text("Salvar") }
+                        }
+                    }
+                    items(scenes.keys.toList().sorted()) { s ->
+                        Text(s, fontSize = 12.sp, color = if (s == activeScene) Color(0xFFFFCA28) else Color.White, modifier = Modifier.fillMaxWidth().clickable { applyScene(s); dialog = null }.padding(8.dp))
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
+            "audio" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Áudio") }, text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().clickable { concurrent = !concurrent; onSelectAudioDevice(audioId, concurrent) }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Tocar junto com outros apps", fontSize = 12.sp)
+                        Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, it) })
+                    }
+                    Slider(masterVol, { masterVol = it; muted = it <= 0.01f; onMasterGain(if (muted) 0f else masterVol) }, onValueChangeFinished = ::saveAll)
+                    audioDevices.forEach { d ->
+                        Row(Modifier.fillMaxWidth().clickable { audioId = d.id; onSelectAudioDevice(d.id, concurrent) }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(audioId == d.id, { audioId = d.id; onSelectAudioDevice(d.id, concurrent) })
+                            Text(d.label, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
+            "backup" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Backup JSON") }, text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(backupText, { backupText = it }, Modifier.fillMaxWidth().height(150.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(onClick = { onCopyClipboard("TM Backup", backupText) }, Modifier.weight(1f)) { Text("Copiar", fontSize = 11.sp) }
+                        FilledTonalButton(onClick = { onPasteClipboard().takeIf { it.isNotBlank() }?.let { backupText = it } }, Modifier.weight(1f)) { Text("Colar", fontSize = 11.sp) }
+                        Button(onClick = {
+                            onImportBackupJson(backupText)?.let { b ->
+                                if (b.profiles.isNotEmpty()) { profiles.clear(); b.profiles.forEach { (k, v) -> profiles[k] = v.toMutableMap() }; switchProfile(b.activeProfile.ifBlank { profiles.keys.first() }) }
+                                if (b.scenes.isNotEmpty()) { scenes.clear(); scenes.putAll(b.scenes); applyScene(b.activeScene.ifBlank { scenes.keys.first() }) }
+                                saveAll(); dialog = null
+                            }
+                        }, Modifier.weight(1f)) { Text("Restaurar", fontSize = 11.sp) }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
+            "chords" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Cifras") }, text = {
+                OutlinedTextField(chords, { chords = it }, Modifier.fillMaxWidth().height(180.dp))
+            }, confirmButton = { TextButton(onClick = { onSaveChords(chords); dialog = null }) { Text("Guardar") } })
+            "web" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Pesquisar") }, text = {
+                OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") })
+            }, confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { webUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"; studyTab = 0; tab = 2; dialog = null }) { Text("Web") }
+                    TextButton(onClick = { ytUrl = "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.ifBlank { "tutorial teclado" })}"; studyTab = 1; tab = 2; dialog = null }) { Text("YouTube") }
+                }
             })
         }
-
-        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-            writer.write(bodyJson.toString())
-            writer.flush()
-        }
-
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val responseText = stream?.use { s ->
-            BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
-        } ?: ""
-
-        if (code !in 200..299) {
-            return@withContext "Erro da API ($code): verifique sua chave ou conexão de internet."
-        }
-
-        val root = JSONObject(responseText)
-        val candidates = root.optJSONArray("candidates")
-        val firstPart = candidates
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?.optJSONObject(0)
-            ?.optString("text")
-
-        firstPart?.trim().takeIf { !it.isNullOrBlank() } ?: "Sem resposta de texto no momento."
-    } catch (e: Exception) {
-        "Falha ao consultar IA: ${e.message ?: "erro de rede"}"
-    } finally {
-        conn?.disconnect()
     }
 }
