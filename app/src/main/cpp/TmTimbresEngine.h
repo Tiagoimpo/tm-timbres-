@@ -1,0 +1,111 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+#include <oboe/Oboe.h>
+#include "LockFreeAudioQueue.h"
+#include "tsf.h"
+
+struct LayerParams {
+    int layerIndex = 0;
+    bool enabled = false;
+    int presetIndex = 0;
+    int minKey = 0;
+    int maxKey = 127;
+    int octaveOffset = 0;
+    float volume01 = 1.0f;
+};
+
+struct LayerConfig {
+    bool enabled = false;
+    int presetIndex = 0;
+    int minKey = 0;
+    int maxKey = 127;
+    int octaveOffset = 0;
+    float volume01 = 1.0f;
+};
+
+enum class AudioCommandType {
+    NoteOn,
+    NoteOff,
+    SetPreset,
+    SetLayerConfig,
+    SetPitchBend,
+    SetSustain,
+    SetMasterGain,
+    AllNotesOff,
+    SwapSoundFont
+};
+
+struct AudioCommand {
+    AudioCommandType type = AudioCommandType::AllNotesOff;
+    int key = 0;
+    float velocity = 0.0f;
+    int value = 0;
+    LayerParams layer{};
+    tsf* newSf = nullptr;
+};
+
+class TmTimbresEngine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
+public:
+    static constexpr int kMaxLayers = 12;
+
+    TmTimbresEngine();
+    ~TmTimbresEngine() override;
+
+    bool startAudio();
+    void stopAudio();
+
+    bool loadSoundFontFromPath(const std::string& path);
+    int getPresetCount() const;
+    std::string getPresetName(int index) const;
+
+    void noteOn(int key, float velocity);
+    void noteOff(int key);
+    void setMainPreset(int presetIndex);
+    void setLayerConfig(const LayerParams& params);
+    void setPitchBend(int pitchWheel14Bit);
+    void setSustain(bool down);
+    void setMasterGain(float gain);
+    void allNotesOff();
+
+    oboe::DataCallbackResult onAudioReady(
+        oboe::AudioStream* audioStream,
+        void* audioData,
+        int32_t numFrames
+    ) override;
+
+    void onErrorAfterClose(oboe::AudioStream* audioStream, oboe::Result error) override;
+
+private:
+    std::shared_ptr<oboe::AudioStream> stream_;
+    LockFreeAudioQueue<AudioCommand, 512> commandQueue_;
+
+    tsf* audioThreadSf_ = nullptr;
+    tsf* pendingDeleteSf_ = nullptr;
+    std::vector<std::string> cachedPresetNames_;
+
+    LayerConfig layers_[kMaxLayers]{};
+    bool activeLayerNotes_[kMaxLayers][128]{};
+    float lastLayerVelocity_[kMaxLayers][128]{};
+    float masterGain_ = 1.0f;
+    int sampleRate_ = 48000;
+
+    void processCommandsOnAudioThread();
+    void applyLayerConfigOnAudioThread(const LayerParams& params);
+    void remapActiveNotesForOctaveChangeOnAudioThread(
+        int ch,
+        int oldOctaveOffset,
+        const LayerConfig& newConfig
+    );
+    void stopNotesOutsideRangeOnAudioThread(
+        int ch,
+        int minKey,
+        int maxKey,
+        int octaveOffset,
+        bool enabled
+    );
+};
