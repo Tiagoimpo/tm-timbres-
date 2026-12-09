@@ -1809,7 +1809,9 @@ fun TmTimbresApp(
     var activeProf by remember { mutableStateOf(initialActiveProfileName) }
     val profiles = remember {
         mutableStateMapOf<String, MutableMap<String, String>>().apply {
-            initialMidiProfiles.forEach { (k, v) -> put(k, v.toMutableMap()) }
+            for ((k, v) in initialMidiProfiles) {
+                put(k, v.toMutableMap())
+            }
         }
     }
     val midiMap = remember {
@@ -1820,7 +1822,9 @@ fun TmTimbresApp(
     var activeScene by remember { mutableStateOf(initialActiveSceneName) }
     val scenes = remember {
         mutableStateMapOf<String, List<LayerUiState>>().apply {
-            initialScenes.forEach { (k, v) -> put(k, ensureTwelveLayers(v)) }
+            for ((k, v) in initialScenes) {
+                put(k, ensureTwelveLayers(v))
+            }
             if (isEmpty()) put("Cena Padrão", ensureTwelveLayers(initialLayers))
         }
     }
@@ -1860,15 +1864,24 @@ fun TmTimbresApp(
     var micPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
     fun saveAll() {
-        profiles[activeProf] = midiMap.toMutableMap()
+        val currentMapSnapshot = midiMap.toMutableMap()
+        profiles[activeProf] = currentMapSnapshot
+        val profilesSnapshot = mutableMapOf<String, Map<String, String>>()
+        for ((k, v) in profiles) {
+            profilesSnapshot[k] = v.toMap()
+        }
+        val scenesSnapshot = mutableMapOf<String, List<LayerUiState>>()
+        for ((k, v) in scenes) {
+            scenesSnapshot[k] = ensureTwelveLayers(v)
+        }
         onSaveAllConfig(
             ensureTwelveLayers(layers.toList()),
             masterVol,
             octave,
             midiMap.toMap(),
-            profiles.mapValues { it.value.toMap() },
+            profilesSnapshot,
             activeProf,
-            scenes.mapValues { ensureTwelveLayers(it.value) },
+            scenesSnapshot,
             activeScene
         )
         onSaveSetlist(setlist.toList())
@@ -1888,10 +1901,16 @@ fun TmTimbresApp(
     fun switchProfile(name: String, copy: Boolean = false) {
         val clean = name.trim().ifBlank { "Controlador Padrão" }
         profiles[activeProf] = midiMap.toMutableMap()
-        if (!profiles.containsKey(clean)) profiles[clean] = if (copy) midiMap.toMutableMap() else mutableMapOf()
+        if (!profiles.containsKey(clean)) {
+            profiles[clean] = if (copy) midiMap.toMutableMap() else mutableMapOf()
+        }
         activeProf = clean
         midiMap.clear()
-        midiMap.putAll(profiles[clean].orEmpty())
+        profiles[clean]?.let { targetMap ->
+            for ((k, v) in targetMap) {
+                midiMap[k] = v
+            }
+        }
     }
 
     fun applyScene(name: String) {
@@ -2258,8 +2277,9 @@ fun TmTimbresApp(
                         if (!pressed.contains(n)) pressed.add(n)
                         heldBySustain.remove(n)
                     }
-                    if (dialog == "midi_learn" && learnId != null) {
-                        midiMap[learnId!!] = code
+                    val targetLearnId = learnId
+                    if (dialog == "midi_learn" && targetLearnId != null) {
+                        midiMap[targetLearnId] = code
                         saveAll()
                         dialog = null
                         learnId = null
@@ -2285,8 +2305,9 @@ fun TmTimbresApp(
 
                 else -> {
                     lastMidiSignal = "$code ($cc)"
-                    if (dialog == "midi_learn" && learnId != null) {
-                        midiMap[learnId!!] = code
+                    val targetLearnId = learnId
+                    if (dialog == "midi_learn" && targetLearnId != null) {
+                        midiMap[targetLearnId] = code
                         saveAll()
                         dialog = null
                         learnId = null
@@ -2561,10 +2582,18 @@ fun TmTimbresApp(
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedButton(onClick = { onRefreshMidi() }, Modifier.weight(1f)) { Text("Atualizar MIDI") }
                                                 OutlinedButton(onClick = {
+                                                    val profsExport = mutableMapOf<String, Map<String, String>>()
+                                                    for ((k, v) in profiles) {
+                                                        profsExport[k] = v.toMap()
+                                                    }
+                                                    val scenesExport = mutableMapOf<String, List<LayerUiState>>()
+                                                    for ((k, v) in scenes) {
+                                                        scenesExport[k] = ensureTwelveLayers(v)
+                                                    }
                                                     backupText = onExportBackupJson(
-                                                        profiles.mapValues { it.value.toMap() },
+                                                        profsExport,
                                                         activeProf,
-                                                        scenes.mapValues { ensureTwelveLayers(it.value) },
+                                                        scenesExport,
                                                         activeScene
                                                     )
                                                     dialog = "backup"
@@ -4126,7 +4155,7 @@ fun TmTimbresApp(
                 )
             }
 
-            "midi_learn" -> learnId?.let { id ->
+            "midi_learn" -> learnId?.let { activeLearnId ->
                 AlertDialog(
                     onDismissRequest = {
                         dialog = null
@@ -4136,14 +4165,23 @@ fun TmTimbresApp(
                     title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) },
                     text = {
                         KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
-                            Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                            OutlinedTextField(ccInput, { ccInput = it.filter(Char::isDigit) }, singleLine = true, label = { Text("CC (0-127)") })
+                            Text(
+                                "Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[activeLearnId] ?: "Nenhum"}).",
+                                fontSize = 11.sp,
+                                color = Color(0xFFCBD5E1)
+                            )
+                            OutlinedTextField(
+                                value = ccInput,
+                                onValueChange = { ccInput = it.filter(Char::isDigit) },
+                                singleLine = true,
+                                label = { Text("CC (0-127)") }
+                            )
                         }
                     },
                     confirmButton = {
                         Button(onClick = {
-                            ccInput.toIntOrNull()?.coerceIn(0, 127)?.let {
-                                midiMap[id] = "CC:$it"
+                            ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { ccNum ->
+                                midiMap[activeLearnId] = "CC:$ccNum"
                                 saveAll()
                             }
                             dialog = null
@@ -4195,8 +4233,8 @@ fun TmTimbresApp(
                                         if (imported != null) {
                                             if (imported.profiles.isNotEmpty()) {
                                                 profiles.clear()
-                                                for (entry in imported.profiles.entries) {
-                                                    profiles[entry.key] = entry.value.toMutableMap()
+                                                for ((profKey, profMap) in imported.profiles) {
+                                                    profiles[profKey] = profMap.toMutableMap()
                                                 }
                                                 val targetProf = imported.activeProfile.ifBlank {
                                                     profiles.keys.firstOrNull() ?: "Controlador Padrão"
@@ -4205,8 +4243,8 @@ fun TmTimbresApp(
                                             }
                                             if (imported.scenes.isNotEmpty()) {
                                                 scenes.clear()
-                                                for (scEntry in imported.scenes.entries) {
-                                                    scenes[scEntry.key] = ensureTwelveLayers(scEntry.value)
+                                                for ((sceneKey, sceneLayers) in imported.scenes) {
+                                                    scenes[sceneKey] = ensureTwelveLayers(sceneLayers)
                                                 }
                                                 val targetScene = imported.activeScene.ifBlank {
                                                     scenes.keys.firstOrNull() ?: "Cena Padrão"
