@@ -11,7 +11,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
-import com.tmtimbres.app.DawTrackState
+import com.tmtimbres.app.model.DawTrackState
+import com.tmtimbres.app.model.RecordedEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -30,10 +31,12 @@ import kotlin.math.sin
 class DawWavExporter(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val onRequestMicPermission: () -> Unit
+    private val onRequestMicPermission: () -> Unit = {}
 ) {
     private var audioRecord: AudioRecord? = null
-    @Volatile private var recordingMic = false
+
+    @Volatile
+    private var recordingMic = false
     private val micBufferOut = ByteArrayOutputStream()
 
     fun startMicCapture() {
@@ -104,7 +107,7 @@ class DawWavExporter(
                     val sampleRate = 44100
                     val maxMidiMs = tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }
                         .flatMap { it.events }
-                        .maxOfOrNull { it.timeMs } ?: 0L
+                        .maxOfOrNull { ev: RecordedEvent -> ev.timeMs } ?: 0L
                     val micSamples = tracks.filter { !it.muted && it.sourceType == "VOZ / MIC" }
                         .maxOfOrNull { it.pcmBytes.size / 2 } ?: 0
                     val totalMs = maxOf(maxMidiMs + 1200L, (micSamples * 1000L) / sampleRate, 2000L)
@@ -123,7 +126,8 @@ class DawWavExporter(
 
                     tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.forEach { tr ->
                         val activeMap = mutableMapOf<Int, Pair<Long, Float>>()
-                        tr.events.sortedBy { it.timeMs }.forEach { ev ->
+                        val sorted = tr.events.sortedBy { ev: RecordedEvent -> ev.timeMs }
+                        sorted.forEach { ev: RecordedEvent ->
                             if (ev.isNoteOn) {
                                 activeMap[ev.key] = ev.timeMs to ev.velocity
                             } else {
@@ -153,7 +157,7 @@ class DawWavExporter(
                     }
 
                     val safeTitle = projectName.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "musica_tm" }
-                    val fileName = "${safeTitle}.wav"
+                    val fileName = "$safeTitle.wav"
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         val values = ContentValues().apply {
