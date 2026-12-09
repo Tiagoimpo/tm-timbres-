@@ -709,7 +709,15 @@ private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Uni
             .combinedClickable(onClick = { onChange(if (value > 0.05f) 0f else 1f); onDone() }, onLongClick = onLongPress),
         contentAlignment = Alignment.Center
     ) {
-        val travel = (maxHeight - 18.dp).coerceAtLeast(1.dp)
+        val travel = (maxHeight - 20.dp).coerceAtLeast(1.dp)
+        Column(
+            Modifier.fillMaxHeight().align(Alignment.CenterStart),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            listOf("100", "75", "50", "25", "0").forEach { mark ->
+                Text(mark, fontSize = 7.sp, color = Color(0xFF64748B), lineHeight = 8.sp)
+            }
+        }
         Box(
             Modifier
                 .width(6.dp)
@@ -721,8 +729,8 @@ private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Uni
             Modifier
                 .align(Alignment.TopCenter)
                 .offset(y = travel * (1f - value.coerceIn(0f, 1f)))
-                .width(34.dp)
-                .height(18.dp)
+                .width(36.dp)
+                .height(20.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(if (active) Color(0xFFFFB300) else Color(0xFF78909C))
         )
@@ -840,7 +848,7 @@ fun TmTimbresApp(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 0 = Faders, 3 = Piano, 4 = YouTube, 5 = Internet, 6 = Pads, 1 = DAW, 2 = Estudo / IA
+    // 0 = Faders, 3 = Piano, 6 = Pads, 4 = YouTube, 5 = Internet, 1 = DAW, 2 = Estudo / IA
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
@@ -865,7 +873,7 @@ fun TmTimbresApp(
     val rhythmHandler = remember { Handler(Looper.getMainLooper()) }
 
     val layers = remember { mutableStateListOf<LayerUiState>().apply { addAll(initialLayers.take(12)) } }
-    // Começa com apenas 4 faders e permite ir adicionando (+) até 12
+    // Começa com 4 faders e permite ir criando (+) até 12
     var visibleFaders by rememberSaveable { mutableIntStateOf(4) }
     var activePadKey by remember { mutableStateOf<String?>(null) }
     val activePadNotes = remember { mutableStateListOf<Int>() }
@@ -1770,84 +1778,187 @@ fun TmTimbresApp(
 
                 else -> {
                     val shownLayers = layers.take(visibleFaders.coerceIn(1, 12))
-                    Row(
+                    Column(
                         Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .horizontalScroll(rememberScrollState())
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF10151E))
+                            .border(1.dp, Color(0xFF232C3B), RoundedCornerShape(12.dp))
                             .padding(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        shownLayers.forEach { l ->
-                            val idx = l.index
+                        // Barra superior da tela inicial: Cenas rápidas, contagem de faders e PANIC
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("FADERS ($visibleFaders)", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
+                            scenes.keys.take(4).forEach { scName ->
+                                FilterChip(
+                                    selected = scName == activeScene,
+                                    onClick = { applyScene(scName) },
+                                    label = { Text(scName, fontSize = 10.sp, maxLines = 1) }
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { execControl("panic") },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("PANIC", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF5350)) }
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth().weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                shownLayers.forEach { l ->
+                                    val idx = l.index
+                                    Column(
+                                        Modifier
+                                            .width(122.dp)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (l.enabled) Brush.verticalGradient(listOf(Color(0xFF1D2738), Color(0xFF121824)))
+                                                else Brush.verticalGradient(listOf(Color(0xFF141923), Color(0xFF0E121A)))
+                                            )
+                                            .border(if (l.enabled) 1.5.dp else 1.dp, if (l.enabled) Color(0xFFFFB300) else Color(0xFF232C3B), RoundedCornerShape(12.dp))
+                                            .padding(6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text("F${idx + 1}", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = if (l.enabled) Color(0xFFFFCA28) else Color(0xFF94A3B8))
+                                            Text("${noteName(l.minKey)}-${noteName(l.maxKey)}", fontSize = 8.sp, color = Color(0xFF64748B))
+                                            IconButton(onClick = { slotIdx = idx; dialog = "slot_config" }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Settings, null, Modifier.size(13.dp)) }
+                                        }
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(22.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (l.enabled) Color(0xFF2E7D32) else Color(0xFF26323E))
+                                                .combinedClickable(
+                                                    onClick = { execControl("slot_${idx + 1}_toggle") },
+                                                    onLongClick = { learnId = "slot_${idx + 1}_toggle"; learnLabel = "Fader ${idx + 1} Liga/Desl"; dialog = "midi_learn" }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(if (l.enabled) "LIGADO" else "DESLIG.", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                sfItems = onListSavedSfs(); slotIdx = idx
+                                                if (l.sfPath.isNotBlank() && presetsCache[idx] == null) onLoadLayerSfPath(idx, l.sfPath, l.sfLabel) { r -> if (r.ok) presetsCache[idx] = r.presets }
+                                                dialog = "pick_sf"
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 4.dp),
+                                            modifier = Modifier.fillMaxWidth().height(26.dp)
+                                        ) {
+                                            if (l.presetName.isBlank()) Icon(Icons.Default.Add, null, Modifier.size(12.dp))
+                                            Text(l.presetName.ifBlank { "Timbre" }, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Text(
+                                            "${(l.volume01 * 100).toInt()}%${midiMap["slot_${idx + 1}_vol"]?.let { " · $it" } ?: ""}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFFFCA28),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        ChannelFader(
+                                            value = l.volume01,
+                                            active = l.enabled,
+                                            onChange = { v -> layers[idx] = l.copy(volume01 = v, enabled = true).also(onLayerChanged) },
+                                            onDone = ::saveAll,
+                                            onLongPress = { learnId = "slot_${idx + 1}_vol"; learnLabel = "Vol ${idx + 1}"; dialog = "midi_learn" },
+                                            modifier = Modifier.width(56.dp).weight(1f)
+                                        )
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text("-1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset - 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
+                                            Text("OCT ${if (l.octaveOffset >= 0) "+${l.octaveOffset}" else "${l.octaveOffset}"}", fontSize = 9.sp, color = Color(0xFFCBD5E1))
+                                            Text("+1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset + 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
+                                        }
+                                    }
+                                }
+
+                                if (visibleFaders < 12) {
+                                    Column(
+                                        Modifier
+                                            .width(96.dp)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF131924))
+                                            .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                val nextIdx = visibleFaders
+                                                visibleFaders = (visibleFaders + 1).coerceAtMost(12)
+                                                layers[nextIdx] = layers[nextIdx].copy(enabled = true).also(onLayerChanged)
+                                                saveAll()
+                                            }
+                                            .padding(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = "Criar fader", tint = Color(0xFFFFB300), modifier = Modifier.size(28.dp))
+                                        Spacer(Modifier.height(6.dp))
+                                        Text("CRIAR", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
+                                        Text("Fader ${visibleFaders + 1}", fontSize = 10.sp, color = Color(0xFFCBD5E1))
+                                    }
+                                }
+                            }
+
+                            // Coluna lateral fixa de Master Fader + Medidor
                             Column(
                                 Modifier
-                                    .width(116.dp)
+                                    .width(92.dp)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (l.enabled) Color(0xFF1A2230) else Color(0xFF12161F))
-                                    .border(if (l.enabled) 1.5.dp else 1.dp, if (l.enabled) Color(0xFFFFB300) else Color(0xFF232C3B), RoundedCornerShape(12.dp))
+                                    .background(Brush.verticalGradient(listOf(Color(0xFF1A2230), Color(0xFF0E131C))))
+                                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
                                     .padding(6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Slot ${idx + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (l.enabled) Color(0xFFFFCA28) else Color.Gray)
-                                    IconButton(onClick = { slotIdx = idx; dialog = "slot_config" }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Settings, null, Modifier.size(13.dp)) }
-                                }
+                                Text("MASTER", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
+                                Text("${if (muted) 0 else (masterVol * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF8FAFC))
+                                ChannelFader(
+                                    value = if (muted) 0f else masterVol,
+                                    active = !muted,
+                                    onChange = { v ->
+                                        masterVol = v
+                                        muted = v <= 0.01f
+                                        onMasterGain(if (muted) 0f else masterVol)
+                                    },
+                                    onDone = ::saveAll,
+                                    onLongPress = { learnId = "mute"; learnLabel = "Master Mute"; dialog = "midi_learn" },
+                                    modifier = Modifier.width(52.dp).weight(1f)
+                                )
+                                KontaktLevelMeter(level01 = masterVol, muted = muted)
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(22.dp)
+                                        .height(24.dp)
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(if (l.enabled) Color(0xFF2E7D32) else Color(0xFF26323E))
-                                        .combinedClickable(onClick = { execControl("slot_${idx + 1}_toggle") }, onLongClick = { learnId = "slot_${idx + 1}_toggle"; learnLabel = "Slot ${idx + 1} Liga/Desl"; dialog = "midi_learn" }),
+                                        .background(if (muted) Color(0xFFB71C1C) else Color(0xFF263244))
+                                        .clickable {
+                                            muted = !muted
+                                            onMasterGain(if (muted) 0f else masterVol)
+                                            if (muted) { stopRhythm(); onAllNotesOff() }
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(if (l.enabled) "LIGADO" else "DESLIG.", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (muted) "MUDO" else "SOM ON", fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                 }
-                                OutlinedButton(onClick = {
-                                    sfItems = onListSavedSfs(); slotIdx = idx
-                                    if (l.sfPath.isNotBlank() && presetsCache[idx] == null) onLoadLayerSfPath(idx, l.sfPath, l.sfLabel) { r -> if (r.ok) presetsCache[idx] = r.presets }
-                                    dialog = "pick_sf"
-                                }, contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.fillMaxWidth().height(26.dp)) {
-                                    if (l.presetName.isBlank()) Icon(Icons.Default.Add, null, Modifier.size(12.dp))
-                                    Text(l.presetName.ifBlank { "Timbre" }, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Text("${(l.volume01 * 100).toInt()}%${midiMap["slot_${idx + 1}_vol"]?.let { " · $it" } ?: ""}", fontSize = 10.sp, color = Color(0xFFFFCA28))
-                                ChannelFader(l.volume01, l.enabled, { v -> layers[idx] = l.copy(volume01 = v, enabled = true).also(onLayerChanged) }, ::saveAll, { learnId = "slot_${idx + 1}_vol"; learnLabel = "Vol ${idx + 1}"; dialog = "midi_learn" }, Modifier.width(44.dp).weight(1f))
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("-1", fontSize = 9.sp, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset - 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
-                                    Text("OCT ${l.octaveOffset}", fontSize = 9.sp)
-                                    Text("+1", fontSize = 9.sp, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset + 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
-                                }
-                            }
-                        }
-
-                        if (visibleFaders < 12) {
-                            Column(
-                                Modifier
-                                    .width(96.dp)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF131924))
-                                    .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        val nextIdx = visibleFaders
-                                        visibleFaders = (visibleFaders + 1).coerceAtMost(12)
-                                        layers[nextIdx] = layers[nextIdx].copy(enabled = true).also(onLayerChanged)
-                                        saveAll()
-                                    }
-                                    .padding(8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "Criar fader", tint = Color(0xFFFFB300), modifier = Modifier.size(28.dp))
-                                Spacer(Modifier.height(6.dp))
-                                Text("CRIAR", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
-                                Text("Fader ${visibleFaders + 1}", fontSize = 10.sp, color = Color(0xFFCBD5E1))
                             }
                         }
                     }
@@ -1874,11 +1985,32 @@ fun TmTimbresApp(
             }
             "slot_config" -> {
                 val l = layers[slotIdx]
-                AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Slot ${slotIdx + 1}", fontWeight = FontWeight.Bold) }, text = {
+                AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Fader ${slotIdx + 1}", fontWeight = FontWeight.Bold) }, text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Volume: ${(l.volume01 * 100).toInt()}%")
                         Slider(l.volume01, { layers[slotIdx] = l.copy(volume01 = it, enabled = true).also(onLayerChanged) }, onValueChangeFinished = ::saveAll)
-                        OutlinedButton(onClick = { layers[slotIdx] = LayerUiState(slotIdx, enabled = false, presetIndex = -1).also(onLayerChanged); saveAll() }, Modifier.fillMaxWidth()) { Text("Limpar slot") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val target = (0 until 12).firstOrNull { it != slotIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
+                                        ?: ((slotIdx + 1) % 12)
+                                    layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
+                                    if (target >= visibleFaders) visibleFaders = (target + 1).coerceAtMost(12)
+                                    saveAll()
+                                    dialog = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Duplicar", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    layers[slotIdx] = LayerUiState(slotIdx, enabled = false, presetIndex = -1).also(onLayerChanged)
+                                    if (visibleFaders > 4 && slotIdx == visibleFaders - 1) visibleFaders -= 1
+                                    saveAll()
+                                    dialog = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Limpar", fontSize = 11.sp) }
+                        }
                     }
                 }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } })
             }
