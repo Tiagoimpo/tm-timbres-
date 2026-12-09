@@ -221,9 +221,11 @@ private fun ensureTwelveLayers(source: List<LayerUiState>): List<LayerUiState> {
     }
     source.forEach { item ->
         if (item.index in 0 until TOTAL_LAYER_SLOTS) {
+            val safeMin = item.minKey.coerceIn(0, 127)
+            val safeMax = item.maxKey.coerceIn(safeMin, 127)
             result[item.index] = item.copy(
-                minKey = item.minKey.coerceIn(0, 127),
-                maxKey = item.maxKey.coerceIn(item.minKey.coerceIn(0, 127), 127),
+                minKey = safeMin,
+                maxKey = safeMax,
                 octaveOffset = item.octaveOffset.coerceIn(-3, 3),
                 volume01 = item.volume01.coerceIn(0f, 1f)
             )
@@ -284,6 +286,7 @@ class MainActivity : ComponentActivity() {
 
     @Volatile private var sustainDownState = false
     @Volatile private var invertSustainPolarity = false
+    private val noteLock = Any()
     private val heldNotes = mutableSetOf<Int>()
     private val sustainedNotes = mutableSetOf<Int>()
 
@@ -326,7 +329,7 @@ class MainActivity : ComponentActivity() {
 
     fun safeNoteOn(key: Int, velocity: Float) {
         val k = key.coerceIn(0, 127)
-        synchronized(heldNotes) {
+        synchronized(noteLock) {
             heldNotes.add(k)
             sustainedNotes.remove(k)
         }
@@ -335,7 +338,7 @@ class MainActivity : ComponentActivity() {
 
     fun safeNoteOff(key: Int) {
         val k = key.coerceIn(0, 127)
-        synchronized(heldNotes) {
+        synchronized(noteLock) {
             heldNotes.remove(k)
             if (sustainDownState) {
                 sustainedNotes.add(k)
@@ -352,7 +355,7 @@ class MainActivity : ComponentActivity() {
         nativeSetSustain(effectiveDown)
         if (!effectiveDown) {
             val toRelease: List<Int>
-            synchronized(heldNotes) {
+            synchronized(noteLock) {
                 toRelease = sustainedNotes.filter { !heldNotes.contains(it) }
                 sustainedNotes.clear()
             }
@@ -362,7 +365,7 @@ class MainActivity : ComponentActivity() {
 
     fun safeAllNotesOff() {
         val allToRelease: List<Int>
-        synchronized(heldNotes) {
+        synchronized(noteLock) {
             sustainDownState = false
             allToRelease = (heldNotes + sustainedNotes).distinct()
             heldNotes.clear()
@@ -396,7 +399,7 @@ class MainActivity : ComponentActivity() {
                 minBuf * 2
             )
             if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                micBufferOut.reset()
+                synchronized(micBufferOut) { micBufferOut.reset() }
                 recordingMic = true
                 audioRecord = rec
                 rec.startRecording()
@@ -1048,7 +1051,7 @@ class MainActivity : ComponentActivity() {
                 val nm = d.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI #${d.id}"
                 mainHandler.post {
                     val active = activeMidiIds.remove(d.id)
-                    openedMidiDevices.remove(d.id)?.close()
+                    midiIoHandler.post { runCatching { openedMidiDevices.remove(d.id)?.close() } }
                     midiDevices.removeAll { it.id == d.id }
                     safeAllNotesOff()
                     if (active) onMidiRemoved?.invoke(nm)
@@ -1103,7 +1106,7 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             activeMidiIds.remove(entry.id)
-            midiIoHandler.post { openedMidiDevices.remove(entry.id)?.close() }
+            midiIoHandler.post { runCatching { openedMidiDevices.remove(entry.id)?.close() } }
             safeAllNotesOff()
         }
     }
@@ -1185,6 +1188,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         stopMicCapture()
         safeAllNotesOff()
+        mainHandler.removeCallbacksAndMessages(null)
         scope.cancel()
         openedMidiDevices.values.forEach { runCatching { it.close() } }
         openedMidiDevices.clear()
@@ -1757,9 +1761,12 @@ fun TmTimbresApp(
 
     fun updateLayerAt(index: Int, transform: (LayerUiState) -> LayerUiState) {
         if (index !in layers.indices) return
-        val updated = transform(layers[index]).copy(
-            volume01 = transform(layers[index]).volume01.coerceIn(0f, 1f),
-            octaveOffset = transform(layers[index]).octaveOffset.coerceIn(-3, 3)
+        val base = layers[index]
+        val candidate = transform(base)
+        val updated = candidate.copy(
+            index = index,
+            volume01 = candidate.volume01.coerceIn(0f, 1f),
+            octaveOffset = candidate.octaveOffset.coerceIn(-3, 3)
         )
         layers[index] = updated
         onLayerChanged(updated)
@@ -2127,7 +2134,7 @@ fun TmTimbresApp(
                 val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (i >= 0 && c.moveToFirst()) c.getString(i) else null
             } ?: "faixa"
-            players[targetIdx]?.release()
+            runCatching { players[targetIdx]?.release() }
             runCatching {
                 players[targetIdx] = MediaPlayer().apply {
                     setAudioAttributes(
