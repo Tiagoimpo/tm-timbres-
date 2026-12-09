@@ -1097,22 +1097,203 @@ fun TmTimbresApp(
 
             when (tab) {
                 3 -> {
-                    Column(Modifier.fillMaxWidth().weight(1f).background(Color(0xFF10151E), RoundedCornerShape(12.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { execControl("octave_down") }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("OCT -", fontSize = 10.sp) }
-                            Text("Oitava $octave", color = Color(0xFFFFCA28), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            OutlinedButton(onClick = { execControl("octave_up") }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("OCT +", fontSize = 10.sp) }
-                            Button(onClick = { execControl("sustain_toggle") }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (sustain) "SUSTAIN ON" else "SUSTAIN", fontSize = 10.sp) }
-                            Button(onClick = { if (rhythmOn) stopRhythm() else startRhythm() }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (rhythmOn) "PARAR RITMO" else "RITMO", fontSize = 10.sp) }
-                            GospelRhythm.entries.forEach { r -> FilterChip(selected = rhythm == r, onClick = { rhythm = r; bpm = r.defaultBpm; if (rhythmOn) startRhythm() }, label = { Text(r.title, fontSize = 10.sp) }) }
-                            Text("${bpm} BPM", fontSize = 11.sp, color = Color(0xFFFBBF24))
-                            OutlinedButton(onClick = { execControl("panic") }, modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("PANIC", fontSize = 10.sp) }
+                    val zoneColors = listOf(
+                        Color(0xFFFFB300),
+                        Color(0xFF38BDF8),
+                        Color(0xFF4CAF50),
+                        Color(0xFFF472B6),
+                        Color(0xFFA78BFA),
+                        Color(0xFFFB7185)
+                    )
+                    val activeLayers = layers.filter { it.enabled && (it.presetName.isNotBlank() || it.sfPath.isNotBlank()) }
+                    val quickSlots = layers.filterIndexed { idx, l -> l.enabled || l.presetName.isNotBlank() || idx < 4 }
+
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(Color(0xFF0E131C), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF252E3D), RoundedCornerShape(12.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { execControl("octave_down") },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("OCT -", fontSize = 10.sp) }
+
+                            Box(
+                                Modifier
+                                    .background(Color(0xFF1A2230), RoundedCornerShape(6.dp))
+                                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("OCT $octave", color = Color(0xFFFFCA28), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+
+                            OutlinedButton(
+                                onClick = { execControl("octave_up") },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("OCT +", fontSize = 10.sp) }
+
+                            Button(
+                                onClick = { execControl("sustain_toggle") },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text(if (sustain) "SUSTAIN ON" else "SUSTAIN", fontSize = 10.sp) }
+
+                            Button(
+                                onClick = { if (rhythmOn) stopRhythm() else startRhythm() },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text(if (rhythmOn) "PARAR RITMO" else "RITMO", fontSize = 10.sp) }
+
+                            GospelRhythm.entries.forEach { r ->
+                                FilterChip(
+                                    selected = rhythm == r,
+                                    onClick = { rhythm = r; bpm = r.defaultBpm; if (rhythmOn) startRhythm() },
+                                    label = { Text(r.title, fontSize = 10.sp) }
+                                )
+                            }
+
+                            Text("${bpm} BPM", fontSize = 11.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
+
+                            OutlinedButton(
+                                onClick = { execControl("panic") },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("PANIC", fontSize = 10.sp) }
+                        }
+
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(listOf(Color(0xFF171E2B), Color(0xFF10151F))),
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .border(1.dp, Color(0xFF2B3548), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (activeLayers.isEmpty()) "TIMBRES · NENHUM SLOT ATIVO"
+                                    else "TIMBRES & ZONAS (${activeLayers.size} ATIVO${if (activeLayers.size > 1) "S" else ""})",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFFFB300)
+                                )
+                                Text(
+                                    "Toque = Liga/Desl. · + = Trocar",
+                                    fontSize = 9.sp,
+                                    color = Color(0xFF94A3B8)
+                                )
+                            }
+
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                quickSlots.forEach { layer ->
+                                    val idx = layer.index
+                                    val zoneColor = zoneColors[idx % zoneColors.size]
+                                    val title = layer.presetName.ifBlank {
+                                        layer.sfLabel.substringAfterLast("/").ifBlank { "Slot ${idx + 1}" }
+                                    }
+                                    val isOn = layer.enabled
+                                    Row(
+                                        Modifier
+                                            .background(
+                                                if (isOn) Color(0xFF1E293B) else Color(0xFF0C1017),
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isOn) zoneColor else Color(0xFF232C3C),
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable {
+                                                val next = !layers[idx].enabled
+                                                layers[idx] = layers[idx].copy(enabled = next).also(onLayerChanged)
+                                                saveAll()
+                                                if (!next) onAllNotesOff()
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .width(4.dp)
+                                                .height(24.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(if (isOn) zoneColor else Color(0xFF334155))
+                                        )
+                                        Column {
+                                            Text(
+                                                "S${idx + 1} · $title",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isOn) Color(0xFFF8FAFC) else Color(0xFF94A3B8),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "${(layer.volume01 * 100).toInt()}% · OCT ${if (layer.octaveOffset >= 0) "+${layer.octaveOffset}" else "${layer.octaveOffset}"} · ${noteName(layer.minKey)}-${noteName(layer.maxKey)}",
+                                                fontSize = 9.sp,
+                                                color = if (isOn) zoneColor else Color(0xFF64748B),
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Box(
+                                            Modifier
+                                                .background(Color(0xFF263244), RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    sfItems = onListSavedSfs()
+                                                    slotIdx = idx
+                                                    if (layer.sfPath.isNotBlank() && presetsCache[idx] == null) {
+                                                        onLoadLayerSfPath(idx, layer.sfPath, layer.sfLabel) { r ->
+                                                            if (r.ok) presetsCache[idx] = r.presets
+                                                        }
+                                                    }
+                                                    dialog = "pick_sf"
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                                        ) {
+                                            Text("+", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         val start = (octave * 12).coerceIn(12, 96)
                         val whites = listOf(0, 2, 4, 5, 7, 9, 11)
                         val blacks = listOf(0 to 1, 1 to 3, 3 to 6, 4 to 8, 5 to 10)
-                        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).background(Color(0xFF05070A), RoundedCornerShape(12.dp)).padding(4.dp)) {
+                        BoxWithConstraints(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .background(Color(0xFF06080C), RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0xFF232B3B), RoundedCornerShape(12.dp))
+                                .padding(4.dp)
+                        ) {
                             val kw = (maxWidth / 9f).coerceAtLeast(46.dp)
                             val bw = kw * 0.62f
                             val bh = maxHeight * 0.58f
@@ -1123,10 +1304,54 @@ fun TmTimbresApp(
                                             whites.forEach { off ->
                                                 val n = (start + oct * 12 + off).coerceIn(0, 127)
                                                 val down = pressed.contains(n)
-                                                Box(Modifier.width(kw).fillMaxHeight().padding(0.6.dp).background(if (down) Color(0xFF38BDF8) else Color.White, RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
-                                                    .pointerInput(n) { detectTapGestures(onPress = { noteDown(n, 0.45f + (it.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.55f); try { tryAwaitRelease() } finally { noteUp(n) } }) },
-                                                    contentAlignment = Alignment.BottomCenter
-                                                ) { Text(noteName(n), color = Color(0xFF0F172A), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 10.dp)) }
+                                                val matchingZones = activeLayers.filter { n in it.minKey..it.maxKey }
+                                                Box(
+                                                    Modifier
+                                                        .width(kw)
+                                                        .fillMaxHeight()
+                                                        .padding(0.6.dp)
+                                                        .background(
+                                                            if (down) Color(0xFFFFB300)
+                                                            else Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFE2E8F0))),
+                                                            RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+                                                        )
+                                                        .pointerInput(n) {
+                                                            detectTapGestures(
+                                                                onPress = {
+                                                                    noteDown(n, 0.45f + (it.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.55f)
+                                                                    try { tryAwaitRelease() } finally { noteUp(n) }
+                                                                }
+                                                            )
+                                                        }
+                                                ) {
+                                                    if (matchingZones.isNotEmpty()) {
+                                                        Row(
+                                                            Modifier
+                                                                .align(Alignment.TopCenter)
+                                                                .padding(top = 4.dp, start = 4.dp, end = 4.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            matchingZones.take(3).forEach { z ->
+                                                                Box(
+                                                                    Modifier
+                                                                        .weight(1f)
+                                                                        .height(5.dp)
+                                                                        .clip(RoundedCornerShape(2.dp))
+                                                                        .background(zoneColors[z.index % zoneColors.size])
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Text(
+                                                        noteName(n),
+                                                        color = if (down) Color(0xFF090C10) else Color(0xFF0F172A),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomCenter)
+                                                            .padding(bottom = 10.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1134,9 +1359,26 @@ fun TmTimbresApp(
                                         blacks.forEach { (wi, bo) ->
                                             val n = (start + oct * 12 + bo).coerceIn(0, 127)
                                             val down = pressed.contains(n)
-                                            Box(Modifier.offset(x = kw * (oct * 7 + wi + 1) - bw / 2f).width(bw).height(bh).zIndex(3f)
-                                                .background(if (down) Color(0xFFFBBF24) else Color(0xFF1E293B), RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp))
-                                                .pointerInput(n) { detectTapGestures(onPress = { noteDown(n, 0.5f + (it.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.5f); try { tryAwaitRelease() } finally { noteUp(n) } }) }
+                                            Box(
+                                                Modifier
+                                                    .offset(x = kw * (oct * 7 + wi + 1) - bw / 2f)
+                                                    .width(bw)
+                                                    .height(bh)
+                                                    .zIndex(3f)
+                                                    .background(
+                                                        if (down) Color(0xFF38BDF8)
+                                                        else Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A))),
+                                                        RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
+                                                    )
+                                                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp))
+                                                    .pointerInput(n) {
+                                                        detectTapGestures(
+                                                            onPress = {
+                                                                noteDown(n, 0.5f + (it.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.5f)
+                                                                try { tryAwaitRelease() } finally { noteUp(n) }
+                                                            }
+                                                        )
+                                                    }
                                             )
                                         }
                                     }
