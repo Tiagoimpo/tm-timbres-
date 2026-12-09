@@ -630,17 +630,30 @@ class MainActivity : ComponentActivity() {
                     if (i + 2 < end) {
                         val n = msg[i + 1].toInt() and 0x7F
                         val v = msg[i + 2].toInt() and 0x7F
-                        if (v == 0) nativeNoteOff(n) else { mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }; nativeNoteOn(n, v / 127f) }
+                        if (v == 0) {
+                            mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
+                            nativeNoteOff(n)
+                        } else {
+                            mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }
+                            nativeNoteOn(n, v / 127f)
+                        }
                     }
                     i += 3
                 }
-                0x80 -> { if (i + 2 < end) nativeNoteOff(msg[i + 1].toInt() and 0x7F); i += 3 }
+                0x80 -> {
+                    if (i + 2 < end) {
+                        val n = msg[i + 1].toInt() and 0x7F
+                        mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
+                        nativeNoteOff(n)
+                    }
+                    i += 3
+                }
                 0xB0 -> {
                     if (i + 2 < end) {
                         val cc = msg[i + 1].toInt() and 0x7F
                         val v7 = msg[i + 2].toInt() and 0x7F
                         if (cc == 64) { nativeSetSustain(v7 >= 64); mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) } }
-                        else if (cc == 120 || cc == 123) { nativeSetSustain(false); nativeAllNotesOff() }
+                        else if (cc == 120 || cc == 123) { nativeSetSustain(false); nativeAllNotesOff(); mainHandler.post { onMidiCode?.invoke("PANIC", 0) } }
                         else mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
                     }
                     i += 3
@@ -733,6 +746,159 @@ private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Uni
                 .clip(RoundedCornerShape(4.dp))
                 .background(if (active) Color(0xFFFFB300) else Color(0xFF78909C))
         )
+    }
+}
+
+@Composable
+private fun Mini61KeyVisualizer(
+    pressedNotes: List<Int>,
+    activeLayers: List<LayerUiState>,
+    onPressNote: (Int, Float) -> Unit,
+    onReleaseNote: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // 61 teclas padrão: C2 (MIDI 36) até C7 (MIDI 96) -> 5 oitavas + Dó final (36 brancas, 25 pretas)
+    val startMidi = 36
+    val endMidi = 96
+    val whiteNotes = remember {
+        (startMidi..endMidi).filter { (it % 12) in setOf(0, 2, 4, 5, 7, 9, 11) }
+    }
+    val blackNotes = remember {
+        whiteNotes.mapIndexedNotNull { whiteIdx, midi ->
+            val next = midi + 1
+            if (next <= endMidi && (next % 12) in setOf(1, 3, 6, 8, 10)) whiteIdx to next else null
+        }
+    }
+    val zoneColors = listOf(
+        Color(0xFFFFB300),
+        Color(0xFF38BDF8),
+        Color(0xFF4CAF50),
+        Color(0xFFF472B6),
+        Color(0xFFA78BFA),
+        Color(0xFFFB7185)
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF070A0F))
+            .border(1.dp, Color(0xFF283244), RoundedCornerShape(10.dp))
+            .padding(3.dp)
+    ) {
+        val minKeyWidth = 22.dp
+        val computedWidth = maxWidth / whiteNotes.size.toFloat()
+        val kw = if (computedWidth < minKeyWidth) minKeyWidth else computedWidth
+        val bw = kw * 0.62f
+        val bh = maxHeight * 0.58f
+        val scrollState = rememberScrollState()
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .horizontalScroll(scrollState)
+        ) {
+            Box(Modifier.width(kw * whiteNotes.size).fillMaxHeight()) {
+                Row(Modifier.fillMaxSize()) {
+                    whiteNotes.forEach { n ->
+                        val down = pressedNotes.contains(n)
+                        val matchingZones = activeLayers.filter { n in it.minKey..it.maxKey }
+                        val whiteBg = if (down) {
+                            Brush.verticalGradient(listOf(Color(0xFFFFCA28), Color(0xFFF59E0B)))
+                        } else {
+                            Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFCBD5E1)))
+                        }
+                        Box(
+                            Modifier
+                                .width(kw)
+                                .fillMaxHeight()
+                                .padding(horizontal = 0.5.dp)
+                                .clip(RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
+                                .background(whiteBg)
+                                .pointerInput(n) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            onPressNote(n, 0.78f)
+                                            try { tryAwaitRelease() } finally { onReleaseNote(n) }
+                                        }
+                                    )
+                                }
+                        ) {
+                            if (matchingZones.isNotEmpty()) {
+                                Row(
+                                    Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 2.dp, start = 2.dp, end = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    matchingZones.take(3).forEach { z ->
+                                        Box(
+                                            Modifier
+                                                .weight(1f)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(1.5.dp))
+                                                .background(zoneColors[z.index % zoneColors.size])
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                noteName(n),
+                                color = if (down) Color(0xFF090C10) else Color(0xFF334155),
+                                fontSize = if (n % 12 == 0) 8.sp else 7.sp,
+                                fontWeight = if (down || n % 12 == 0) FontWeight.ExtraBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                blackNotes.forEach { (wi, n) ->
+                    val down = pressedNotes.contains(n)
+                    val blackBg = if (down) {
+                        Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7)))
+                    } else {
+                        Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF090D16)))
+                    }
+                    Box(
+                        Modifier
+                            .offset(x = kw * (wi + 1) - bw / 2f)
+                            .width(bw)
+                            .height(bh)
+                            .zIndex(3f)
+                            .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                            .background(blackBg)
+                            .border(0.8.dp, if (down) Color(0xFF7DD3FC) else Color(0xFF334155), RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                            .pointerInput(n) {
+                                detectTapGestures(
+                                    onPress = {
+                                        onPressNote(n, 0.82f)
+                                        try { tryAwaitRelease() } finally { onReleaseNote(n) }
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        if (down) {
+                            Text(
+                                noteName(n),
+                                color = Color.White,
+                                fontSize = 6.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -920,6 +1086,7 @@ fun TmTimbresApp(
         val l = scenes[name] ?: return
         activeScene = name
         layers.clear(); layers.addAll(l.take(12))
+        pressed.clear(); pendingRelease.clear()
         onAllNotesOff(); onApplyFullLayers(layers.toList()); saveAll()
     }
 
@@ -1092,11 +1259,35 @@ fun TmTimbresApp(
         onRegisterMidiDetected { disconnectMsg = null; if (!autoMidi) pendingMidi = it }
         onRegisterMidiDisconnected { disconnectMsg = "MIDI desconectado: $it" }
         onRegisterMidiHandler { code, cc ->
-            lastMidiSignal = "$code ($cc)"
-            if (dialog == "midi_learn" && learnId != null) {
-                midiMap[learnId!!] = code; saveAll(); dialog = null; learnId = null
-            } else if (code == "CC:64" && midiMap["sustain"] == null) setSust(cc >= 64)
-            else midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
+            when {
+                code.startsWith("NOTE:") -> {
+                    val n = code.removePrefix("NOTE:").toIntOrNull()
+                    if (n != null) {
+                        lastMidiSignal = "${noteName(n)} ($cc)"
+                        if (!pressed.contains(n)) pressed.add(n)
+                    }
+                    if (dialog == "midi_learn" && learnId != null) {
+                        midiMap[learnId!!] = code; saveAll(); dialog = null; learnId = null
+                    } else {
+                        midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
+                    }
+                }
+                code.startsWith("NOTE_OFF:") -> {
+                    val n = code.removePrefix("NOTE_OFF:").toIntOrNull()
+                    if (n != null) pressed.remove(n)
+                }
+                code == "PANIC" -> {
+                    pressed.clear()
+                    pendingRelease.clear()
+                }
+                else -> {
+                    lastMidiSignal = "$code ($cc)"
+                    if (dialog == "midi_learn" && learnId != null) {
+                        midiMap[learnId!!] = code; saveAll(); dialog = null; learnId = null
+                    } else if (code == "CC:64" && midiMap["sustain"] == null) setSust(cc >= 64)
+                    else midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
+                }
+            }
         }
         onDispose {
             onRegisterAutoAudioSelected(null)
@@ -1966,6 +2157,7 @@ fun TmTimbresApp(
 
                 else -> {
                     val shownLayers = layers.take(visibleFaders.coerceIn(1, 12))
+                    val activeLayers = layers.filter { it.enabled && (it.presetName.isNotBlank() || it.sfPath.isNotBlank()) }
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -2147,6 +2339,14 @@ fun TmTimbresApp(
                                 }
                             }
                         }
+
+                        // Teclado visual de 61 teclas (C2 a C7) sincronizado com o controlador MIDI físico e toque
+                        Mini61KeyVisualizer(
+                            pressedNotes = pressed,
+                            activeLayers = activeLayers,
+                            onPressNote = ::noteDown,
+                            onReleaseNote = ::noteUp
+                        )
                     }
                 }
             }
