@@ -60,8 +60,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
@@ -76,7 +74,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -138,15 +135,7 @@ data class LayerSfLoadResult(val ok: Boolean, val path: String, val label: Strin
 data class MidiDeviceEntry(val id: Int, val name: String, val info: MidiDeviceInfo)
 data class AudioDeviceEntry(val id: Int, val label: String, val typeName: String, val isUsbPlate: Boolean = false)
 data class AiChatMessage(val role: String, val text: String)
-data class StemTrackUi(
-    val id: Int,
-    val label: String,
-    val fileName: String = "",
-    val uriString: String = "",
-    val volume01: Float = 0.85f,
-    val muted: Boolean = false,
-    val solo: Boolean = false
-)
+data class StemTrackUi(val id: Int, val label: String, val fileName: String = "", val uriString: String = "", val volume01: Float = 0.85f, val muted: Boolean = false, val solo: Boolean = false)
 data class BackupBundle(
     val profiles: Map<String, MutableMap<String, String>>,
     val scenes: Map<String, List<LayerUiState>>,
@@ -299,6 +288,7 @@ class MainActivity : ComponentActivity() {
                     val totalSamples = ((totalMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
                     val mixBuffer = DoubleArray(totalSamples)
 
+                    // Mistura áudio de microfone / voz gravado nos canais
                     tracks.filter { !it.muted && it.sourceType == "VOZ / MIC" && it.pcmBytes.size >= 2 }.forEach { tr ->
                         val bb = ByteBuffer.wrap(tr.pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
                         var i = 0
@@ -309,6 +299,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // Renderiza notas MIDI/teclado em síntese limpa para exportar WAV
                     tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.forEach { tr ->
                         val activeMap = mutableMapOf<Int, Pair<Long, Float>>()
                         val sorted = tr.events.sortedBy { it.timeMs }
@@ -363,6 +354,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // Fallback seguro para Android 9 ou inferior / armazenamento interno
                     val publicDir = runCatching {
                         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TMTimbres").apply { mkdirs() }
                     }.getOrNull()
@@ -419,8 +411,8 @@ class MainActivity : ComponentActivity() {
         header.put("WAVE".toByteArray(Charsets.US_ASCII))
         header.put("fmt ".toByteArray(Charsets.US_ASCII))
         header.putInt(16)
-        header.putShort(1)
-        header.putShort(1)
+        header.putShort(1) // PCM
+        header.putShort(1) // Mono
         header.putInt(sampleRate)
         header.putInt(sampleRate * 2)
         header.putShort(2)
@@ -950,7 +942,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private suspend fun askGemini(apiKey: String, prompt: String, chords: String): String = withContext(Dispatchers.IO) {
-    if (apiKey.isBlank()) return@withContext "Cola a tua chave da API Gemini para usar o assistente."
+    if (apiKey.isBlank()) return@withContext "Cole sua chave da API Gemini para usar o assistente."
     runCatching {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -987,7 +979,6 @@ private fun TunedWebView(
     url: String,
     zoomPercent: Int,
     desktopUserAgent: Boolean,
-    reloadKey: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val mobileUa = remember {
@@ -1011,7 +1002,6 @@ private fun TunedWebView(
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 settings.userAgentString = targetUa
-                tag = reloadKey
                 setInitialScale(zoomPercent.coerceIn(45, 150))
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, loadedUrl: String?) {
@@ -1023,12 +1013,10 @@ private fun TunedWebView(
             }
         },
         update = { wv ->
-            val uaChanged = wv.settings.userAgentString != targetUa
-            if (uaChanged) {
+            if (wv.settings.userAgentString != targetUa) {
                 wv.settings.userAgentString = targetUa
-            }
-            if (uaChanged || wv.url != url || wv.tag != reloadKey) {
-                wv.tag = reloadKey
+                wv.reload()
+            } else if (wv.url != url) {
                 wv.loadUrl(url)
             }
             wv.setInitialScale(zoomPercent.coerceIn(45, 150))
@@ -1041,14 +1029,7 @@ private fun TunedWebView(
 }
 
 @Composable
-private fun ChannelFader(
-    value: Float,
-    active: Boolean,
-    onChange: (Float) -> Unit,
-    onDone: () -> Unit,
-    onLongPress: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Unit, onDone: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(
         modifier = modifier
             .pointerInput(active) {
@@ -1359,7 +1340,6 @@ fun TmTimbresApp(
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
     var webZoom by rememberSaveable { mutableIntStateOf(78) }
     var desktopMode by rememberSaveable { mutableStateOf(false) }
-    var searchReloadKey by rememberSaveable { mutableIntStateOf(0) }
 
     var configSection by rememberSaveable { mutableStateOf("audio") }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
@@ -1386,16 +1366,15 @@ fun TmTimbresApp(
     val layers = remember { mutableStateListOf<LayerUiState>().apply { addAll(initialLayers.take(12)) } }
     var visibleFaders by rememberSaveable { mutableIntStateOf(4) }
 
+    // Pad independente dos faders (usa slot 11 como canal dedicado de pad com volume próprio)
     val padSlotIndex = 11
     var padVolume01 by rememberSaveable { mutableFloatStateOf(0.75f) }
     var activePadKey by remember { mutableStateOf<String?>(null) }
     val activePadNotes = remember { mutableStateListOf<Int>() }
 
     val presetsCache = remember { mutableStateMapOf<Int, List<String>>() }
-    val presetCountCache = remember { mutableStateMapOf<String, Int>() }
     var previewLayerBackup by remember { mutableStateOf<LayerUiState?>(null) }
     var selectedSfGroup by remember { mutableStateOf<String?>(null) }
-    var inPresetBrowser by remember { mutableStateOf(false) }
 
     var activeProf by rememberSaveable { mutableStateOf(initialActiveProfileName) }
     val profiles = remember { mutableStateMapOf<String, MutableMap<String, String>>().apply { initialMidiProfiles.forEach { (k, v) -> put(k, v.toMutableMap()) } } }
@@ -1406,6 +1385,7 @@ fun TmTimbresApp(
     val pressed = remember { mutableStateListOf<Int>() }
     val pendingRelease = remember { mutableSetOf<Int>() }
 
+    // DAW estilo Reaper com múltiplos canais (MIDI/teclado e voz/microfone) + gravações salvas
     val tracks = remember {
         mutableStateListOf(
             DawTrackState(1, "Canal 1 · Piano/MIDI", "MIDI / TECLADO", armed = true),
@@ -1592,7 +1572,7 @@ fun TmTimbresApp(
     var apiKey by remember { mutableStateOf(initialGeminiApiKey) }
     var aiInput by remember { mutableStateOf("") }
     var aiLoading by remember { mutableStateOf(false) }
-    val aiMsgs = remember { mutableStateListOf(AiChatMessage("assistant", "Pede cifras, rearmonização ou plano de treino.")) }
+    val aiMsgs = remember { mutableStateListOf(AiChatMessage("assistant", "Peça cifras, rearmonização ou plano de treino.")) }
 
     val stems = remember { mutableStateListOf(StemTrackUi(0, "VOZ"), StemTrackUi(1, "BATERIA"), StemTrackUi(2, "BAIXO"), StemTrackUi(3, "BASE")) }
     val players = remember { mutableMapOf<Int, MediaPlayer>() }
@@ -1638,7 +1618,11 @@ fun TmTimbresApp(
         slotIdx = targetSlot
         previewLayerBackup = layers[targetSlot]
         selectedSfGroup = null
-        inPresetBrowser = false
+        if (layers[targetSlot].sfPath.isNotBlank() && presetsCache[targetSlot] == null) {
+            onLoadLayerSfPath(targetSlot, layers[targetSlot].sfPath, layers[targetSlot].sfLabel) { r ->
+                if (r.ok) presetsCache[targetSlot] = r.presets
+            }
+        }
         dialog = "pick_sf"
     }
 
@@ -1724,29 +1708,15 @@ fun TmTimbresApp(
             val target = slotIdx
             onPickSoundFontForLayer(target, uri) { res ->
                 if (res.ok) {
-                    sfItems = onListSavedSfs()
-                    presetsCache[target] = res.presets
-                    presetCountCache[res.path] = res.presets.size
-                    val firstPreset = res.presets.firstOrNull() ?: "Timbre 1"
+                    sfItems = onListSavedSfs(); presetsCache[target] = res.presets
                     layers[target] = layers[target].copy(
                         sfPath = res.path,
                         sfLabel = res.label,
                         presetIndex = 0,
-                        presetName = firstPreset,
+                        presetName = res.presets.firstOrNull() ?: "Timbre 1",
                         enabled = true
                     ).also(onLayerChanged)
-                    if (res.presets.size > 1) {
-                        selectedSfGroup = res.label
-                        inPresetBrowser = true
-                    } else {
-                        saveAll()
-                        previewLayerBackup = null
-                        selectedSfGroup = null
-                        inPresetBrowser = false
-                        dialog = null
-                        Toast.makeText(ctx, "Timbre carregado: $firstPreset", Toast.LENGTH_SHORT).show()
-                        return@onPickSoundFontForLayer
-                    }
+                    selectedSfGroup = res.label
                     dialog = "pick_sf"
                 }
             }
@@ -1783,10 +1753,10 @@ fun TmTimbresApp(
                     )
                 }
                 FilledTonalButton(
-                    onClick = { saveAll(); Toast.makeText(ctx, "Guardado!", Toast.LENGTH_SHORT).show() },
+                    onClick = { saveAll(); Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show() },
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.height(28.dp)
-                ) { Text("Guardar", fontSize = 11.sp) }
+                ) { Text("Salvar", fontSize = 11.sp) }
                 OutlinedButton(
                     onClick = { execControl("panic") },
                     contentPadding = PaddingValues(horizontal = 8.dp),
@@ -1828,7 +1798,7 @@ fun TmTimbresApp(
                             listOf(
                                 "audio" to "Áudio & Placa",
                                 "midi" to "MIDI (${activeMidiIds.size}/${midiDevices.size})",
-                                "scenes" to "Cenas & Ecrã",
+                                "scenes" to "Cenas & Tela",
                                 "chords" to "Cifras & Atalhos"
                             ).forEach { (key, label) ->
                                 FilterChip(
@@ -1855,7 +1825,7 @@ fun TmTimbresApp(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("Ligar MIDI automaticamente", fontSize = 12.sp)
+                                                Text("Conectar MIDI automaticamente", fontSize = 12.sp)
                                                 Checkbox(autoMidi, { autoMidi = it; onSelectAudioDevice(audioId, bufferBursts, it, concurrent) })
                                             }
                                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1894,7 +1864,7 @@ fun TmTimbresApp(
 
                                 "scenes" -> {
                                     item {
-                                        KontaktModuleCard(title = "ECRÃ E CENAS", badge = activeScene, accent = Color(0xFFFFB300)) {
+                                        KontaktModuleCard(title = "TELA E CENAS", badge = activeScene, accent = Color(0xFFFFB300)) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 Text("Orientação:", fontSize = 12.sp, modifier = Modifier.weight(1f))
                                                 listOf("auto" to "Auto", "landscape" to "Horiz.", "portrait" to "Vert.").forEach { (m, lbl) ->
@@ -1910,7 +1880,7 @@ fun TmTimbresApp(
                                                         newName = ""
                                                         saveAll()
                                                     }
-                                                }) { Text("Guardar cena") }
+                                                }) { Text("Salvar cena") }
                                             }
                                             scenes.keys.toList().sorted().forEach { s ->
                                                 Text(
@@ -1928,14 +1898,13 @@ fun TmTimbresApp(
                                     item {
                                         KontaktModuleCard(title = "CIFRAS E PESQUISA RÁPIDA", badge = "REPERTÓRIO", accent = Color(0xFF38BDF8)) {
                                             OutlinedTextField(chords, { chords = it }, Modifier.fillMaxWidth().height(150.dp), label = { Text("Cifras / Sequência") })
-                                            Button(onClick = { onSaveChords(chords); Toast.makeText(ctx, "Cifras guardadas!", Toast.LENGTH_SHORT).show() }) { Text("Guardar cifras") }
+                                            Button(onClick = { onSaveChords(chords); Toast.makeText(ctx, "Cifras salvas!", Toast.LENGTH_SHORT).show() }) { Text("Salvar cifras") }
                                             HorizontalDivider(color = Color(0xFF232C3C))
                                             OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") }, modifier = Modifier.fillMaxWidth())
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedButton(onClick = {
                                                     webQuery = ytQuery
                                                     searchUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"
-                                                    searchReloadKey++
                                                     studyTab = 2
                                                     tab = 2
                                                 }, Modifier.weight(1f)) { Text("Pesquisar Web") }
@@ -1979,7 +1948,7 @@ fun TmTimbresApp(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("Tocar em conjunto com outras apps", fontSize = 12.sp)
+                                                Text("Tocar junto com outros apps", fontSize = 12.sp)
                                                 Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, bufferBursts, autoMidi, it) })
                                             }
                                             audioDevices.forEach { d ->
@@ -2001,7 +1970,7 @@ fun TmTimbresApp(
                                                 }
                                             }
                                             OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) {
-                                                Text("Detetar Placa USB / Atualizar")
+                                                Text("Detectar Placa USB / Atualizar")
                                             }
                                         }
                                     }
@@ -2082,7 +2051,7 @@ fun TmTimbresApp(
                                 )
                             }
 
-                            Text("$bpm BPM", fontSize = 11.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
+                            Text("${bpm} BPM", fontSize = 11.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
 
                             OutlinedButton(
                                 onClick = { execControl("panic") },
@@ -2482,11 +2451,11 @@ fun TmTimbresApp(
                                     savedTakes.add(0, SavedDawTake(titleClean, exportedLocation ?: "", allEvents))
                                     Toast.makeText(
                                         ctx,
-                                        if (exportedLocation != null) "WAV guardado em: $exportedLocation" else "Gravação guardada na sessão: $titleClean",
+                                        if (exportedLocation != null) "WAV salvo em: $exportedLocation" else "Gravação salva na sessão: $titleClean",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
-                            }) { Text("Guardar / WAV", fontSize = 11.sp) }
+                            }) { Text("Salvar / WAV", fontSize = 11.sp) }
                         }
 
                         LazyColumn(
@@ -2538,7 +2507,7 @@ fun TmTimbresApp(
 
                             if (savedTakes.isNotEmpty()) {
                                 item {
-                                    Text("MÚSICAS GUARDADAS / EXPORTADAS", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300), modifier = Modifier.padding(top = 4.dp))
+                                    Text("MÚSICAS SALVAS / EXPORTADAS", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300), modifier = Modifier.padding(top = 4.dp))
                                 }
                                 items(savedTakes) { take ->
                                     Row(
@@ -2553,7 +2522,7 @@ fun TmTimbresApp(
                                         Column(Modifier.weight(1f)) {
                                             Text(take.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF8FAFC))
                                             Text(
-                                                if (take.wavPath.isNotBlank()) "WAV: ${take.wavPath}" else "Guardado na sessão",
+                                                if (take.wavPath.isNotBlank()) "WAV: ${take.wavPath}" else "Salvo na sessão",
                                                 fontSize = 9.sp,
                                                 color = Color(0xFF94A3B8),
                                                 maxLines = 1,
@@ -2633,20 +2602,13 @@ fun TmTimbresApp(
                                         ytQuery,
                                         { ytQuery = it },
                                         singleLine = true,
-                                        label = { Text("Procurar no YouTube") },
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(
-                                            onSearch = {
-                                                ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/"
-                                                else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.trim())}"
-                                            }
-                                        ),
+                                        label = { Text("Buscar no YouTube") },
                                         modifier = Modifier.weight(1f)
                                     )
                                     Button(onClick = {
                                         ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/"
                                         else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.trim())}"
-                                    }) { Text("Procurar") }
+                                    }) { Text("Buscar") }
                                     OutlinedButton(onClick = { ytQuery = ""; ytUrl = "https://m.youtube.com/" }) { Text("Início") }
                                 }
                                 TunedWebView(
@@ -2688,32 +2650,23 @@ fun TmTimbresApp(
                             }
 
                             2 -> {
-                                val runSearch = {
-                                    val q = webQuery.trim()
-                                    searchUrl = if (q.isBlank()) {
-                                        "https://www.google.com/"
-                                    } else {
-                                        "https://www.google.com/search?q=${Uri.encode(q)}"
-                                    }
-                                    searchReloadKey++
-                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedTextField(
-                                        value = webQuery,
-                                        onValueChange = { webQuery = it },
+                                        webQuery,
+                                        { webQuery = it },
                                         singleLine = true,
                                         label = { Text("Pesquisar na Internet") },
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Button(onClick = runSearch) { Text("Pesquisar") }
+                                    Button(onClick = {
+                                        searchUrl = if (webQuery.isBlank()) "https://www.google.com/"
+                                        else "https://www.google.com/search?q=${Uri.encode(webQuery.trim())}"
+                                    }) { Text("Pesquisar") }
                                 }
                                 TunedWebView(
                                     url = searchUrl,
                                     zoomPercent = webZoom,
                                     desktopUserAgent = desktopMode,
-                                    reloadKey = searchReloadKey,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -2724,8 +2677,8 @@ fun TmTimbresApp(
                                     FilledTonalButton(onClick = { onPasteClipboard().takeIf { p -> p.isNotBlank() }?.let { apiKey = it; onSaveGeminiApiKey(it) } }) { Text("Colar") }
                                 }
                                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                                    items(aiMsgs) { m -> Text("${if (m.role == "user") "Tu" else "IA"}: ${m.text}", fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp)) }
-                                    if (aiLoading) item { Text("A gerar...", fontSize = 11.sp, color = Color(0xFFFFCA28)) }
+                                    items(aiMsgs) { m -> Text("${if (m.role == "user") "Você" else "IA"}: ${m.text}", fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp)) }
+                                    if (aiLoading) item { Text("Gerando...", fontSize = 11.sp, color = Color(0xFFFFCA28)) }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     OutlinedTextField(aiInput, { aiInput = it }, singleLine = true, modifier = Modifier.weight(1f))
@@ -2950,13 +2903,15 @@ fun TmTimbresApp(
         }
 
         pendingMidi?.let { d ->
-            AlertDialog(onDismissRequest = { pendingMidi = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI DETETADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = { Text("Ligar controlador ${d.name}?", fontSize = 12.sp) },
-                confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Ligar") } },
+            AlertDialog(onDismissRequest = { pendingMidi = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI DETECTADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = { Text("Conectar controlador ${d.name}?", fontSize = 12.sp) },
+                confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Conectar") } },
                 dismissButton = { TextButton(onClick = { onToggleMidiDevice(d, false); pendingMidi = null }) { Text("Ignorar") } })
         }
 
         when (dialog) {
             "pick_sf" -> {
+                val l = layers[slotIdx]
+                val activeSfLabel = selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
                 val ps = presetsCache[slotIdx].orEmpty()
 
                 AlertDialog(
@@ -2967,14 +2922,12 @@ fun TmTimbresApp(
                         }
                         previewLayerBackup = null
                         selectedSfGroup = null
-                        inPresetBrowser = false
                         dialog = null
                     },
                     containerColor = Color(0xFF10141C),
                     title = {
                         Text(
-                            if (inPresetBrowser && selectedSfGroup != null) "Slot ${slotIdx + 1} · $selectedSfGroup (${ps.size} timbres)"
-                            else "Slot ${slotIdx + 1} · Timbres e Pastas",
+                            if (activeSfLabel != null) "Slot ${slotIdx + 1} · $activeSfLabel" else "Slot ${slotIdx + 1} · Pastas / SF2",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = Color(0xFFFFCA28)
@@ -2984,49 +2937,35 @@ fun TmTimbresApp(
                         LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             item {
                                 Button(
-                                    onClick = {
-                                        inPresetBrowser = false
-                                        selectedSfGroup = null
-                                        dialog = null
-                                        sfPicker.launch(arrayOf("*/*"))
-                                    },
+                                    onClick = { dialog = null; sfPicker.launch(arrayOf("*/*")) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("Importar .sf2") }
                             }
-
-                            if (inPresetBrowser && selectedSfGroup != null) {
+                            if (activeSfLabel != null) {
                                 item {
                                     OutlinedButton(
-                                        onClick = {
-                                            inPresetBrowser = false
-                                            selectedSfGroup = null
-                                        },
+                                        onClick = { selectedSfGroup = null },
                                         modifier = Modifier.fillMaxWidth()
-                                    ) { Text("← Voltar para ficheiros", fontSize = 11.sp) }
+                                    ) { Text("← Voltar para arquivos / subpastas", fontSize = 11.sp) }
                                 }
                                 item {
                                     Text(
-                                        "Escolhe o timbre (toca no teclado/MIDI para testar):",
+                                        "Toque no teclado/MIDI para testar e escolha o instrumento:",
                                         fontSize = 11.sp,
                                         color = Color(0xFF94A3B8),
                                         modifier = Modifier.padding(vertical = 4.dp)
                                     )
                                 }
                                 itemsIndexed(ps) { pi, pn ->
-                                    val latestLayer = layers[slotIdx]
-                                    val isSelected = latestLayer.presetIndex == pi && latestLayer.sfLabel == selectedSfGroup
+                                    val selectedPreset = l.presetIndex == pi
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSelected) Color(0xFF243146) else Color(0xFF161C27))
-                                            .border(1.dp, if (isSelected) Color(0xFFFFB300) else Color(0xFF263042), RoundedCornerShape(8.dp))
+                                            .background(if (selectedPreset) Color(0xFF243146) else Color(0xFF161C27))
+                                            .border(1.dp, if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042), RoundedCornerShape(8.dp))
                                             .clickable {
-                                                val updated = latestLayer.copy(
-                                                    presetIndex = pi,
-                                                    presetName = pn,
-                                                    enabled = true
-                                                )
+                                                val updated = l.copy(presetIndex = pi, presetName = pn, enabled = true)
                                                 layers[slotIdx] = updated
                                                 onLayerChanged(updated)
                                             }
@@ -3034,55 +2973,34 @@ fun TmTimbresApp(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            "${pi + 1}. $pn",
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = Color(0xFFF8FAFC)
-                                        )
-                                        if (isSelected) {
-                                            Text("A TESTAR", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
+                                        Text("${pi + 1}. $pn", fontSize = 12.sp, fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Normal, color = Color(0xFFF8FAFC))
+                                        if (selectedPreset) {
+                                            Text("TESTANDO", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
                                         }
                                     }
                                 }
                             } else {
                                 items(sfItems) { item ->
                                     val lbl = "${item.category}/${item.name}"
-                                    val knownCount = presetCountCache[item.path]
-                                    val isMultiPack = knownCount != null && knownCount > 1
-
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color(0xFF161C27))
                                             .clickable {
+                                                selectedSfGroup = lbl
                                                 onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
                                                     if (r.ok) {
                                                         presetsCache[slotIdx] = r.presets
-                                                        presetCountCache[item.path] = r.presets.size
-                                                        val firstPreset = r.presets.firstOrNull() ?: item.name.removeSuffix(".sf2")
-                                                        val updated = layers[slotIdx].copy(
+                                                        val updated = l.copy(
                                                             sfPath = r.path,
                                                             sfLabel = r.label,
                                                             presetIndex = 0,
-                                                            presetName = firstPreset,
+                                                            presetName = r.presets.firstOrNull() ?: "Timbre 1",
                                                             enabled = true
                                                         )
                                                         layers[slotIdx] = updated
                                                         onLayerChanged(updated)
-
-                                                        if (r.presets.size > 1) {
-                                                            selectedSfGroup = lbl
-                                                            inPresetBrowser = true
-                                                        } else {
-                                                            saveAll()
-                                                            previewLayerBackup = null
-                                                            selectedSfGroup = null
-                                                            inPresetBrowser = false
-                                                            dialog = null
-                                                            Toast.makeText(ctx, "Timbre carregado: $firstPreset", Toast.LENGTH_SHORT).show()
-                                                        }
                                                     }
                                                 }
                                             }
@@ -3090,18 +3008,8 @@ fun TmTimbresApp(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            "[${item.category}] ${item.name}",
-                                            fontSize = 12.sp,
-                                            color = Color(0xFFF8FAFC),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            if (isMultiPack) "PASTA ($knownCount) >" else "TIMBRE",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isMultiPack) Color(0xFFFFCA28) else Color(0xFF94A3B8)
-                                        )
+                                        Text("[${item.category}] ${item.name}", fontSize = 12.sp, color = Color(0xFFF8FAFC), modifier = Modifier.weight(1f))
+                                        Text("ABRIR >", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
                                     }
                                 }
                             }
@@ -3112,7 +3020,6 @@ fun TmTimbresApp(
                             saveAll()
                             previewLayerBackup = null
                             selectedSfGroup = null
-                            inPresetBrowser = false
                             dialog = null
                             Toast.makeText(ctx, "Timbre confirmado!", Toast.LENGTH_SHORT).show()
                         }) { Text("Concluir") }
@@ -3125,7 +3032,6 @@ fun TmTimbresApp(
                             }
                             previewLayerBackup = null
                             selectedSfGroup = null
-                            inPresetBrowser = false
                             dialog = null
                         }) { Text("Cancelar") }
                     }
@@ -3165,10 +3071,10 @@ fun TmTimbresApp(
             "midi_learn" -> learnId?.let { id ->
                 AlertDialog(onDismissRequest = { dialog = null; learnId = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
                     KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
-                        Text("Move um fader/botão no controlador ou indica o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                        Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
                         OutlinedTextField(ccInput, { ccInput = it.filter(Char::isDigit) }, singleLine = true, label = { Text("CC (0-127)") })
                     }
-                }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Guardar") } },
+                }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Salvar") } },
                     dismissButton = { TextButton(onClick = { dialog = null; learnId = null }) { Text("Cancelar") } })
             }
             "backup" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Backup JSON", fontWeight = FontWeight.Bold) }, text = {
