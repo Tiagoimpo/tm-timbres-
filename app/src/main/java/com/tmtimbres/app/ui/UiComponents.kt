@@ -1,263 +1,292 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-
 package com.tmtimbres.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
-import com.tmtimbres.app.model.LayerUiState
+import androidx.compose.ui.window.Dialog
 
-private fun noteName(midi: Int): String {
-    val n = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-    return "${n[(midi % 12).coerceIn(0, 11)]}${(midi / 12) - 1}"
-}
-
-@Composable
-fun ChannelFader(
-    value: Float,
-    active: Boolean,
-    onChange: (Float) -> Unit,
-    onDone: () -> Unit,
-    onLongPress: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    BoxWithConstraints(
-        modifier = modifier
-            .pointerInput(active) {
-                detectVerticalDragGestures(onDragEnd = onDone, onDragCancel = onDone) { ch, dy ->
-                    ch.consume()
-                    onChange((value - dy / size.height.coerceAtLeast(1)).coerceIn(0f, 1f))
-                }
-            }
-            .combinedClickable(
-                onClick = {
-                    onChange(if (value > 0.05f) 0f else 1f)
-                    onDone()
-                },
-                onLongClick = onLongPress
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        val travel = (maxHeight - 20.dp).coerceAtLeast(1.dp)
-        Column(
-            Modifier
-                .fillMaxHeight()
-                .align(Alignment.CenterStart),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            listOf("100", "75", "50", "25", "0").forEach { mark ->
-                Text(mark, fontSize = 7.sp, color = Color(0xFF64748B), lineHeight = 8.sp)
-            }
-        }
-        Box(
-            Modifier
-                .width(6.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(3.dp))
-                .background(Color(0xFF0C1017))
-        )
-        Box(
-            Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = travel * (1f - value.coerceIn(0f, 1f)))
-                .width(36.dp)
-                .height(20.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (active) Color(0xFFFFB300) else Color(0xFF78909C))
-        )
-    }
-}
+/**
+ * Representa um item real da estrutura de timbres:
+ * - isFolder = true: já vem organizado em pasta ou banco com vários timbres.
+ * - isFolder = false: instrumento avulso / direto (não cria pasta artificial).
+ */
+data class TimbreNodeItem(
+    val id: String,
+    val title: String,
+    val subtitle: String = "",
+    val isFolder: Boolean = false,
+    val presetIndex: Int = -1,
+    val sfPath: String = "",
+    val children: List<TimbreNodeItem> = emptyList()
+)
 
 @Composable
-fun Mini61KeyVisualizer(
-    pressedNotes: List<Int>,
-    activeLayers: List<LayerUiState>,
-    onPressNote: (Int, Float) -> Unit,
-    onReleaseNote: (Int) -> Unit,
-    modifier: Modifier = Modifier
+fun TimbrePickerDialog(
+    slotTitle: String,
+    rootItems: List<TimbreNodeItem>,
+    selectedPresetIndex: Int,
+    selectedSfPath: String,
+    onImportSf2: () -> Unit,
+    onSelectInstrument: (TimbreNodeItem) -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val startMidi = 36
-    val endMidi = 96
-    val whiteNotes = remember {
-        (startMidi..endMidi).filter { (it % 12) in setOf(0, 2, 4, 5, 7, 9, 11) }
-    }
-    val blackNotes = remember {
-        whiteNotes.mapIndexedNotNull { whiteIdx, midi ->
-            val next = midi + 1
-            if (next <= endMidi && (next % 12) in setOf(1, 3, 6, 8, 10)) whiteIdx to next else null
+    // Pilha de pastas abertas para permitir "Voltar" nível a nível
+    val folderStack = remember { mutableStateListOf<TimbreNodeItem>() }
+    var lastOpenedFolderId by remember(slotTitle) { mutableStateOf<String?>(null) }
+
+    // Ao abrir o diálogo pela primeira vez no slot, tenta focar na pasta do timbre atual se existir
+    remember(slotTitle, rootItems) {
+        if (folderStack.isEmpty() && lastOpenedFolderId != null) {
+            val found = findFolderById(rootItems, lastOpenedFolderId!!)
+            if (found != null) {
+                folderStack.add(found)
+            }
         }
+        true
     }
-    val zoneColors = listOf(
-        Color(0xFFFFB300),
-        Color(0xFF38BDF8),
-        Color(0xFF4CAF50),
-        Color(0xFFF472B6),
-        Color(0xFFA78BFA),
-        Color(0xFFFB7185)
-    )
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF070A0F))
-            .border(1.dp, Color(0xFF283244), RoundedCornerShape(10.dp))
-            .padding(3.dp)
-    ) {
-        val minKeyWidth = 22.dp
-        val computedWidth = maxWidth / whiteNotes.size.toFloat()
-        val kw = if (computedWidth < minKeyWidth) minKeyWidth else computedWidth
-        val bw = kw * 0.62f
-        val bh = maxHeight * 0.58f
-        val scrollState = rememberScrollState()
+    val currentFolder = folderStack.lastOrNull()
+    val visibleItems = currentFolder?.children ?: rootItems
+    val breadcrumbText = if (folderStack.isEmpty()) {
+        "$slotTitle · Raiz"
+    } else {
+        "$slotTitle · " + folderStack.joinToString(" / ") { it.title }
+    }
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                .horizontalScroll(scrollState)
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF101622),
+            tonalElevation = 6.dp
         ) {
-            Box(Modifier.width(kw * whiteNotes.size).fillMaxHeight()) {
-                Row(Modifier.fillMaxSize()) {
-                    whiteNotes.forEach { n ->
-                        val down = pressedNotes.contains(n)
-                        val matchingZones = activeLayers.filter { n in it.minKey..it.maxKey }
-                        val whiteBg = if (down) {
-                            Brush.verticalGradient(listOf(Color(0xFFFFCA28), Color(0xFFF59E0B)))
-                        } else {
-                            Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFCBD5E1)))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, Color(0xFF283449), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Topo limpo: Voltar (quando dentro de pasta), caminho e Fechar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (folderStack.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    folderStack.removeAt(folderStack.lastIndex)
+                                    lastOpenedFolderId = folderStack.lastOrNull()?.id
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(
+                                    text = "← Voltar",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFFB300),
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        Box(
-                            Modifier
-                                .width(kw)
-                                .fillMaxHeight()
-                                .padding(horizontal = 0.5.dp)
-                                .clip(RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
-                                .background(whiteBg)
-                                .pointerInput(n) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            onPressNote(n, 0.78f)
-                                            try {
-                                                tryAwaitRelease()
-                                            } finally {
-                                                onReleaseNote(n)
-                                            }
-                                        }
-                                    )
-                                }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = breadcrumbText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFF8FAFC),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = onImportSf2,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
                         ) {
-                            if (matchingZones.isNotEmpty()) {
-                                Row(
-                                    Modifier
-                                        .align(Alignment.TopCenter)
-                                        .padding(top = 2.dp, start = 2.dp, end = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(1.dp)
-                                ) {
-                                    matchingZones.take(3).forEach { z ->
+                            Text(
+                                text = "+ .sf2",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF38BDF8),
+                                maxLines = 1
+                            )
+                        }
+
+                        Button(
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF253044)),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(
+                                text = "Fechar",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Lista limpa: pastas reais abrem nível; instrumentos soltos tocam e mantêm aberto
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(visibleItems, key = { it.id }) { item ->
+                        if (item.isFolder) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF172030))
+                                    .border(1.dp, Color(0xFF2B384E), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        folderStack.add(item)
+                                        lastOpenedFolderId = item.id
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "📁 ${item.title}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFF1F5F9),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (item.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = item.subtitle,
+                                            fontSize = 10.sp,
+                                            color = Color(0xFF94A3B8),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "›",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFFB300)
+                                )
+                            }
+                        } else {
+                            val isSelected = (item.presetIndex >= 0 && item.presetIndex == selectedPresetIndex &&
+                                (item.sfPath.isBlank() || item.sfPath == selectedSfPath))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isSelected) Color(0xFF223047) else Color(0xFF141C2A)
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) Color(0xFFFFB300) else Color(0xFF242F42),
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable {
+                                        // Seleciona e dispara o som na hora SEM fechar o diálogo
+                                        onSelectInstrument(item)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = if (isSelected) Color.White else Color(0xFFE2E8F0),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (item.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = item.subtitle,
+                                            fontSize = 10.sp,
+                                            color = if (isSelected) Color(0xFFFFB300) else Color(0xFF94A3B8),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                if (isSelected) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
                                         Box(
-                                            Modifier
-                                                .weight(1f)
-                                                .height(3.dp)
-                                                .clip(RoundedCornerShape(1.5.dp))
-                                                .background(zoneColors[z.index % zoneColors.size])
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF4ADE80))
+                                        )
+                                        Text(
+                                            text = "ATIVO",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFFFFB300)
                                         )
                                     }
                                 }
                             }
-                            Text(
-                                noteName(n),
-                                color = if (down) Color(0xFF090C10) else Color(0xFF334155),
-                                fontSize = if (n % 12 == 0) 8.sp else 7.sp,
-                                fontWeight = if (down || n % 12 == 0) FontWeight.ExtraBold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 3.dp)
-                            )
-                        }
-                    }
-                }
-
-                blackNotes.forEach { (wi, n) ->
-                    val down = pressedNotes.contains(n)
-                    val blackBg = if (down) {
-                        Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7)))
-                    } else {
-                        Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF090D16)))
-                    }
-                    Box(
-                        Modifier
-                            .offset(x = kw * (wi + 1) - bw / 2f)
-                            .width(bw)
-                            .height(bh)
-                            .zIndex(3f)
-                            .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
-                            .background(blackBg)
-                            .border(
-                                0.8.dp,
-                                if (down) Color(0xFF7DD3FC) else Color(0xFF334155),
-                                RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
-                            )
-                            .pointerInput(n) {
-                                detectTapGestures(
-                                    onPress = {
-                                        onPressNote(n, 0.82f)
-                                        try {
-                                            tryAwaitRelease()
-                                        } finally {
-                                            onReleaseNote(n)
-                                        }
-                                    }
-                                )
-                            },
-                        contentAlignment = Alignment.BottomCenter
-                    ) {
-                        if (down) {
-                            Text(
-                                noteName(n),
-                                color = Color.White,
-                                fontSize = 6.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(bottom = 2.dp)
-                            )
                         }
                     }
                 }
@@ -266,93 +295,13 @@ fun Mini61KeyVisualizer(
     }
 }
 
-@Composable
-fun KontaktLevelMeter(level01: Float, muted: Boolean, modifier: Modifier = Modifier) {
-    val clamped = if (muted) 0f else level01.coerceIn(0f, 1f)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF090C11))
-            .border(1.dp, Color(0xFF28303D), RoundedCornerShape(8.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("MASTER BUS / PA", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9AA7B8))
-            Text(
-                if (muted) "MUTED" else "${(clamped * 100).toInt()}%",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (muted) Color(0xFFEF5350) else Color(0xFFFFB300)
-            )
-        }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(10.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFF151B24))
-        ) {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(clamped)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFF2E7D32), Color(0xFFFFB300), Color(0xFFE53935))
-                        )
-                    )
-            )
+private fun findFolderById(items: List<TimbreNodeItem>, id: String): TimbreNodeItem? {
+    for (item in items) {
+        if (item.isFolder && item.id == id) return item
+        if (item.children.isNotEmpty()) {
+            val nested = findFolderById(item.children, id)
+            if (nested != null) return nested
         }
     }
-}
-
-@Composable
-fun KontaktModuleCard(
-    title: String,
-    badge: String,
-    accent: Color = Color(0xFFFFB300),
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF1A202C), Color(0xFF11151D)))
-            )
-            .border(1.dp, Color(0xFF2C3545), RoundedCornerShape(10.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
-                Text(
-                    title,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFFF3F6FA),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color(0xFF0A0D12))
-                    .border(1.dp, Color(0xFF2A3342), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text(badge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
-            }
-        }
-        content()
-    }
+    return null
 }
