@@ -9,6 +9,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
@@ -31,6 +32,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -94,8 +96,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.io.OutputStreamWriter
-import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
@@ -271,10 +273,10 @@ class MainActivity : ComponentActivity() {
     fun renderAndExportWav(
         projectName: String,
         tracks: List<DawTrackState>,
-        onDone: (File?) -> Unit
+        onDone: (String?) -> Unit
     ) {
         scope.launch {
-            val file = withContext(Dispatchers.Default) {
+            val exportedLabel = withContext(Dispatchers.IO) {
                 runCatching {
                     val sampleRate = 44100
                     val maxMidiMs = tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }
@@ -331,16 +333,42 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val safeTitle = projectName.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "musica_tm" }
-                    val exportsDir = File(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                        "TMTimbres"
-                    ).apply { mkdirs() }
-                    val outFile = File(exportsDir, "${safeTitle}.wav")
-                    writePcm16Wav(outFile, mixBuffer, sampleRate)
-                    outFile
+                    val fileName = "${safeTitle}.wav"
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                            put(MediaStore.Downloads.MIME_TYPE, "audio/wav")
+                            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TMTimbres")
+                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        }
+                        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        if (uri != null) {
+                            contentResolver.openOutputStream(uri)?.use { out ->
+                                writePcm16WavToStream(out, mixBuffer, sampleRate)
+                            }
+                            values.clear()
+                            values.put(MediaStore.Downloads.IS_PENDING, 0)
+                            contentResolver.update(uri, values, null, null)
+                            return@runCatching "Downloads/TMTimbres/$fileName"
+                        }
+                    }
+
+                    // Fallback seguro para Android 9 ou inferior / armazenamento interno
+                    val publicDir = runCatching {
+                        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TMTimbres").apply { mkdirs() }
+                    }.getOrNull()
+                    val targetDir = if (publicDir != null && publicDir.canWrite()) publicDir
+                    else File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "TMTimbres").apply { mkdirs() }
+
+                    val outFile = File(targetDir, fileName)
+                    FileOutputStream(outFile).use { fos ->
+                        writePcm16WavToStream(fos, mixBuffer, sampleRate)
+                    }
+                    outFile.absolutePath
                 }.getOrNull()
             }
-            onDone(file)
+            onDone(exportedLabel)
         }
     }
 
@@ -375,44 +403,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun writePcm16Wav(outFile: File, mixBuffer: DoubleArray, sampleRate: Int) {
+    private fun writePcm16WavToStream(out: OutputStream, mixBuffer: DoubleArray, sampleRate: Int) {
         val dataSize = mixBuffer.size * 2
-        FileOutputStream(outFile).use { fos ->
-            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-            header.put("RIFF".toByteArray(Charsets.US_ASCII))
-            header.putInt(36 + dataSize)
-            header.put("WAVE".toByteArray(Charsets.US_ASCII))
-            header.put("fmt ".toByteArray(Charsets.US_ASCII))
-            header.putInt(16)
-            header.putShort(1) // PCM
-            header.putShort(1) // Mono
-            header.putInt(sampleRate)
-            header.putInt(sampleRate * 2)
-            header.putShort(2)
-            header.putShort(16)
-            header.put("data".toByteArray(Charsets.US_ASCII))
-            header.putInt(dataSize)
-            fos.write(header.array())
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray(Charsets.US_ASCII))
+        header.putInt(36 + dataSize)
+        header.put("WAVE".toByteArray(Charsets.US_ASCII))
+        header.put("fmt ".toByteArray(Charsets.US_ASCII))
+        header.putInt(16)
+        header.putShort(1) // PCM
+        header.putShort(1) // Mono
+        header.putInt(sampleRate)
+        header.putInt(sampleRate * 2)
+        header.putShort(2)
+        header.putShort(16)
+        header.put("data".toByteArray(Charsets.US_ASCII))
+        header.putInt(dataSize)
+        out.write(header.array())
 
-            val chunk = ByteArray(8192)
-            val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
-            var idx = 0
-            while (idx < mixBuffer.size) {
-                bb.clear()
-                while (bb.remaining() >= 2 && idx < mixBuffer.size) {
-                    val sample = mixBuffer[idx].coerceIn(-1.0, 1.0)
-                    bb.putShort((sample * Short.MAX_VALUE).toInt().toShort())
-                    idx++
-                }
-                fos.write(chunk, 0, bb.position())
+        val chunk = ByteArray(8192)
+        val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
+        var idx = 0
+        while (idx < mixBuffer.size) {
+            bb.clear()
+            while (bb.remaining() >= 2 && idx < mixBuffer.size) {
+                val sample = mixBuffer[idx].coerceIn(-1.0, 1.0)
+                bb.putShort((sample * Short.MAX_VALUE).toInt().toShort())
+                idx++
             }
+            out.write(chunk, 0, bb.position())
         }
-        runCatching {
-            RandomAccessFile(outFile, "rw").use { raf ->
-                raf.seek(4)
-                raf.writeInt(Integer.reverseBytes(36 + dataSize))
-            }
-        }
+        out.flush()
     }
 
     private fun clipboardRead(): String {
@@ -937,7 +958,9 @@ private suspend fun askGemini(apiKey: String, prompt: String, chords: String): S
         val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))))
         OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()); it.flush() }
         val code = conn.responseCode
-        val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { BufferedReader(InputStreamReader(it)).readText() }.orEmpty()
+        val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use {
+            BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText()
+        }.orEmpty()
         conn.disconnect()
         if (code !in 200..299) "Erro da API ($code)."
         else JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
@@ -1308,7 +1331,7 @@ fun TmTimbresApp(
     onSaveChords: (String) -> Unit,
     onStartMicCapture: () -> Unit = {},
     onStopMicCapture: () -> ByteArray = { ByteArray(0) },
-    onExportWav: (String, List<DawTrackState>, (File?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
+    onExportWav: (String, List<DawTrackState>, (String?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1321,22 +1344,22 @@ fun TmTimbresApp(
     var configSection by rememberSaveable { mutableStateOf("audio") }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
     var sfItems by remember { mutableStateOf(onListSavedSfs()) }
-    var octave by remember { mutableIntStateOf(initialOctave) }
+    var octave by rememberSaveable { mutableIntStateOf(initialOctave) }
     var sustain by remember { mutableStateOf(false) }
-    var masterVol by remember { mutableFloatStateOf(initialMasterVolume) }
-    var muted by remember { mutableStateOf(false) }
-    var audioId by remember { mutableIntStateOf(initialSelectedAudioId) }
-    var bufferBursts by remember { mutableIntStateOf(initialBufferBursts.coerceIn(1, 6)) }
-    var autoMidi by remember { mutableStateOf(initialAutoConnectMidi) }
-    var concurrent by remember { mutableStateOf(initialConcurrentAudio) }
+    var masterVol by rememberSaveable { mutableFloatStateOf(initialMasterVolume) }
+    var muted by rememberSaveable { mutableStateOf(false) }
+    var audioId by rememberSaveable { mutableIntStateOf(initialSelectedAudioId) }
+    var bufferBursts by rememberSaveable { mutableIntStateOf(initialBufferBursts.coerceIn(1, 6)) }
+    var autoMidi by rememberSaveable { mutableStateOf(initialAutoConnectMidi) }
+    var concurrent by rememberSaveable { mutableStateOf(initialConcurrentAudio) }
     var latencyMs by remember { mutableFloatStateOf(onGetLatencyMs()) }
     var pendingMidi by remember { mutableStateOf<MidiDeviceEntry?>(null) }
     var disconnectMsg by remember { mutableStateOf<String?>(null) }
     var lastMidiSignal by remember { mutableStateOf("AGUARDANDO") }
     var rhythm by rememberSaveable { mutableStateOf(GospelRhythm.ADORA_4_4) }
     var rhythmOn by remember { mutableStateOf(false) }
-    var bpm by remember { mutableIntStateOf(GospelRhythm.ADORA_4_4.defaultBpm) }
-    var rhythmVol by remember { mutableFloatStateOf(0.55f) }
+    var bpm by rememberSaveable { mutableIntStateOf(GospelRhythm.ADORA_4_4.defaultBpm) }
+    var rhythmVol by rememberSaveable { mutableFloatStateOf(0.55f) }
     var step by remember { mutableIntStateOf(0) }
     val rhythmHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -1345,19 +1368,18 @@ fun TmTimbresApp(
 
     // Pad independente dos faders (usa slot 11 como canal dedicado de pad com volume próprio)
     val padSlotIndex = 11
-    var padVolume01 by remember { mutableFloatStateOf(0.75f) }
+    var padVolume01 by rememberSaveable { mutableFloatStateOf(0.75f) }
     var activePadKey by remember { mutableStateOf<String?>(null) }
     val activePadNotes = remember { mutableStateListOf<Int>() }
 
     val presetsCache = remember { mutableStateMapOf<Int, List<String>>() }
-    // Estado temporário para testar timbres dentro do seletor antes de clicar em Concluir
     var previewLayerBackup by remember { mutableStateOf<LayerUiState?>(null) }
     var selectedSfGroup by remember { mutableStateOf<String?>(null) }
 
-    var activeProf by remember { mutableStateOf(initialActiveProfileName) }
+    var activeProf by rememberSaveable { mutableStateOf(initialActiveProfileName) }
     val profiles = remember { mutableStateMapOf<String, MutableMap<String, String>>().apply { initialMidiProfiles.forEach { (k, v) -> put(k, v.toMutableMap()) } } }
     val midiMap = remember { mutableStateMapOf<String, String>().apply { putAll(profiles[initialActiveProfileName] ?: initialMidiMap) } }
-    var activeScene by remember { mutableStateOf(initialActiveSceneName) }
+    var activeScene by rememberSaveable { mutableStateOf(initialActiveSceneName) }
     val scenes = remember { mutableStateMapOf<String, List<LayerUiState>>().apply { putAll(initialScenes); if (isEmpty()) put("Cena Padrão", initialLayers.take(12)) } }
 
     val pressed = remember { mutableStateListOf<Int>() }
@@ -1698,6 +1720,8 @@ fun TmTimbresApp(
                     dialog = "pick_sf"
                 }
             }
+        } else {
+            dialog = "pick_sf"
         }
     }
 
@@ -2422,12 +2446,12 @@ fun TmTimbresApp(
 
                             FilledTonalButton(onClick = {
                                 val titleClean = projectTitle.trim().ifBlank { "Musica_${savedTakes.size + 1}" }
-                                onExportWav(titleClean, tracks.toList()) { wavFile ->
+                                onExportWav(titleClean, tracks.toList()) { exportedLocation ->
                                     val allEvents = tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.flatMap { it.events }
-                                    savedTakes.add(0, SavedDawTake(titleClean, wavFile?.absolutePath ?: "", allEvents))
+                                    savedTakes.add(0, SavedDawTake(titleClean, exportedLocation ?: "", allEvents))
                                     Toast.makeText(
                                         ctx,
-                                        if (wavFile != null) "Salvo e exportado WAV: ${wavFile.name}" else "Gravação salva: $titleClean",
+                                        if (exportedLocation != null) "WAV salvo em: $exportedLocation" else "Gravação salva na sessão: $titleClean",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
