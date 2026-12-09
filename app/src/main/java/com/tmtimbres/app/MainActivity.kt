@@ -26,6 +26,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -708,6 +709,61 @@ private fun noteName(midi: Int): String {
     return "${n[(midi % 12).coerceIn(0, 11)]}${(midi / 12) - 1}"
 }
 
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun TunedWebView(
+    url: String,
+    zoomPercent: Int,
+    desktopUserAgent: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val mobileUa = remember {
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    }
+    val desktopUa = remember {
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    }
+    val targetUa = if (desktopUserAgent) desktopUa else mobileUa
+
+    AndroidView(
+        factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+                settings.setSupportZoom(true)
+                settings.mediaPlaybackRequiresUserGesture = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                settings.userAgentString = targetUa
+                setInitialScale(zoomPercent.coerceIn(45, 150))
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, loadedUrl: String?) {
+                        super.onPageFinished(view, loadedUrl)
+                        view?.setInitialScale(zoomPercent.coerceIn(45, 150))
+                    }
+                }
+                loadUrl(url)
+            }
+        },
+        update = { wv ->
+            if (wv.settings.userAgentString != targetUa) {
+                wv.settings.userAgentString = targetUa
+                wv.reload()
+            } else if (wv.url != url) {
+                wv.loadUrl(url)
+            }
+            wv.setInitialScale(zoomPercent.coerceIn(45, 150))
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, Color(0xFF283244), RoundedCornerShape(10.dp))
+    )
+}
+
 @Composable
 private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Unit, onDone: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(
@@ -757,7 +813,6 @@ private fun Mini61KeyVisualizer(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 61 teclas padrão: C2 (MIDI 36) até C7 (MIDI 96) -> 5 oitavas + Dó final (36 brancas, 25 pretas)
     val startMidi = 36
     val endMidi = 96
     val whiteNotes = remember {
@@ -1013,9 +1068,13 @@ fun TmTimbresApp(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 0 = Faders, 3 = Piano, 6 = Pads, 4 = YouTube, 5 = Internet, 1 = DAW, 2 = Estudo / IA, 7 = Config
+    // 0 = Faders, 3 = Piano, 6 = Pads, 1 = DAW, 2 = Estudo / IA, 7 = Config
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Dentro de Estudo / IA: 0 = YouTube, 1 = Cifras & Sites, 2 = Pesquisa Web, 3 = IA, 4 = Stems
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
+    var webZoom by rememberSaveable { mutableIntStateOf(78) }
+    var desktopMode by rememberSaveable { mutableStateOf(false) }
+
     var configSection by rememberSaveable { mutableStateOf("audio") }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
     var sfItems by remember { mutableStateOf(onListSavedSfs()) }
@@ -1175,8 +1234,10 @@ fun TmTimbresApp(
 
     var chords by remember { mutableStateOf(initialChordsText) }
     var webUrl by rememberSaveable { mutableStateOf("https://www.cifraclub.com.br/") }
+    var searchUrl by rememberSaveable { mutableStateOf("https://www.google.com/") }
     var ytUrl by rememberSaveable { mutableStateOf("https://m.youtube.com/") }
     var ytQuery by rememberSaveable { mutableStateOf("") }
+    var webQuery by rememberSaveable { mutableStateOf("") }
     var apiKey by remember { mutableStateOf(initialGeminiApiKey) }
     var aiInput by remember { mutableStateOf("") }
     var aiLoading by remember { mutableStateOf(false) }
@@ -1327,8 +1388,6 @@ fun TmTimbresApp(
                     0 to "Faders",
                     3 to "Piano",
                     6 to "Pads",
-                    4 to "YouTube",
-                    5 to "Internet",
                     1 to "DAW",
                     2 to "Estudo / IA",
                     7 to "Config"
@@ -1386,7 +1445,7 @@ fun TmTimbresApp(
                                 "audio" to "Áudio & Placa",
                                 "midi" to "MIDI (${activeMidiIds.size}/${midiDevices.size})",
                                 "scenes" to "Cenas & Tela",
-                                "chords" to "Cifras & Busca"
+                                "chords" to "Cifras & Atalhos"
                             ).forEach { (key, label) ->
                                 FilterChip(
                                     selected = configSection == key,
@@ -1490,12 +1549,15 @@ fun TmTimbresApp(
                                             OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") }, modifier = Modifier.fillMaxWidth())
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedButton(onClick = {
-                                                    webUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"
-                                                    tab = 5
-                                                }, Modifier.weight(1f)) { Text("Abrir na Internet") }
+                                                    webQuery = ytQuery
+                                                    searchUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"
+                                                    studyTab = 2
+                                                    tab = 2
+                                                }, Modifier.weight(1f)) { Text("Pesquisar Web") }
                                                 OutlinedButton(onClick = {
                                                     ytUrl = "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.ifBlank { "tutorial teclado" })}"
-                                                    tab = 4
+                                                    studyTab = 0
+                                                    tab = 2
                                                 }, Modifier.weight(1f)) { Text("Abrir no YouTube") }
                                             }
                                         }
@@ -1858,93 +1920,6 @@ fun TmTimbresApp(
                     }
                 }
 
-                4 -> {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF121721))
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("YOUTUBE", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFF5252))
-                            OutlinedTextField(
-                                ytQuery,
-                                { ytQuery = it },
-                                singleLine = true,
-                                label = { Text("Buscar no YouTube") },
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(onClick = {
-                                ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/"
-                                else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.trim())}"
-                            }) { Text("Buscar") }
-                            OutlinedButton(onClick = { ytQuery = ""; ytUrl = "https://m.youtube.com/" }) { Text("Início") }
-                        }
-                        AndroidView(
-                            factory = { context ->
-                                WebView(context).apply {
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    webViewClient = WebViewClient()
-                                    loadUrl(ytUrl)
-                                }
-                            },
-                            update = { wv -> if (wv.url != ytUrl) wv.loadUrl(ytUrl) },
-                            modifier = Modifier.weight(1f).fillMaxWidth()
-                        )
-                    }
-                }
-
-                5 -> {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF121721))
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("INTERNET", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
-                            OutlinedTextField(
-                                webUrl,
-                                { webUrl = it },
-                                singleLine = true,
-                                label = { Text("Site ou endereço") },
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(onClick = {
-                                val raw = webUrl.trim()
-                                webUrl = when {
-                                    raw.isBlank() -> "https://www.cifraclub.com.br/"
-                                    raw.startsWith("http://") || raw.startsWith("https://") -> raw
-                                    else -> "https://$raw"
-                                }
-                            }) { Text("Ir") }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { webUrl = "https://www.cifraclub.com.br/" }) { Text("Cifra Club", fontSize = 10.sp) }
-                            OutlinedButton(onClick = { webUrl = "https://www.google.com/" }) { Text("Google", fontSize = 10.sp) }
-                        }
-                        AndroidView(
-                            factory = { context ->
-                                WebView(context).apply {
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    webViewClient = WebViewClient()
-                                    loadUrl(webUrl)
-                                }
-                            },
-                            update = { wv -> if (wv.url != webUrl) wv.loadUrl(webUrl) },
-                            modifier = Modifier.weight(1f).fillMaxWidth()
-                        )
-                    }
-                }
-
                 6 -> {
                     val padPresets = listOf(
                         PadPresetItem("C Pad", listOf(36, 48, 55, 60, 64), Color(0xFFFFB300)),
@@ -2093,31 +2068,122 @@ fun TmTimbresApp(
                             .fillMaxWidth()
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF121721))
+                            .background(Color(0xFF0E131C))
+                            .border(1.dp, Color(0xFF252E3D), RoundedCornerShape(12.dp))
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(0 to "Cifras & Web", 1 to "YouTube", 2 to "IA", 3 to "Stems").forEach { (i, l) ->
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(
+                                0 to "YouTube",
+                                1 to "Cifras & Sites",
+                                2 to "Pesquisa",
+                                3 to "IA",
+                                4 to "Stems"
+                            ).forEach { (i, l) ->
                                 FilterChip(selected = studyTab == i, onClick = { studyTab = i }, label = { Text(l, fontSize = 11.sp) })
                             }
+                            if (studyTab in 0..2) {
+                                OutlinedButton(
+                                    onClick = { webZoom = (webZoom - 10).coerceIn(45, 130) },
+                                    modifier = Modifier.height(28.dp),
+                                    contentPadding = PaddingValues(horizontal = 7.dp)
+                                ) { Text("Z-", fontSize = 10.sp) }
+                                Text("$webZoom%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
+                                OutlinedButton(
+                                    onClick = { webZoom = (webZoom + 10).coerceIn(45, 130) },
+                                    modifier = Modifier.height(28.dp),
+                                    contentPadding = PaddingValues(horizontal = 7.dp)
+                                ) { Text("Z+", fontSize = 10.sp) }
+                                FilterChip(
+                                    selected = desktopMode,
+                                    onClick = { desktopMode = !desktopMode },
+                                    label = { Text(if (desktopMode) "PC" else "Mobile", fontSize = 10.sp) }
+                                )
+                            }
                         }
+
                         when (studyTab) {
                             0 -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(webUrl, { webUrl = it }, singleLine = true, modifier = Modifier.weight(1f))
-                                    Button(onClick = { if (!webUrl.startsWith("http")) webUrl = "https://$webUrl" }) { Text("Abrir") }
+                                    OutlinedTextField(
+                                        ytQuery,
+                                        { ytQuery = it },
+                                        singleLine = true,
+                                        label = { Text("Buscar no YouTube") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(onClick = {
+                                        ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/"
+                                        else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.trim())}"
+                                    }) { Text("Buscar") }
+                                    OutlinedButton(onClick = { ytQuery = ""; ytUrl = "https://m.youtube.com/" }) { Text("Início") }
                                 }
-                                AndroidView({ WebView(it).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(webUrl) } }, modifier = Modifier.weight(1f).fillMaxWidth())
+                                TunedWebView(
+                                    url = ytUrl,
+                                    zoomPercent = webZoom,
+                                    desktopUserAgent = desktopMode,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
+
                             1 -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Buscar no YouTube") }, modifier = Modifier.weight(1f))
-                                    Button(onClick = { ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery)}" }) { Text("Buscar") }
+                                    OutlinedTextField(
+                                        webUrl,
+                                        { webUrl = it },
+                                        singleLine = true,
+                                        label = { Text("Site ou cifras") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(onClick = {
+                                        val raw = webUrl.trim()
+                                        webUrl = when {
+                                            raw.isBlank() -> "https://www.cifraclub.com.br/"
+                                            raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                                            else -> "https://$raw"
+                                        }
+                                    }) { Text("Abrir") }
                                 }
-                                AndroidView({ WebView(it).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(ytUrl) } }, modifier = Modifier.weight(1f).fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(onClick = { webUrl = "https://www.cifraclub.com.br/" }) { Text("Cifra Club", fontSize = 10.sp) }
+                                    OutlinedButton(onClick = { webUrl = "https://www.letras.mus.br/" }) { Text("Letras", fontSize = 10.sp) }
+                                }
+                                TunedWebView(
+                                    url = webUrl,
+                                    zoomPercent = webZoom,
+                                    desktopUserAgent = desktopMode,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
+
                             2 -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        webQuery,
+                                        { webQuery = it },
+                                        singleLine = true,
+                                        label = { Text("Pesquisar na Internet") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(onClick = {
+                                        searchUrl = if (webQuery.isBlank()) "https://www.google.com/"
+                                        else "https://www.google.com/search?q=${Uri.encode(webQuery.trim())}"
+                                    }) { Text("Pesquisar") }
+                                }
+                                TunedWebView(
+                                    url = searchUrl,
+                                    zoomPercent = webZoom,
+                                    desktopUserAgent = desktopMode,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            3 -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedTextField(apiKey, { apiKey = it; onSaveGeminiApiKey(it) }, singleLine = true, label = { Text("API Key Gemini") }, modifier = Modifier.weight(1f))
                                     FilledTonalButton(onClick = { onPasteClipboard().takeIf { p -> p.isNotBlank() }?.let { apiKey = it; onSaveGeminiApiKey(it) } }) { Text("Colar") }
@@ -2134,6 +2200,7 @@ fun TmTimbresApp(
                                     }) { Text("Enviar") }
                                 }
                             }
+
                             else -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
@@ -2340,7 +2407,6 @@ fun TmTimbresApp(
                             }
                         }
 
-                        // Teclado visual de 61 teclas (C2 a C7) sincronizado com o controlador MIDI físico e toque
                         Mini61KeyVisualizer(
                             pressedNotes = pressed,
                             activeLayers = activeLayers,
