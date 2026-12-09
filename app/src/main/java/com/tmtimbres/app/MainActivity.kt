@@ -2247,13 +2247,14 @@ fun TmTimbresApp(
     val stemPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val targetIdx = pickStemIdx.coerceIn(0, stems.lastIndex)
+            val stemItem = stems[targetIdx]
             val name = ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
                 val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (i >= 0 && c.moveToFirst()) c.getString(i) else null
             } ?: "faixa"
-            runCatching { players[targetIdx]?.release() }
+            runCatching { players[stemItem.id]?.release() }
             runCatching {
-                players[targetIdx] = MediaPlayer().apply {
+                players[stemItem.id] = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -2264,7 +2265,7 @@ fun TmTimbresApp(
                     isLooping = true
                     prepare()
                 }
-                stems[targetIdx] = stems[targetIdx].copy(fileName = name, uriString = uri.toString(), muted = false)
+                stems[targetIdx] = stemItem.copy(fileName = name, uriString = uri.toString(), muted = false)
                 syncStems()
                 Toast.makeText(ctx, "Faixa carregada: $name", Toast.LENGTH_SHORT).show()
             }.onFailure {
@@ -3741,6 +3742,7 @@ fun TmTimbresApp(
                                     }) { Text(if (playingStems) "PAUSAR" else "TOCAR STEMS", fontSize = 11.sp) }
                                 }
                                 stems.forEachIndexed { i, st ->
+                                    val stemId = st.id
                                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(st.label, fontSize = 11.sp, color = Color(0xFFF1F5F9), modifier = Modifier.width(70.dp))
                                         OutlinedButton(onClick = {
@@ -3770,6 +3772,7 @@ fun TmTimbresApp(
                                             }
                                         )
                                     }
+                                    runCatching { players[stemId]?.isPlaying }
                                 }
                             }
                         }
