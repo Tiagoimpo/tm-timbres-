@@ -53,7 +53,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -848,9 +847,10 @@ fun TmTimbresApp(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 0 = Faders, 3 = Piano, 6 = Pads, 4 = YouTube, 5 = Internet, 1 = DAW, 2 = Estudo / IA
+    // 0 = Faders, 3 = Piano, 6 = Pads, 4 = YouTube, 5 = Internet, 1 = DAW, 2 = Estudo / IA, 7 = Config
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
+    var configSection by rememberSaveable { mutableStateOf("audio") }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
     var sfItems by remember { mutableStateOf(onListSavedSfs()) }
     var octave by remember { mutableIntStateOf(initialOctave) }
@@ -873,7 +873,6 @@ fun TmTimbresApp(
     val rhythmHandler = remember { Handler(Looper.getMainLooper()) }
 
     val layers = remember { mutableStateListOf<LayerUiState>().apply { addAll(initialLayers.take(12)) } }
-    // Começa com 4 faders e permite ir criando (+) até 12
     var visibleFaders by rememberSaveable { mutableIntStateOf(4) }
     var activePadKey by remember { mutableStateOf<String?>(null) }
     val activePadNotes = remember { mutableStateListOf<Int>() }
@@ -896,6 +895,17 @@ fun TmTimbresApp(
     fun saveAll() {
         profiles[activeProf] = midiMap.toMutableMap()
         onSaveAllConfig(layers.toList(), masterVol, octave, midiMap.toMap(), profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene)
+    }
+
+    fun openSettings(section: String = "audio") {
+        if (section == "audio") {
+            onRefreshAudioDevices()
+            latencyMs = onGetLatencyMs()
+        } else if (section == "midi") {
+            onRefreshMidi()
+        }
+        configSection = section
+        tab = 7
     }
 
     fun switchProfile(name: String, copy: Boolean = false) {
@@ -1129,41 +1139,25 @@ fun TmTimbresApp(
                     4 to "YouTube",
                     5 to "Internet",
                     1 to "DAW",
-                    2 to "Estudo / IA"
+                    2 to "Estudo / IA",
+                    7 to "Config"
                 ).forEach { (i, lbl) ->
-                    FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(lbl, fontSize = 11.sp) })
+                    FilterChip(
+                        selected = tab == i,
+                        onClick = { if (i == 7) openSettings(configSection) else tab = i },
+                        label = { Text(lbl, fontSize = 11.sp) }
+                    )
                 }
-                OutlinedButton(onClick = {
-                    orient = when (orient) { "auto" -> "landscape"; "landscape" -> "portrait"; else -> "auto" }
-                    onSelectOrientationMode(orient)
-                }, contentPadding = PaddingValues(horizontal = 7.dp), modifier = Modifier.height(28.dp)) {
-                    Text(when (orient) { "landscape" -> "Horiz."; "portrait" -> "Vert."; else -> "Auto" }, fontSize = 10.sp)
-                }
-                FilledTonalButton(onClick = { onRefreshMidi(); dialog = "midi_config" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
-                    Text("MIDI ${activeMidiIds.size}/${midiDevices.size}", fontSize = 10.sp, maxLines = 1)
-                }
-                FilledTonalButton(onClick = { dialog = "scenes" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
-                    Text(activeScene, fontSize = 10.sp, maxLines = 1)
-                }
-                FilledTonalButton(onClick = { saveAll(); Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show() }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
-                    Text("Salvar", fontSize = 11.sp)
-                }
-                Box(
-                    Modifier
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (muted) Color(0xFFB71C1C) else Color(0xFF222E42))
-                        .combinedClickable(
-                            onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs(); dialog = "audio" },
-                            onLongClick = { learnId = "mute"; learnLabel = "Áudio"; dialog = "midi_learn" }
-                        )
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(if (muted) "MUDO" else "Áudio", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                FilledTonalButton(onClick = { dialog = "chords" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) { Text("Cifras", fontSize = 11.sp) }
-                IconButton(onClick = { dialog = "web" }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Search, null, Modifier.size(16.dp)) }
+                FilledTonalButton(
+                    onClick = { saveAll(); Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show() },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.height(28.dp)
+                ) { Text("Salvar", fontSize = 11.sp) }
+                OutlinedButton(
+                    onClick = { execControl("panic") },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.height(28.dp)
+                ) { Text("PANIC", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF5350)) }
             }
 
             disconnectMsg?.let { msg ->
@@ -1182,6 +1176,203 @@ fun TmTimbresApp(
             }
 
             when (tab) {
+                7 -> {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0E131C))
+                            .border(1.dp, Color(0xFF252E3D), RoundedCornerShape(12.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "audio" to "Áudio & Placa",
+                                "midi" to "MIDI (${activeMidiIds.size}/${midiDevices.size})",
+                                "scenes" to "Cenas & Tela",
+                                "chords" to "Cifras & Busca"
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = configSection == key,
+                                    onClick = { openSettings(key) },
+                                    label = { Text(label, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            when (configSection) {
+                                "midi" -> {
+                                    item {
+                                        KontaktModuleCard(title = "MIDI · $activeProf", badge = lastMidiSignal, accent = Color(0xFF66BB6A)) {
+                                            Row(
+                                                Modifier.fillMaxWidth().clickable {
+                                                    autoMidi = !autoMidi
+                                                    onSelectAudioDevice(audioId, bufferBursts, autoMidi, concurrent)
+                                                },
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Conectar MIDI automaticamente", fontSize = 12.sp)
+                                                Checkbox(autoMidi, { autoMidi = it; onSelectAudioDevice(audioId, bufferBursts, it, concurrent) })
+                                            }
+                                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                profiles.keys.sorted().forEach { p ->
+                                                    FilterChip(selected = p == activeProf, onClick = { switchProfile(p); saveAll() }, label = { Text(p, fontSize = 10.sp) })
+                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Novo perfil") }, modifier = Modifier.weight(1f))
+                                                Button(onClick = { if (newName.isNotBlank()) { switchProfile(newName, true); newName = ""; saveAll() } }) { Text("Criar") }
+                                            }
+                                            midiDevices.forEach { d ->
+                                                val on = activeMidiIds.contains(d.id)
+                                                Row(
+                                                    Modifier.fillMaxWidth().clickable {
+                                                        onToggleMidiDevice(d, !on)
+                                                        if (!on) { switchProfile(d.name); saveAll() }
+                                                    }.padding(vertical = 4.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(d.name, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                                    Checkbox(on, { onToggleMidiDevice(d, it); if (it) { switchProfile(d.name); saveAll() } })
+                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(onClick = { onRefreshMidi() }, Modifier.weight(1f)) { Text("Atualizar MIDI") }
+                                                OutlinedButton(onClick = {
+                                                    backupText = onExportBackupJson(profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene)
+                                                    dialog = "backup"
+                                                }, Modifier.weight(1f)) { Text("Backup JSON") }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                "scenes" -> {
+                                    item {
+                                        KontaktModuleCard(title = "TELA E CENAS", badge = activeScene, accent = Color(0xFFFFB300)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Orientação:", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                                listOf("auto" to "Auto", "landscape" to "Horiz.", "portrait" to "Vert.").forEach { (m, lbl) ->
+                                                    FilterChip(selected = orient == m, onClick = { orient = m; onSelectOrientationMode(m) }, label = { Text(lbl, fontSize = 10.sp) })
+                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome da cena") }, modifier = Modifier.weight(1f))
+                                                Button(onClick = {
+                                                    if (newName.isNotBlank()) {
+                                                        scenes[newName.trim()] = layers.toList()
+                                                        activeScene = newName.trim()
+                                                        newName = ""
+                                                        saveAll()
+                                                    }
+                                                }) { Text("Salvar cena") }
+                                            }
+                                            scenes.keys.toList().sorted().forEach { s ->
+                                                Text(
+                                                    s,
+                                                    fontSize = 12.sp,
+                                                    color = if (s == activeScene) Color(0xFFFFCA28) else Color.White,
+                                                    modifier = Modifier.fillMaxWidth().clickable { applyScene(s); tab = 0 }.padding(vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                "chords" -> {
+                                    item {
+                                        KontaktModuleCard(title = "CIFRAS E PESQUISA RÁPIDA", badge = "REPERTÓRIO", accent = Color(0xFF38BDF8)) {
+                                            OutlinedTextField(chords, { chords = it }, Modifier.fillMaxWidth().height(150.dp), label = { Text("Cifras / Sequência") })
+                                            Button(onClick = { onSaveChords(chords); Toast.makeText(ctx, "Cifras salvas!", Toast.LENGTH_SHORT).show() }) { Text("Salvar cifras") }
+                                            HorizontalDivider(color = Color(0xFF232C3C))
+                                            OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") }, modifier = Modifier.fillMaxWidth())
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(onClick = {
+                                                    webUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"
+                                                    tab = 5
+                                                }, Modifier.weight(1f)) { Text("Abrir na Internet") }
+                                                OutlinedButton(onClick = {
+                                                    ytUrl = "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.ifBlank { "tutorial teclado" })}"
+                                                    tab = 4
+                                                }, Modifier.weight(1f)) { Text("Abrir no YouTube") }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                else -> {
+                                    item {
+                                        KontaktModuleCard(
+                                            title = "ÁUDIO, BUFFER E PLACA USB",
+                                            badge = "~${String.format("%.1f", latencyMs)} ms · ${bufferBursts}x",
+                                            accent = Color(0xFF4FC3F7)
+                                        ) {
+                                            KontaktLevelMeter(level01 = masterVol, muted = muted)
+                                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                listOf(1 to "1x Ultra", 2 to "2x Padrão", 4 to "4x Estável").forEach { (b, lbl) ->
+                                                    FilterChip(
+                                                        selected = bufferBursts == b,
+                                                        onClick = {
+                                                            bufferBursts = b
+                                                            onSelectAudioDevice(audioId, b, autoMidi, concurrent)
+                                                            latencyMs = onGetLatencyMs()
+                                                        },
+                                                        label = { Text(lbl, fontSize = 10.sp) }
+                                                    )
+                                                }
+                                            }
+                                            Slider(masterVol, { masterVol = it; muted = it <= 0.01f; onMasterGain(if (muted) 0f else masterVol) }, onValueChangeFinished = ::saveAll)
+                                            Row(
+                                                Modifier.fillMaxWidth().clickable {
+                                                    concurrent = !concurrent
+                                                    onSelectAudioDevice(audioId, bufferBursts, autoMidi, concurrent)
+                                                },
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Tocar junto com outros apps", fontSize = 12.sp)
+                                                Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, bufferBursts, autoMidi, it) })
+                                            }
+                                            audioDevices.forEach { d ->
+                                                val sel = audioId == d.id
+                                                Row(
+                                                    Modifier.fillMaxWidth().clickable {
+                                                        audioId = d.id
+                                                        onSelectAudioDevice(d.id, bufferBursts, autoMidi, concurrent)
+                                                        latencyMs = onGetLatencyMs()
+                                                    }.padding(vertical = 3.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    RadioButton(sel, {
+                                                        audioId = d.id
+                                                        onSelectAudioDevice(d.id, bufferBursts, autoMidi, concurrent)
+                                                        latencyMs = onGetLatencyMs()
+                                                    })
+                                                    Text(if (d.isUsbPlate) "★ ${d.label}" else d.label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                            OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) {
+                                                Text("Detectar Placa USB / Atualizar")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 3 -> {
                     val zoneColors = listOf(
                         Color(0xFFFFB300),
@@ -1476,7 +1667,6 @@ fun TmTimbresApp(
                     }
                 }
 
-                // TELA EXCLUSIVA DO YOUTUBE
                 4 -> {
                     Column(
                         Modifier
@@ -1517,7 +1707,6 @@ fun TmTimbresApp(
                     }
                 }
 
-                // TELA EXCLUSIVA DA INTERNET / WEB
                 5 -> {
                     Column(
                         Modifier
@@ -1565,7 +1754,6 @@ fun TmTimbresApp(
                     }
                 }
 
-                // TELA EXCLUSIVA DE PADS
                 6 -> {
                     val padPresets = listOf(
                         PadPresetItem("C Pad", listOf(36, 48, 55, 60, 64), Color(0xFFFFB300)),
@@ -1788,7 +1976,6 @@ fun TmTimbresApp(
                             .padding(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // Barra superior da tela inicial: Cenas rápidas, contagem de faders e PANIC
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1917,7 +2104,6 @@ fun TmTimbresApp(
                                 }
                             }
 
-                            // Coluna lateral fixa de Master Fader + Medidor
                             Column(
                                 Modifier
                                     .width(92.dp)
@@ -2023,174 +2209,6 @@ fun TmTimbresApp(
                 }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Salvar") } },
                     dismissButton = { TextButton(onClick = { dialog = null; learnId = null }) { Text("Cancelar") } })
             }
-            "midi_config" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI RACK · $activeProf", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        KontaktModuleCard(title = "AUTO-CONEXÃO E PERFIL", badge = if (autoMidi) "AUTO ON" else "MANUAL", accent = Color(0xFF4FC3F7)) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(Color(0xFF0B0E14))
-                                    .clickable { autoMidi = !autoMidi; onSelectAudioDevice(audioId, bufferBursts, autoMidi, concurrent) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Conectar MIDI automaticamente", fontSize = 11.sp)
-                                Checkbox(autoMidi, { autoMidi = it; onSelectAudioDevice(audioId, bufferBursts, it, concurrent) })
-                            }
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                profiles.keys.sorted().forEach { p -> FilterChip(selected = p == activeProf, onClick = { switchProfile(p); saveAll() }, label = { Text(p, fontSize = 10.sp) }) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Novo perfil") }, modifier = Modifier.weight(1f))
-                                Button(onClick = { if (newName.isNotBlank()) { switchProfile(newName, true); newName = ""; saveAll() } }) { Text("Criar") }
-                            }
-                        }
-                    }
-                    item {
-                        KontaktModuleCard(title = "PORTAS MIDI", badge = lastMidiSignal, accent = Color(0xFF66BB6A)) {
-                            if (midiDevices.isEmpty()) {
-                                Text("Nenhum teclado/controlador USB ou Bluetooth detectado.", fontSize = 11.sp, color = Color(0xFF94A3B8))
-                            } else {
-                                midiDevices.forEach { d ->
-                                    val on = activeMidiIds.contains(d.id)
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(if (on) Color(0xFF1A2822) else Color(0xFF0C1017))
-                                            .border(1.dp, if (on) Color(0xFF4CAF50) else Color(0xFF232B3A), RoundedCornerShape(7.dp))
-                                            .clickable { onToggleMidiDevice(d, !on); if (!on) { switchProfile(d.name); saveAll() } }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(d.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                        Checkbox(on, { onToggleMidiDevice(d, it); if (it) { switchProfile(d.name); saveAll() } })
-                                    }
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { onRefreshMidi() }, Modifier.weight(1f)) { Text("Atualizar", fontSize = 11.sp) }
-                                OutlinedButton(onClick = { backupText = onExportBackupJson(profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene); dialog = "backup" }, Modifier.weight(1f)) { Text("Backup", fontSize = 11.sp) }
-                            }
-                        }
-                    }
-                }
-            }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
-            "scenes" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Cenas ($activeScene)", fontWeight = FontWeight.Bold) }, text = {
-                LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome da cena") }, modifier = Modifier.weight(1f))
-                            Button(onClick = { if (newName.isNotBlank()) { scenes[newName.trim()] = layers.toList(); activeScene = newName.trim(); newName = ""; saveAll() } }) { Text("Salvar") }
-                        }
-                    }
-                    items(scenes.keys.toList().sorted()) { s ->
-                        Text(s, fontSize = 12.sp, color = if (s == activeScene) Color(0xFFFFCA28) else Color.White, modifier = Modifier.fillMaxWidth().clickable { applyScene(s); dialog = null }.padding(8.dp))
-                    }
-                }
-            }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
-            "audio" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("AUDIO ENGINE · PA / PLACA", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
-                LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        KontaktModuleCard(
-                            title = "LATÊNCIA / BUFFER (KONTAKT / ASIO)",
-                            badge = "~${String.format("%.1f", latencyMs)} ms · ${bufferBursts}x",
-                            accent = Color(0xFF66BB6A)
-                        ) {
-                            Text("Ajuste o buffer conforme a placa USB ou estabilidade do aparelho:", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(1 to "1x Ultra (Palco)", 2 to "2x Padrão", 4 to "4x Estável").forEach { (b, lbl) ->
-                                    FilterChip(
-                                        selected = bufferBursts == b,
-                                        onClick = {
-                                            bufferBursts = b
-                                            onSelectAudioDevice(audioId, b, autoMidi, concurrent)
-                                            latencyMs = onGetLatencyMs()
-                                        },
-                                        label = { Text(lbl, fontSize = 10.sp) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        KontaktModuleCard(
-                            title = "GANHO MESTRE E ROTEAMENTO",
-                            badge = if (muted) "MUTED" else "PRIORIDADE PLACA",
-                            accent = if (muted) Color(0xFFEF5350) else Color(0xFFFFB300)
-                        ) {
-                            KontaktLevelMeter(level01 = masterVol, muted = muted)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Ganho: ${(masterVol * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
-                                OutlinedButton(
-                                    onClick = {
-                                        muted = !muted
-                                        onMasterGain(if (muted) 0f else masterVol)
-                                        if (muted) { stopRhythm(); onAllNotesOff() }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.height(28.dp)
-                                ) {
-                                    Text(if (muted) "ATIVAR SOM" else "MUDO", fontSize = 10.sp)
-                                }
-                            }
-                            Slider(masterVol, { masterVol = it; muted = it <= 0.01f; onMasterGain(if (muted) 0f else masterVol) }, onValueChangeFinished = ::saveAll)
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(Color(0xFF0B0E14))
-                                    .clickable { concurrent = !concurrent; onSelectAudioDevice(audioId, bufferBursts, autoMidi, concurrent) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Tocar junto com outros apps", fontSize = 11.sp)
-                                Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, bufferBursts, autoMidi, it) })
-                            }
-                        }
-                    }
-                    item {
-                        KontaktModuleCard(title = "DISPOSITIVOS DE SAÍDA", badge = "${audioDevices.size} PORTA(S)", accent = Color(0xFF4FC3F7)) {
-                            audioDevices.forEach { d ->
-                                val sel = audioId == d.id
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(if (sel) Color(0xFF1A2536) else Color(0xFF0B0E14))
-                                        .border(1.dp, if (sel || d.isUsbPlate) Color(0xFF4FC3F7) else Color(0xFF222A38), RoundedCornerShape(7.dp))
-                                        .clickable {
-                                            audioId = d.id
-                                            onSelectAudioDevice(d.id, bufferBursts, autoMidi, concurrent)
-                                            latencyMs = onGetLatencyMs()
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(sel, {
-                                        audioId = d.id
-                                        onSelectAudioDevice(d.id, bufferBursts, autoMidi, concurrent)
-                                        latencyMs = onGetLatencyMs()
-                                    })
-                                    Text(
-                                        if (d.isUsbPlate) "★ ${d.label}" else d.label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (d.isUsbPlate) FontWeight.Bold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) { Text("Detectar Placa USB / Atualizar", fontSize = 11.sp) }
-                        }
-                    }
-                }
-            }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
             "backup" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Backup JSON", fontWeight = FontWeight.Bold) }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(backupText, { backupText = it }, Modifier.fillMaxWidth().height(150.dp))
@@ -2207,17 +2225,6 @@ fun TmTimbresApp(
                     }
                 }
             }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
-            "chords" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Cifras", fontWeight = FontWeight.Bold) }, text = {
-                OutlinedTextField(chords, { chords = it }, Modifier.fillMaxWidth().height(180.dp))
-            }, confirmButton = { TextButton(onClick = { onSaveChords(chords); dialog = null }) { Text("Salvar") } })
-            "web" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Pesquisar", fontWeight = FontWeight.Bold) }, text = {
-                OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") })
-            }, confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { webUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"; tab = 5; dialog = null }) { Text("Internet") }
-                    TextButton(onClick = { ytUrl = "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.ifBlank { "tutorial teclado" })}"; tab = 4; dialog = null }) { Text("YouTube") }
-                }
-            })
         }
     }
 }
