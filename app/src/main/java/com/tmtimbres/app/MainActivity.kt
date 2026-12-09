@@ -566,7 +566,7 @@ class MainActivity : ComponentActivity() {
         }
         deviceCallback = cb
         @Suppress("DEPRECATION") mgr.registerDeviceCallback(cb, midiIoHandler)
-        refreshMidi(autoConnectOnStart = autoConnectMidiEnabled)
+        refreshMidi(notify = false, autoConnectOnStart = autoConnectMidiEnabled)
     }
 
     private fun refreshMidi(notify: Boolean, autoConnectOnStart: Boolean = false) {
@@ -662,7 +662,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private suspend fun askGemini(apiKey: String, prompt: String, chords: String): String = withContext(Dispatchers.IO) {
-    if (apiKey.isBlank()) return@withContext "Cole sua chave da API Gemini para usar o assistente."
+    if (apiKey.isBlank()) return@withContext "Cole a sua chave da API Gemini para usar o assistente."
     runCatching {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -705,9 +705,22 @@ private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Uni
         contentAlignment = Alignment.Center
     ) {
         val travel = (maxHeight - 18.dp).coerceAtLeast(1.dp)
-        Box(Modifier.width(6.dp).fillMaxHeight().background(Color(0xFF0C1017), RoundedCornerShape(3.dp)))
-        Box(Modifier.align(Alignment.TopCenter).offset(y = travel * (1f - value.coerceIn(0f, 1f))).width(34.dp).height(18.dp)
-            .background(if (active) Color(0xFFFFB300) else Color(0xFF78909C), RoundedCornerShape(4.dp)))
+        Box(
+            Modifier
+                .width(6.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color(0xFF0C1017))
+        )
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = travel * (1f - value.coerceIn(0f, 1f)))
+                .width(34.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (active) Color(0xFFFFB300) else Color(0xFF78909C))
+        )
     }
 }
 
@@ -717,7 +730,8 @@ private fun KontaktLevelMeter(level01: Float, muted: Boolean, modifier: Modifier
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF090C11), RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF090C11))
             .border(1.dp, Color(0xFF28303D), RoundedCornerShape(8.dp))
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -758,9 +772,9 @@ private fun KontaktModuleCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
             .background(
-                Brush.verticalGradient(listOf(Color(0xFF1A202C), Color(0xFF11151D))),
-                RoundedCornerShape(10.dp)
+                Brush.verticalGradient(listOf(Color(0xFF1A202C), Color(0xFF11151D)))
             )
             .border(1.dp, Color(0xFF2C3545), RoundedCornerShape(10.dp))
             .padding(10.dp),
@@ -777,7 +791,8 @@ private fun KontaktModuleCard(
             }
             Box(
                 Modifier
-                    .background(Color(0xFF0A0D12), RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xFF0A0D12))
                     .border(1.dp, Color(0xFF2A3342), RoundedCornerShape(5.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
@@ -1061,7 +1076,16 @@ fun TmTimbresApp(
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFFFB300), background = Color(0xFF090C10), surface = Color(0xFF131821))) {
         Column(Modifier.fillMaxSize().background(Color(0xFF090C10)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).background(Color(0xFF141A24), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF141A24))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Text("TM TIMBRES", color = Color(0xFFFFB300), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                 listOf(0 to "Faders", 3 to "Piano", 1 to "DAW", 2 to "Estudo / IA").forEach { (i, lbl) ->
                     FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(lbl, fontSize = 11.sp) })
@@ -1081,7 +1105,18 @@ fun TmTimbresApp(
                 FilledTonalButton(onClick = { saveAll(); Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show() }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
                     Text("Salvar", fontSize = 11.sp)
                 }
-                Box(Modifier.height(28.dp).background(if (muted) Color(0xFFB71C1C) else Color(0xFF222E42), RoundedCornerShape(8.dp)).combinedClickable(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs(); dialog = "audio" }, onLongClick = { learnId = "mute"; learnLabel = "Áudio"; dialog = "midi_learn" }).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (muted) Color(0xFFB71C1C) else Color(0xFF222E42))
+                        .combinedClickable(
+                            onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs(); dialog = "audio" },
+                            onLongClick = { learnId = "mute"; learnLabel = "Áudio"; dialog = "midi_learn" }
+                        )
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(if (muted) "MUDO" else "Áudio", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 FilledTonalButton(onClick = { dialog = "chords" }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) { Text("Cifras", fontSize = 11.sp) }
@@ -1089,7 +1124,15 @@ fun TmTimbresApp(
             }
 
             disconnectMsg?.let { msg ->
-                Row(Modifier.fillMaxWidth().background(Color(0xFF3B1518), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF3B1518))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(msg, color = Color(0xFFFFCDD2), fontSize = 11.sp, modifier = Modifier.weight(1f))
                     TextButton(onClick = { disconnectMsg = null }) { Text("OK", fontSize = 10.sp) }
                 }
@@ -1112,7 +1155,8 @@ fun TmTimbresApp(
                         Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .background(Color(0xFF0E131C), RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0E131C))
                             .border(1.dp, Color(0xFF252E3D), RoundedCornerShape(12.dp))
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1132,7 +1176,8 @@ fun TmTimbresApp(
 
                             Box(
                                 Modifier
-                                    .background(Color(0xFF1A2230), RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF1A2230))
                                     .border(1.dp, Color(0xFF334155), RoundedCornerShape(6.dp))
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
@@ -1177,9 +1222,9 @@ fun TmTimbresApp(
                         Column(
                             Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    Brush.verticalGradient(listOf(Color(0xFF171E2B), Color(0xFF10151F))),
-                                    RoundedCornerShape(10.dp)
+                                    Brush.verticalGradient(listOf(Color(0xFF171E2B), Color(0xFF10151F)))
                                 )
                                 .border(1.dp, Color(0xFF2B3548), RoundedCornerShape(10.dp))
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1219,15 +1264,9 @@ fun TmTimbresApp(
                                     val isOn = layer.enabled
                                     Row(
                                         Modifier
-                                            .background(
-                                                if (isOn) Color(0xFF1E293B) else Color(0xFF0C1017),
-                                                RoundedCornerShape(8.dp)
-                                            )
-                                            .border(
-                                                1.dp,
-                                                if (isOn) zoneColor else Color(0xFF232C3C),
-                                                RoundedCornerShape(8.dp)
-                                            )
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isOn) Color(0xFF1E293B) else Color(0xFF0C1017))
+                                            .border(1.dp, if (isOn) zoneColor else Color(0xFF232C3C), RoundedCornerShape(8.dp))
                                             .clickable {
                                                 val next = !layers[idx].enabled
                                                 layers[idx] = layers[idx].copy(enabled = next).also(onLayerChanged)
@@ -1263,7 +1302,8 @@ fun TmTimbresApp(
                                         }
                                         Box(
                                             Modifier
-                                                .background(Color(0xFF263244), RoundedCornerShape(6.dp))
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color(0xFF263244))
                                                 .clickable {
                                                     sfItems = onListSavedSfs()
                                                     slotIdx = idx
@@ -1290,7 +1330,8 @@ fun TmTimbresApp(
                             Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .background(Color(0xFF06080C), RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF06080C))
                                 .border(1.dp, Color(0xFF232B3B), RoundedCornerShape(12.dp))
                                 .padding(4.dp)
                         ) {
@@ -1305,16 +1346,18 @@ fun TmTimbresApp(
                                                 val n = (start + oct * 12 + off).coerceIn(0, 127)
                                                 val down = pressed.contains(n)
                                                 val matchingZones = activeLayers.filter { n in it.minKey..it.maxKey }
+                                                val whiteBg = if (down) {
+                                                    Brush.verticalGradient(listOf(Color(0xFFFFB300), Color(0xFFF59E0B)))
+                                                } else {
+                                                    Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFE2E8F0)))
+                                                }
                                                 Box(
                                                     Modifier
                                                         .width(kw)
                                                         .fillMaxHeight()
                                                         .padding(0.6.dp)
-                                                        .background(
-                                                            if (down) Color(0xFFFFB300)
-                                                            else Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFE2E8F0))),
-                                                            RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
-                                                        )
+                                                        .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                                                        .background(whiteBg)
                                                         .pointerInput(n) {
                                                             detectTapGestures(
                                                                 onPress = {
@@ -1359,17 +1402,19 @@ fun TmTimbresApp(
                                         blacks.forEach { (wi, bo) ->
                                             val n = (start + oct * 12 + bo).coerceIn(0, 127)
                                             val down = pressed.contains(n)
+                                            val blackBg = if (down) {
+                                                Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7)))
+                                            } else {
+                                                Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))
+                                            }
                                             Box(
                                                 Modifier
                                                     .offset(x = kw * (oct * 7 + wi + 1) - bw / 2f)
                                                     .width(bw)
                                                     .height(bh)
                                                     .zIndex(3f)
-                                                    .background(
-                                                        if (down) Color(0xFF38BDF8)
-                                                        else Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A))),
-                                                        RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
-                                                    )
+                                                    .clip(RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp))
+                                                    .background(blackBg)
                                                     .border(1.dp, Color(0xFF334155), RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp))
                                                     .pointerInput(n) {
                                                         detectTapGestures(
@@ -1389,12 +1434,27 @@ fun TmTimbresApp(
                 }
 
                 1 -> {
-                    Row(Modifier.fillMaxWidth().background(Color(0xFF141A24), RoundedCornerShape(10.dp)).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF141A24))
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Button(onClick = { if (!recording) { stopDaw(); recStart = System.currentTimeMillis(); recording = true } else { recording = false; onAllNotesOff() } }) { Text(if (recording) "A GRAVAR" else "REC", fontSize = 11.sp) }
                         Button(onClick = { if (playingDaw) stopDaw() else { recording = false; startDaw() } }) { Text(if (playingDaw) "PARAR" else "PLAY", fontSize = 11.sp) }
                         OutlinedButton(onClick = { stopDaw(); recording = false }) { Text("STOP", fontSize = 11.sp) }
                         tracks.forEachIndexed { idx, tr ->
-                            Row(Modifier.background(Color(0xFF0E131B), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF0E131B))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 Text("${tr.name} (${tr.events.size / 2}n)", fontSize = 10.sp)
                                 Text("ARM", fontSize = 9.sp, color = if (tr.armed) Color(0xFFEF5350) else Color.Gray, modifier = Modifier.clickable { tracks[idx] = tr.copy(armed = !tr.armed) })
                                 Text("MUD", fontSize = 9.sp, color = if (tr.muted) Color(0xFFFFB300) else Color.Gray, modifier = Modifier.clickable { tracks[idx] = tr.copy(muted = !tr.muted); if (!tr.muted) onAllNotesOff() })
@@ -1404,7 +1464,15 @@ fun TmTimbresApp(
                 }
 
                 2 -> {
-                    Column(Modifier.fillMaxWidth().weight(1f).background(Color(0xFF121721), RoundedCornerShape(12.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF121721))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(0 to "Cifras & Web", 1 to "YouTube", 2 to "IA", 3 to "Stems").forEach { (i, l) ->
                                 FilterChip(selected = studyTab == i, onClick = { studyTab = i }, label = { Text(l, fontSize = 11.sp) })
@@ -1420,8 +1488,8 @@ fun TmTimbresApp(
                             }
                             1 -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Buscar no YouTube") }, modifier = Modifier.weight(1f))
-                                    Button(onClick = { ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery)}" }) { Text("Buscar") }
+                                    OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Pesquisar no YouTube") }, modifier = Modifier.weight(1f))
+                                    Button(onClick = { ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery)}" }) { Text("Pesquisar") }
                                 }
                                 AndroidView({ WebView(it).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(ytUrl) } }, modifier = Modifier.weight(1f).fillMaxWidth())
                             }
@@ -1432,7 +1500,7 @@ fun TmTimbresApp(
                                 }
                                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                                     items(aiMsgs) { m -> Text("${if (m.role == "user") "Você" else "IA"}: ${m.text}", fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp)) }
-                                    if (aiLoading) item { Text("Gerando...", fontSize = 11.sp, color = Color(0xFFFFCA28)) }
+                                    if (aiLoading) item { Text("A gerar...", fontSize = 11.sp, color = Color(0xFFFFCA28)) }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     OutlinedTextField(aiInput, { aiInput = it }, singleLine = true, modifier = Modifier.weight(1f))
@@ -1464,21 +1532,41 @@ fun TmTimbresApp(
                 }
 
                 else -> {
-                    Row(Modifier.fillMaxWidth().weight(1f).horizontalScroll(rememberScrollState()).background(Color(0xFF10151E), RoundedCornerShape(12.dp)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF10151E))
+                            .padding(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         layers.forEachIndexed { idx, l ->
                             Column(
-                                Modifier.width(116.dp).fillMaxHeight()
-                                    .background(if (l.enabled) Color(0xFF1A2230) else Color(0xFF12161F), RoundedCornerShape(12.dp))
+                                Modifier
+                                    .width(116.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (l.enabled) Color(0xFF1A2230) else Color(0xFF12161F))
                                     .border(if (l.enabled) 1.5.dp else 1.dp, if (l.enabled) Color(0xFFFFB300) else Color(0xFF232C3B), RoundedCornerShape(12.dp))
                                     .padding(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text("Slot ${idx + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (l.enabled) Color(0xFFFFCA28) else Color.Gray)
                                     IconButton(onClick = { slotIdx = idx; dialog = "slot_config" }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Settings, null, Modifier.size(13.dp)) }
                                 }
-                                Box(Modifier.fillMaxWidth().height(22.dp).background(if (l.enabled) Color(0xFF2E7D32) else Color(0xFF26323E), RoundedCornerShape(6.dp))
-                                    .combinedClickable(onClick = { execControl("slot_${idx + 1}_toggle") }, onLongClick = { learnId = "slot_${idx + 1}_toggle"; learnLabel = "Slot ${idx + 1} Liga/Desl"; dialog = "midi_learn" }), contentAlignment = Alignment.Center) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(22.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (l.enabled) Color(0xFF2E7D32) else Color(0xFF26323E))
+                                        .combinedClickable(onClick = { execControl("slot_${idx + 1}_toggle") }, onLongClick = { learnId = "slot_${idx + 1}_toggle"; learnLabel = "Slot ${idx + 1} Liga/Desl"; dialog = "midi_learn" }),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text(if (l.enabled) "LIGADO" else "DESLIG.", fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                 }
                                 OutlinedButton(onClick = {
@@ -1504,8 +1592,8 @@ fun TmTimbresApp(
         }
 
         pendingMidi?.let { d ->
-            AlertDialog(onDismissRequest = { pendingMidi = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI DETECTADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = { Text("Conectar controlador ${d.name}?", fontSize = 12.sp) },
-                confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Conectar") } },
+            AlertDialog(onDismissRequest = { pendingMidi = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI DETETADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = { Text("Ligar controlador ${d.name}?", fontSize = 12.sp) },
+                confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Ligar") } },
                 dismissButton = { TextButton(onClick = { onToggleMidiDevice(d, false); pendingMidi = null }) { Text("Ignorar") } })
         }
 
@@ -1533,26 +1621,27 @@ fun TmTimbresApp(
             "midi_learn" -> learnId?.let { id ->
                 AlertDialog(onDismissRequest = { dialog = null; learnId = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
                     KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
-                        Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                        Text("Mova um fader/botão no controlador ou indique o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
                         OutlinedTextField(ccInput, { ccInput = it.filter(Char::isDigit) }, singleLine = true, label = { Text("CC (0-127)") })
                     }
-                }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Salvar") } },
+                }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Guardar") } },
                     dismissButton = { TextButton(onClick = { dialog = null; learnId = null }) { Text("Cancelar") } })
             }
             "midi_config" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI RACK · $activeProf", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
                 LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        KontaktModuleCard(title = "AUTO-CONEXÃO E PERFIL", badge = if (autoMidi) "AUTO ON" else "MANUAL", accent = Color(0xFF4FC3F7)) {
+                        KontaktModuleCard(title = "AUTO-LIGAÇÃO E PERFIL", badge = if (autoMidi) "AUTO ON" else "MANUAL", accent = Color(0xFF4FC3F7)) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFF0B0E14), RoundedCornerShape(7.dp))
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(Color(0xFF0B0E14))
                                     .clickable { autoMidi = !autoMidi; onSelectAudioDevice(audioId, bufferBursts, autoMidi, concurrent) }
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Conectar MIDI automaticamente", fontSize = 11.sp)
+                                Text("Ligar MIDI automaticamente", fontSize = 11.sp)
                                 Checkbox(autoMidi, { autoMidi = it; onSelectAudioDevice(audioId, bufferBursts, it, concurrent) })
                             }
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1567,14 +1656,15 @@ fun TmTimbresApp(
                     item {
                         KontaktModuleCard(title = "PORTAS MIDI", badge = lastMidiSignal, accent = Color(0xFF66BB6A)) {
                             if (midiDevices.isEmpty()) {
-                                Text("Nenhum teclado/controlador USB ou Bluetooth detectado.", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                                Text("Nenhum teclado/controlador USB ou Bluetooth detetado.", fontSize = 11.sp, color = Color(0xFF94A3B8))
                             } else {
                                 midiDevices.forEach { d ->
                                     val on = activeMidiIds.contains(d.id)
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
-                                            .background(if (on) Color(0xFF1A2822) else Color(0xFF0C1017), RoundedCornerShape(7.dp))
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (on) Color(0xFF1A2822) else Color(0xFF0C1017))
                                             .border(1.dp, if (on) Color(0xFF4CAF50) else Color(0xFF232B3A), RoundedCornerShape(7.dp))
                                             .clickable { onToggleMidiDevice(d, !on); if (!on) { switchProfile(d.name); saveAll() } }
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1599,7 +1689,7 @@ fun TmTimbresApp(
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome da cena") }, modifier = Modifier.weight(1f))
-                            Button(onClick = { if (newName.isNotBlank()) { scenes[newName.trim()] = layers.toList(); activeScene = newName.trim(); newName = ""; saveAll() } }) { Text("Salvar") }
+                            Button(onClick = { if (newName.isNotBlank()) { scenes[newName.trim()] = layers.toList(); activeScene = newName.trim(); newName = ""; saveAll() } }) { Text("Guardar") }
                         }
                     }
                     items(scenes.keys.toList().sorted()) { s ->
@@ -1615,7 +1705,7 @@ fun TmTimbresApp(
                             badge = "~${String.format("%.1f", latencyMs)} ms · ${bufferBursts}x",
                             accent = Color(0xFF66BB6A)
                         ) {
-                            Text("Ajuste o buffer conforme a placa USB ou estabilidade do aparelho:", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                            Text("Ajuste o buffer conforme a placa USB ou estabilidade do dispositivo:", fontSize = 11.sp, color = Color(0xFFCBD5E1))
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(1 to "1x Ultra (Palco)", 2 to "2x Padrão", 4 to "4x Estável").forEach { (b, lbl) ->
                                     FilterChip(
@@ -1656,13 +1746,14 @@ fun TmTimbresApp(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFF0B0E14), RoundedCornerShape(7.dp))
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(Color(0xFF0B0E14))
                                     .clickable { concurrent = !concurrent; onSelectAudioDevice(audioId, bufferBursts, autoMidi, concurrent) }
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Tocar junto com outros apps", fontSize = 11.sp)
+                                Text("Tocar em simultâneo com outras apps", fontSize = 11.sp)
                                 Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, bufferBursts, autoMidi, it) })
                             }
                         }
@@ -1674,7 +1765,8 @@ fun TmTimbresApp(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .background(if (sel) Color(0xFF1A2536) else Color(0xFF0B0E14), RoundedCornerShape(7.dp))
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(if (sel) Color(0xFF1A2536) else Color(0xFF0B0E14))
                                         .border(1.dp, if (sel || d.isUsbPlate) Color(0xFF4FC3F7) else Color(0xFF222A38), RoundedCornerShape(7.dp))
                                         .clickable {
                                             audioId = d.id
@@ -1698,7 +1790,7 @@ fun TmTimbresApp(
                                     )
                                 }
                             }
-                            OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) { Text("Detectar Placa USB / Atualizar", fontSize = 11.sp) }
+                            OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) { Text("Detetar Placa USB / Atualizar", fontSize = 11.sp) }
                         }
                     }
                 }
@@ -1715,7 +1807,7 @@ fun TmTimbresApp(
                                 if (b.scenes.isNotEmpty()) { scenes.clear(); scenes.putAll(b.scenes); applyScene(b.activeScene.ifBlank { scenes.keys.first() }) }
                                 saveAll(); dialog = null
                             }
-                        }, Modifier.weight(1f)) { Text("Restaurar", fontSize = 11.sp) }
+                        }, Modifier.weight(1f)) { Text("Repor", fontSize = 11.sp) }
                     }
                 }
             }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
@@ -1723,7 +1815,7 @@ fun TmTimbresApp(
                 OutlinedTextField(chords, { chords = it }, Modifier.fillMaxWidth().height(180.dp))
             }, confirmButton = { TextButton(onClick = { onSaveChords(chords); dialog = null }) { Text("Guardar") } })
             "web" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Pesquisar", fontWeight = FontWeight.Bold) }, text = {
-                OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") })
+                OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou tema") })
             }, confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { webUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"; studyTab = 0; tab = 2; dialog = null }) { Text("Web") }
