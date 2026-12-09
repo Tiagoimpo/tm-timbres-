@@ -4,10 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.tmtimbres.app.model.BackupBundle
 import com.tmtimbres.app.model.LayerUiState
+import com.tmtimbres.app.model.SavedSfItem
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 class PrefsRepository(context: Context) {
 
+    private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -61,6 +65,89 @@ class PrefsRepository(context: Context) {
 
     fun setOrientation(mode: String) {
         prefs.edit().putString(KEY_ORIENTATION, mode).apply()
+    }
+
+    fun getSavedSoundFonts(): List<SavedSfItem> {
+        val raw = prefs.getString(KEY_SAVED_SF, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name", "").trim()
+                    val path = obj.optString("path", "").trim()
+                    val category = obj.optString("category", "OUTROS").trim().ifBlank { "OUTROS" }
+                    if (name.isNotEmpty() && path.isNotEmpty()) {
+                        add(SavedSfItem(name = name, path = path, category = category))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSavedSoundFonts(items: List<SavedSfItem>) {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("name", item.name)
+                    put("path", item.path)
+                    put("category", item.category)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_SAVED_SF, arr.toString()).apply()
+    }
+
+    fun getPresetCache(): Map<String, List<String>> {
+        val raw = prefs.getString(KEY_PRESET_CACHE, null) ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val out = mutableMapOf<String, List<String>>()
+            root.keys().forEach { key ->
+                val arr = root.optJSONArray(key) ?: return@forEach
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optString(i, "").trim()
+                        if (p.isNotEmpty()) add(p)
+                    }
+                }
+                if (key.isNotBlank()) out[key] = list
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    fun savePresetCache(cache: Map<String, List<String>>) {
+        val root = JSONObject()
+        cache.forEach { (key, presets) ->
+            root.put(key, JSONArray(presets))
+        }
+        prefs.edit().putString(KEY_PRESET_CACHE, root.toString()).apply()
+    }
+
+    fun getSoundFontsWithFactory(
+        extractPresetsFromFile: (File) -> List<String> = { emptyList() }
+    ): List<SavedSfItem> {
+        val factoryCatalog = FactorySoundFonts.installAndLoadCatalog(
+            context = appContext,
+            extractPresetsFromFile = extractPresetsFromFile
+        )
+        val existing = getSavedSoundFonts()
+        val merged = LinkedHashMap<String, SavedSfItem>()
+        factoryCatalog.items.forEach { merged[it.path] = it }
+        existing.forEach { merged[it.path] = it }
+        return merged.values.toList()
+    }
+
+    fun getPresetCacheWithFactory(
+        extractPresetsFromFile: (File) -> List<String> = { emptyList() }
+    ): Map<String, List<String>> {
+        val factoryCatalog = FactorySoundFonts.installAndLoadCatalog(
+            context = appContext,
+            extractPresetsFromFile = extractPresetsFromFile
+        )
+        return factoryCatalog.presetsByPath + getPresetCache()
     }
 
     fun getLegacyMidiMap(): MutableMap<String, String> =
@@ -234,5 +321,7 @@ class PrefsRepository(context: Context) {
         private const val KEY_CONCURRENT_AUDIO = "concurrent_audio_mode"
         private const val KEY_AI_KEY = "gemini_api_key_v1"
         private const val KEY_ORIENTATION = "screen_orientation_mode"
+        private const val KEY_SAVED_SF = "saved_soundfonts_v1"
+        private const val KEY_PRESET_CACHE = "preset_cache_v1"
     }
 }
