@@ -2,8 +2,8 @@ package com.tmtimbres.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.tmtimbres.app.BackupBundle
-import com.tmtimbres.app.LayerUiState
+import com.tmtimbres.app.model.BackupBundle
+import com.tmtimbres.app.model.LayerUiState
 import org.json.JSONObject
 
 class PrefsRepository(context: Context) {
@@ -11,60 +11,64 @@ class PrefsRepository(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    companion object {
-        private const val PREFS_NAME = "tm_timbres_prefs"
-        private const val K_CHORDS = "chords_notepad_text"
-        private const val K_LAYERS = "layers_state_v3"
-        private const val K_VOL = "master_volume_01"
-        private const val K_OCT = "base_octave"
-        private const val K_MIDI_MAP = "midi_control_map_v1"
-        private const val K_PROFILES = "midi_controller_profiles_v1"
-        private const val K_ACTIVE_PROF = "active_midi_profile_name_v1"
-        private const val K_SCENES = "sound_scene_presets_v1"
-        private const val K_ACTIVE_SCENE = "active_sound_scene_v1"
-        private const val K_AUDIO_ID = "selected_audio_device_id"
-        private const val K_BUFFER_BURSTS = "audio_buffer_bursts_v1"
-        private const val K_AUTO_MIDI = "auto_connect_midi_v1"
-        private const val K_CONCURRENT = "concurrent_audio_mode"
-        private const val K_AI_KEY = "gemini_api_key_v1"
-        private const val K_ORIENT = "screen_orientation_mode"
+    fun getChordsText(): String =
+        prefs.getString(KEY_CHORDS, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: ""
+
+    fun saveChordsText(text: String) {
+        prefs.edit().putString(KEY_CHORDS, text).apply()
     }
 
-    fun getOrientation(): String = prefs.getString(K_ORIENT, "auto") ?: "auto"
-    fun setOrientation(mode: String) = prefs.edit().putString(K_ORIENT, mode).apply()
+    fun getMasterVolume(): Float =
+        prefs.getFloat(KEY_MASTER_VOL, 0.85f).coerceIn(0f, 1f)
 
-    fun isConcurrentAudio(): Boolean = prefs.getBoolean(K_CONCURRENT, true)
-    fun getBufferBursts(): Int = prefs.getInt(K_BUFFER_BURSTS, 2).coerceIn(1, 6)
-    fun isAutoConnectMidi(): Boolean = prefs.getBoolean(K_AUTO_MIDI, true)
-    fun getSelectedAudioId(): Int = prefs.getInt(K_AUDIO_ID, -1)
+    fun saveMasterVolume(vol: Float) {
+        prefs.edit().putFloat(KEY_MASTER_VOL, vol.coerceIn(0f, 1f)).apply()
+    }
+
+    fun getBaseOctave(): Int =
+        prefs.getInt(KEY_BASE_OCTAVE, 3).coerceIn(1, 6)
+
+    fun getSelectedAudioId(): Int =
+        prefs.getInt(KEY_AUDIO_ID, -1)
+
+    fun getBufferBursts(): Int =
+        prefs.getInt(KEY_BUFFER_BURSTS, 2).coerceIn(1, 6)
+
+    fun isAutoConnectMidi(): Boolean =
+        prefs.getBoolean(KEY_AUTO_MIDI, true)
+
+    fun isConcurrentAudio(): Boolean =
+        prefs.getBoolean(KEY_CONCURRENT_AUDIO, true)
 
     fun saveAudioSettings(deviceId: Int, bursts: Int, autoMidi: Boolean, concurrent: Boolean) {
         prefs.edit()
-            .putInt(K_AUDIO_ID, deviceId)
-            .putInt(K_BUFFER_BURSTS, bursts.coerceIn(1, 6))
-            .putBoolean(K_AUTO_MIDI, autoMidi)
-            .putBoolean(K_CONCURRENT, concurrent)
+            .putInt(KEY_AUDIO_ID, deviceId)
+            .putInt(KEY_BUFFER_BURSTS, bursts.coerceIn(1, 6))
+            .putBoolean(KEY_AUTO_MIDI, autoMidi)
+            .putBoolean(KEY_CONCURRENT_AUDIO, concurrent)
             .apply()
     }
 
-    fun getMasterVolume(): Float = prefs.getFloat(K_VOL, 0.85f).coerceIn(0f, 1f)
-    fun saveMasterVolume(vol: Float) = prefs.edit().putFloat(K_VOL, vol.coerceIn(0f, 1f)).apply()
+    fun getGeminiApiKey(): String =
+        prefs.getString(KEY_AI_KEY, "") ?: ""
 
-    fun getBaseOctave(): Int = prefs.getInt(K_OCT, 3).coerceIn(1, 6)
-    fun getChordsText(): String =
-        prefs.getString(K_CHORDS, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: ""
-    fun saveChordsText(text: String) = prefs.edit().putString(K_CHORDS, text).apply()
+    fun saveGeminiApiKey(key: String) {
+        prefs.edit().putString(KEY_AI_KEY, key.trim()).apply()
+    }
 
-    fun getGeminiApiKey(): String = prefs.getString(K_AI_KEY, "") ?: ""
-    fun saveGeminiApiKey(key: String) = prefs.edit().putString(K_AI_KEY, key.trim()).apply()
+    fun getOrientation(): String =
+        prefs.getString(KEY_ORIENTATION, "auto") ?: "auto"
 
-    fun getLayers(): List<LayerUiState> = deserializeLayers(prefs.getString(K_LAYERS, null))
+    fun setOrientation(mode: String) {
+        prefs.edit().putString(KEY_ORIENTATION, mode).apply()
+    }
 
-    fun getLegacyMidiMap(): MutableMap<String, String> = parseMap(prefs.getString(K_MIDI_MAP, null))
+    fun getLegacyMidiMap(): MutableMap<String, String> =
+        parseMap(prefs.getString(KEY_MIDI_MAP, null))
 
     fun getProfiles(fallback: Map<String, String>): MutableMap<String, MutableMap<String, String>> {
         val out = mutableMapOf<String, MutableMap<String, String>>()
-        prefs.getString(K_PROFILES, null)?.let { raw ->
+        prefs.getString(KEY_PROFILES, null)?.let { raw ->
             runCatching {
                 val obj = JSONObject(raw)
                 obj.keys().forEach { k ->
@@ -77,13 +81,13 @@ class PrefsRepository(context: Context) {
     }
 
     fun getActiveProfileName(profiles: Map<String, *>): String =
-        prefs.getString(K_ACTIVE_PROF, null)?.trim()?.takeIf { it.isNotBlank() }
-            ?: profiles.keys.firstOrNull()
+        prefs.getString(KEY_ACTIVE_PROFILE, null)?.trim()?.takeIf { it.isNotBlank() }
+            ?: profiles.keys.firstOrNull()?.toString()
             ?: "Controlador Padrão"
 
     fun getScenes(defaultLayers: List<LayerUiState>): MutableMap<String, List<LayerUiState>> {
         val out = mutableMapOf<String, List<LayerUiState>>()
-        prefs.getString(K_SCENES, null)?.let { raw ->
+        prefs.getString(KEY_SCENES, null)?.let { raw ->
             runCatching {
                 val obj = JSONObject(raw)
                 obj.keys().forEach { k ->
@@ -95,7 +99,11 @@ class PrefsRepository(context: Context) {
         return out
     }
 
-    fun getActiveSceneName(): String = prefs.getString(K_ACTIVE_SCENE, "Cena Padrão") ?: "Cena Padrão"
+    fun getActiveSceneName(): String =
+        prefs.getString(KEY_ACTIVE_SCENE, "Cena Padrão") ?: "Cena Padrão"
+
+    fun getLayers(): List<LayerUiState> =
+        deserializeLayers(prefs.getString(KEY_LAYERS, null))
 
     fun saveAll(
         layers: List<LayerUiState>,
@@ -107,18 +115,14 @@ class PrefsRepository(context: Context) {
         scenes: Map<String, List<LayerUiState>>,
         activeScene: String
     ) {
-        val profObj = JSONObject().apply { profiles.forEach { (k, v) -> put(k, serializeMap(v)) } }
-        val scnObj = JSONObject().apply { scenes.forEach { (k, v) -> put(k, serializeLayers(v)) } }
         prefs.edit()
-            .putString(K_LAYERS, serializeLayers(layers))
-            .putString(K_MIDI_MAP, serializeMap(midiMap))
-            .putFloat(K_VOL, masterVol)
-            .putInt(K_OCT, baseOctave)
-            .putString(K_PROFILES, profObj.toString())
-            .putString(K_ACTIVE_PROF, activeProfile)
-            .putString(K_SCENES, scnObj.toString())
-            .putString(K_ACTIVE_SCENE, activeScene)
+            .putString(KEY_LAYERS, serializeLayers(layers))
+            .putString(KEY_MIDI_MAP, serializeMap(midiMap))
+            .putFloat(KEY_MASTER_VOL, masterVol.coerceIn(0f, 1f))
+            .putInt(KEY_BASE_OCTAVE, baseOctave.coerceIn(1, 6))
             .apply()
+        saveProfiles(profiles, activeProfile)
+        saveScenes(scenes, activeScene)
     }
 
     fun buildBackup(
@@ -146,7 +150,12 @@ class PrefsRepository(context: Context) {
                 o.keys().forEach { k -> if (k.isNotBlank()) put(k.trim(), deserializeLayers(o.optString(k, ""))) }
             }
         }
-        BackupBundle(profs, scns, root.optString("activeProfile", ""), root.optString("activeScene", ""))
+        BackupBundle(
+            profiles = profs,
+            scenes = scns,
+            activeProfile = root.optString("activeProfile", ""),
+            activeScene = root.optString("activeScene", "")
+        )
     }.getOrNull()
 
     private fun parseMap(raw: String?): MutableMap<String, String> =
@@ -158,14 +167,24 @@ class PrefsRepository(context: Context) {
     private fun serializeMap(map: Map<String, String>): String =
         map.entries.joinToString(";") { "${it.key}=${it.value}" }
 
+    private fun saveProfiles(profs: Map<String, Map<String, String>>, active: String) {
+        val obj = JSONObject().apply { profs.forEach { (k, v) -> put(k, serializeMap(v)) } }
+        prefs.edit().putString(KEY_PROFILES, obj.toString()).putString(KEY_ACTIVE_PROFILE, active).apply()
+    }
+
     private fun serializeLayers(list: List<LayerUiState>): String =
         list.joinToString("|") { l ->
             listOf(
-                l.index, if (l.enabled) 1 else 0,
+                l.index,
+                if (l.enabled) 1 else 0,
                 l.sfPath.replace("|", "").replace("~~", ""),
                 l.sfLabel.replace("|", "").replace("~~", ""),
-                l.presetIndex, l.presetName.replace("|", "").replace("~~", ""),
-                l.minKey, l.maxKey, l.octaveOffset, l.volume01
+                l.presetIndex,
+                l.presetName.replace("|", "").replace("~~", ""),
+                l.minKey,
+                l.maxKey,
+                l.octaveOffset,
+                l.volume01
             ).joinToString("~~")
         }
 
@@ -191,5 +210,29 @@ class PrefsRepository(context: Context) {
             }
         }
         return base
+    }
+
+    private fun saveScenes(scenes: Map<String, List<LayerUiState>>, active: String) {
+        val obj = JSONObject().apply { scenes.forEach { (k, v) -> put(k, serializeLayers(v)) } }
+        prefs.edit().putString(KEY_SCENES, obj.toString()).putString(KEY_ACTIVE_SCENE, active).apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "tm_timbres_prefs"
+        private const val KEY_CHORDS = "chords_notepad_text"
+        private const val KEY_LAYERS = "layers_state_v3"
+        private const val KEY_MASTER_VOL = "master_volume_01"
+        private const val KEY_BASE_OCTAVE = "base_octave"
+        private const val KEY_MIDI_MAP = "midi_control_map_v1"
+        private const val KEY_PROFILES = "midi_controller_profiles_v1"
+        private const val KEY_ACTIVE_PROFILE = "active_midi_profile_name_v1"
+        private const val KEY_SCENES = "sound_scene_presets_v1"
+        private const val KEY_ACTIVE_SCENE = "active_sound_scene_v1"
+        private const val KEY_AUDIO_ID = "selected_audio_device_id"
+        private const val KEY_BUFFER_BURSTS = "audio_buffer_bursts_v1"
+        private const val KEY_AUTO_MIDI = "auto_connect_midi_v1"
+        private const val KEY_CONCURRENT_AUDIO = "concurrent_audio_mode"
+        private const val KEY_AI_KEY = "gemini_api_key_v1"
+        private const val KEY_ORIENTATION = "screen_orientation_mode"
     }
 }
