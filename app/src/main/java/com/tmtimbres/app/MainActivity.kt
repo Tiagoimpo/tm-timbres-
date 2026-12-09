@@ -3279,36 +3279,71 @@ fun TmTimbresApp(
                 )
             }
 
-            "backup" -> AlertDialog(
-                onDismissRequest = { dialog = null },
-                containerColor = Color(0xFF10141C),
-                title = { Text("Backup JSON", fontWeight = FontWeight.Bold) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(backupText, { backupText = it }, Modifier.fillMaxWidth().height(150.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilledTonalButton(onClick = { onCopyClipboard("TM Backup", backupText) }, Modifier.weight(1f)) { Text("Copiar", fontSize = 11.sp) }
-                            FilledTonalButton(onClick = { onPasteClipboard().takeIf { it.isNotBlank() }?.let { backupText = it } }, Modifier.weight(1f)) { Text("Colar", fontSize = 11.sp) }
-                            Button(onClick = {
-                                onImportBackupJson(backupText)?.let { b ->
-                                    if (b.profiles.isNotEmpty()) {
-                                        profiles.clear()
-                                        b.profiles.forEach { (k, v) -> profiles[k] = v.toMutableMap() }
-                                        switchProfile(b.activeProfile.ifBlank { profiles.keys.first() })
-                                    }
-                                    if (b.scenes.isNotEmpty()) {
-                                        scenes.clear()
-                                        scenes.putAll(b.scenes)
-                                        applyScene(b.activeScene.ifBlank { scenes.keys.first() })
-                                    }
-                                    saveAll(); dialog = null
-                                }
-                            }, Modifier.weight(1f)) { Text("Restaurar", fontSize = 11.sp) }
+            "backup" -> {
+                val currentBackupText = backupText
+                AlertDialog(
+                    onDismissRequest = { dialog = null },
+                    containerColor = Color(0xFF10141C),
+                    title = { Text("Backup JSON", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = currentBackupText,
+                                onValueChange = { updated -> backupText = updated },
+                                modifier = Modifier.fillMaxWidth().height(150.dp)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilledTonalButton(
+                                    onClick = { onCopyClipboard("TM Backup", backupText) },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Copiar", fontSize = 11.sp) }
+
+                                FilledTonalButton(
+                                    onClick = {
+                                        val pasted = onPasteClipboard()
+                                        if (pasted.isNotBlank()) backupText = pasted
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Colar", fontSize = 11.sp) }
+
+                                Button(
+                                    onClick = {
+                                        val imported = onImportBackupJson(backupText)
+                                        if (imported != null) {
+                                            if (imported.profiles.isNotEmpty()) {
+                                                profiles.clear()
+                                                for (entry in imported.profiles.entries) {
+                                                    profiles[entry.key] = entry.value.toMutableMap()
+                                                }
+                                                val targetProf = imported.activeProfile.ifBlank {
+                                                    profiles.keys.firstOrNull() ?: "Controlador Padrão"
+                                                }
+                                                switchProfile(targetProf)
+                                            }
+                                            if (imported.scenes.isNotEmpty()) {
+                                                scenes.clear()
+                                                for (scEntry in imported.scenes.entries) {
+                                                    scenes[scEntry.key] = scEntry.value
+                                                }
+                                                val targetScene = imported.activeScene.ifBlank {
+                                                    scenes.keys.firstOrNull() ?: "Cena Padrão"
+                                                }
+                                                applyScene(targetScene)
+                                            }
+                                            saveAll()
+                                            dialog = null
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Restaurar", fontSize = 11.sp) }
+                            }
                         }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { dialog = null }) { Text("Fechar") }
                     }
-                },
-                confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } }
-            )
+                )
+            }
         }
     }
 }
