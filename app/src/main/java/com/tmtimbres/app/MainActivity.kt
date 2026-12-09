@@ -27,6 +27,9 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -113,9 +116,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.tmtimbres.app.audio.DawWavExporter
 import com.tmtimbres.app.data.PrefsRepository
 import com.tmtimbres.app.model.AiChatMessage
@@ -427,9 +427,16 @@ class MainActivity : ComponentActivity() {
         nativeSetAudioOutputConfig(if (devId > 0) devId else 0, bursts.coerceIn(1, 6))
     }
 
-    private fun listSavedSfs(): List<SavedSfItem> = CATEGORIES.flatMap { cat ->
-        File(filesDir, "soundfonts/$cat").listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase() }
-            ?.map { SavedSfItem(cat, it.name, it.absolutePath) } ?: emptyList()
+    private fun listSavedSfs(): List<SavedSfItem> {
+        val diskItems = CATEGORIES.flatMap { cat ->
+            File(filesDir, "soundfonts/$cat").listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase() }
+                ?.map { SavedSfItem(cat, it.name, it.absolutePath) } ?: emptyList()
+        }
+        val factoryAndSaved = prefsRepo.getSoundFontsWithFactory()
+        val merged = LinkedHashMap<String, SavedSfItem>()
+        factoryAndSaved.forEach { merged[it.path] = it }
+        diskItems.forEach { merged[it.path] = it }
+        return merged.values.toList()
     }
 
     private fun readPresets(layerIdx: Int): List<String> =
@@ -438,12 +445,25 @@ class MainActivity : ComponentActivity() {
         }
 
     private fun loadSfPath(layerIdx: Int, path: String, label: String, onResult: (LayerSfLoadResult) -> Unit) {
+        val factoryPresets = prefsRepo.getPresetCacheWithFactory()[path]
+        if (!factoryPresets.isNullOrEmpty() && !File(path).exists()) {
+            onResult(LayerSfLoadResult(true, path, label, factoryPresets))
+            return
+        }
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (!nativeLoadLayerSoundFont(layerIdx, path)) LayerSfLoadResult(false, path, label, emptyList())
-                    else LayerSfLoadResult(true, path, label, readPresets(layerIdx))
-                }.getOrElse { LayerSfLoadResult(false, path, label, emptyList()) }
+                    if (!nativeLoadLayerSoundFont(layerIdx, path)) {
+                        if (!factoryPresets.isNullOrEmpty()) LayerSfLoadResult(true, path, label, factoryPresets)
+                        else LayerSfLoadResult(false, path, label, emptyList())
+                    } else {
+                        val real = readPresets(layerIdx)
+                        LayerSfLoadResult(true, path, label, real.ifEmpty { factoryPresets.orEmpty() })
+                    }
+                }.getOrElse {
+                    if (!factoryPresets.isNullOrEmpty()) LayerSfLoadResult(true, path, label, factoryPresets)
+                    else LayerSfLoadResult(false, path, label, emptyList())
+                }
             }
             onResult(res)
         }
@@ -468,7 +488,13 @@ class MainActivity : ComponentActivity() {
                     contentResolver.openInputStream(uri)?.use { inp -> FileOutputStream(out).use { inp.copyTo(it) } }
                         ?: return@withContext LayerSfLoadResult(false, "", name, emptyList())
                     if (!nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) LayerSfLoadResult(false, out.absolutePath, name, emptyList())
-                    else LayerSfLoadResult(true, out.absolutePath, "$cat/$name", readPresets(layerIdx))
+                    else {
+                        val presets = readPresets(layerIdx)
+                        val updatedSf = (prefsRepo.getSavedSoundFonts() + SavedSfItem(cat, name, out.absolutePath)).distinctBy { it.path }
+                        prefsRepo.saveSavedSoundFonts(updatedSf)
+                        prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (out.absolutePath to presets))
+                        LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
+                    }
                 }.getOrElse { LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList()) }
             }
             onResult(res)
@@ -791,7 +817,7 @@ fun TmTimbresApp(
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
-    var webZoom by rememberSaveable { mutableIntStateOf(78) }
+    var webZoom by rememberSaveable { mutableIntStateOf(85) }
     var desktopMode by rememberSaveable { mutableStateOf(false) }
 
     var configSection by rememberSaveable { mutableStateOf("audio") }
@@ -1982,13 +2008,13 @@ fun TmTimbresApp(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("PADS INDEPENDENTES", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
+                            Text("DRUM PADS", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
                             OutlinedButton(
                                 onClick = { openSfSelectorFor(padSlotIndex) },
                                 modifier = Modifier.height(28.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
-                                Text(padLayer.presetName.ifBlank { "Escolher Pad" }, fontSize = 10.sp, maxLines = 1)
+                                Text(padLayer.presetName.ifBlank { "Timbre Pad" }, fontSize = 10.sp, maxLines = 1)
                             }
                             Button(
                                 onClick = { setSust(!sustain) },
@@ -2019,7 +2045,7 @@ fun TmTimbresApp(
                         }
 
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
+                            columns = GridCells.Adaptive(minSize = 135.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
@@ -2031,7 +2057,7 @@ fun TmTimbresApp(
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(78.dp)
+                                        .height(84.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(
                                             if (isPlaying) Brush.verticalGradient(listOf(pad.accent.copy(alpha = 0.45f), Color(0xFF1A2230)))
@@ -2065,7 +2091,7 @@ fun TmTimbresApp(
                                     Box(
                                         Modifier
                                             .align(Alignment.TopEnd)
-                                            .size(9.dp)
+                                            .size(10.dp)
                                             .clip(CircleShape)
                                             .background(if (isPlaying) pad.accent else Color(0xFF334155))
                                     )
@@ -2265,7 +2291,7 @@ fun TmTimbresApp(
                             .background(Color(0xFF0E131C))
                             .border(1.dp, Color(0xFF252E3D), RoundedCornerShape(12.dp))
                             .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             Modifier
@@ -2305,23 +2331,6 @@ fun TmTimbresApp(
 
                         when (studyTab) {
                             0 -> {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        ytQuery,
-                                        { ytQuery = it },
-                                        singleLine = true,
-                                        label = { Text("Buscar no YouTube") },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Button(onClick = {
-                                        ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/"
-                                        else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.trim())}"
-                                    }) { Text("Buscar") }
-                                    OutlinedButton(onClick = {
-                                        ytQuery = ""
-                                        ytUrl = "https://m.youtube.com/"
-                                    }) { Text("Início") }
-                                }
                                 TunedWebView(
                                     url = ytUrl,
                                     zoomPercent = webZoom,
@@ -2361,19 +2370,6 @@ fun TmTimbresApp(
                             }
 
                             2 -> {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        webQuery,
-                                        { webQuery = it },
-                                        singleLine = true,
-                                        label = { Text("Pesquisar na Internet") },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Button(onClick = {
-                                        searchUrl = if (webQuery.isBlank()) "https://www.google.com/"
-                                        else "https://www.google.com/search?q=${Uri.encode(webQuery.trim())}"
-                                    }) { Text("Pesquisar") }
-                                }
                                 TunedWebView(
                                     url = searchUrl,
                                     zoomPercent = webZoom,
