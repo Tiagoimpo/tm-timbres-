@@ -283,6 +283,7 @@ class MainActivity : ComponentActivity() {
     private val micBufferOut = ByteArrayOutputStream()
 
     @Volatile private var sustainDownState = false
+    @Volatile private var invertSustainPolarity = false
     private val heldNotes = mutableSetOf<Int>()
     private val sustainedNotes = mutableSetOf<Int>()
 
@@ -333,9 +334,11 @@ class MainActivity : ComponentActivity() {
     }
 
     fun safeSetSustain(down: Boolean) {
-        sustainDownState = down
-        nativeSetSustain(down)
-        if (!down) {
+        val effectiveDown = if (invertSustainPolarity) !down else down
+        if (sustainDownState == effectiveDown) return
+        sustainDownState = effectiveDown
+        nativeSetSustain(effectiveDown)
+        if (!effectiveDown) {
             val toRelease: List<Int>
             synchronized(heldNotes) {
                 toRelease = sustainedNotes.filter { !heldNotes.contains(it) }
@@ -346,12 +349,15 @@ class MainActivity : ComponentActivity() {
     }
 
     fun safeAllNotesOff() {
+        val allToRelease: List<Int>
         synchronized(heldNotes) {
             sustainDownState = false
+            allToRelease = (heldNotes + sustainedNotes).distinct()
             heldNotes.clear()
             sustainedNotes.clear()
         }
         nativeSetSustain(false)
+        allToRelease.forEach { nativeNoteOff(it) }
         nativeAllNotesOff()
     }
 
@@ -1125,15 +1131,20 @@ class MainActivity : ComponentActivity() {
                     if (i + 2 < end) {
                         val cc = msg[i + 1].toInt() and 0x7F
                         val v7 = msg[i + 2].toInt() and 0x7F
-                        if (cc == 64 || cc == 66) {
-                            val down = v7 >= 64
-                            safeSetSustain(down)
-                            mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
-                        } else if (cc == 120 || cc == 123) {
-                            safeAllNotesOff()
-                            mainHandler.post { onMidiCode?.invoke("PANIC", 0) }
-                        } else {
-                            mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
+                        when (cc) {
+                            64, 66 -> {
+                                val rawDown = v7 >= 64
+                                val effectiveDown = if (invertSustainPolarity) !rawDown else rawDown
+                                safeSetSustain(rawDown)
+                                mainHandler.post { onMidiCode?.invoke("CC:$cc", if (effectiveDown) 127 else 0) }
+                            }
+                            120, 123 -> {
+                                safeAllNotesOff()
+                                mainHandler.post { onMidiCode?.invoke("PANIC", 0) }
+                            }
+                            else -> {
+                                mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
+                            }
                         }
                     }
                     i += 3
