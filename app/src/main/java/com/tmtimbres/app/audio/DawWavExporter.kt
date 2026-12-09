@@ -1,0 +1,257 @@
+package com.tmtimbres.app.audio
+
+import android.Manifest
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
+import com.tmtimbres.app.DawTrackState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.pow
+import kotlin.math.sin
+
+class DawWavExporter(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val onRequestMicPermission: () -> Unit
+) {
+    private var audioRecord: AudioRecord? = null
+    @Volatile private var recordingMic = false
+    private val micBufferOut = ByteArrayOutputStream()
+
+    fun startMicCapture() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            onRequestMicPermission()
+            return
+        }
+        stopMicCapture()
+        val sampleRate = 44100
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(2048)
+
+        runCatching {
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf * 2
+            )
+            if (rec.state == AudioRecord.STATE_INITIALIZED) {
+                micBufferOut.reset()
+                recordingMic = true
+                audioRecord = rec
+                rec.startRecording()
+                Thread {
+                    val buf = ByteArray(minBuf)
+                    while (recordingMic) {
+                        val read = rec.read(buf, 0, buf.size)
+                        if (read > 0) {
+                            synchronized(micBufferOut) {
+                                micBufferOut.write(buf, 0, read)
+                            }
+                        }
+                    }
+                }.start()
+            } else {
+                rec.release()
+            }
+        }
+    }
+
+    fun stopMicCapture(): ByteArray {
+        recordingMic = false
+        runCatching {
+            audioRecord?.stop()
+            audioRecord?.release()
+        }
+        audioRecord = null
+        synchronized(micBufferOut) {
+            val out = micBufferOut.toByteArray()
+            micBufferOut.reset()
+            return out
+        }
+    }
+
+    fun renderAndExportWav(
+        projectName: String,
+        tracks: List<DawTrackState>,
+        onDone: (String?) -> Unit
+    ) {
+        scope.launch {
+            val exportedLabel = withContext(Dispatchers.IO) {
+                runCatching {
+                    val sampleRate = 44100
+                    val maxMidiMs = tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }
+                        .flatMap { it.events }
+                        .maxOfOrNull { it.timeMs } ?: 0L
+                    val micSamples = tracks.filter { !it.muted && it.sourceType == "VOZ / MIC" }
+                        .maxOfOrNull { it.pcmBytes.size / 2 } ?: 0
+                    val totalMs = maxOf(maxMidiMs + 1200L, (micSamples * 1000L) / sampleRate, 2000L)
+                    val totalSamples = ((totalMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
+                    val mixBuffer = DoubleArray(totalSamples)
+
+                    tracks.filter { !it.muted && it.sourceType == "VOZ / MIC" && it.pcmBytes.size >= 2 }.forEach { tr ->
+                        val bb = ByteBuffer.wrap(tr.pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+                        var i = 0
+                        while (bb.remaining() >= 2 && i < totalSamples) {
+                            val s = bb.short / 32768.0
+                            mixBuffer[i] += s * 0.85
+                            i++
+                        }
+                    }
+
+                    tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.forEach { tr ->
+                        val activeMap = mutableMapOf<Int, Pair<Long, Float>>()
+                        tr.events.sortedBy { it.timeMs }.forEach { ev ->
+                            if (ev.isNoteOn) {
+                                activeMap[ev.key] = ev.timeMs to ev.velocity
+                            } else {
+                                val startPair = activeMap.remove(ev.key)
+                                if (startPair != null) {
+                                    addSynthNoteToMix(
+                                        mixBuffer = mixBuffer,
+                                        sampleRate = sampleRate,
+                                        midiNote = ev.key,
+                                        velocity = startPair.second,
+                                        startMs = startPair.first,
+                                        endMs = ev.timeMs.coerceAtLeast(startPair.first + 90L)
+                                    )
+                                }
+                            }
+                        }
+                        activeMap.forEach { (key, startPair) ->
+                            addSynthNoteToMix(
+                                mixBuffer = mixBuffer,
+                                sampleRate = sampleRate,
+                                midiNote = key,
+                                velocity = startPair.second,
+                                startMs = startPair.first,
+                                endMs = (startPair.first + 450L).coerceAtMost(totalMs)
+                            )
+                        }
+                    }
+
+                    val safeTitle = projectName.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "musica_tm" }
+                    val fileName = "${safeTitle}.wav"
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                            put(MediaStore.Downloads.MIME_TYPE, "audio/wav")
+                            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TMTimbres")
+                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        }
+                        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        if (uri != null) {
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                writePcm16WavToStream(out, mixBuffer, sampleRate)
+                            }
+                            values.clear()
+                            values.put(MediaStore.Downloads.IS_PENDING, 0)
+                            context.contentResolver.update(uri, values, null, null)
+                            return@runCatching "Downloads/TMTimbres/$fileName"
+                        }
+                    }
+
+                    val publicDir = runCatching {
+                        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TMTimbres").apply { mkdirs() }
+                    }.getOrNull()
+                    val targetDir = if (publicDir != null && publicDir.canWrite()) publicDir
+                    else File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "TMTimbres").apply { mkdirs() }
+
+                    val outFile = File(targetDir, fileName)
+                    FileOutputStream(outFile).use { fos ->
+                        writePcm16WavToStream(fos, mixBuffer, sampleRate)
+                    }
+                    outFile.absolutePath
+                }.getOrNull()
+            }
+            onDone(exportedLabel)
+        }
+    }
+
+    private fun addSynthNoteToMix(
+        mixBuffer: DoubleArray,
+        sampleRate: Int,
+        midiNote: Int,
+        velocity: Float,
+        startMs: Long,
+        endMs: Long
+    ) {
+        val startIdx = ((startMs * sampleRate) / 1000L).toInt().coerceIn(0, mixBuffer.size - 1)
+        val releaseTailSamples = (sampleRate * 0.25).toInt()
+        val endIdx = (((endMs * sampleRate) / 1000L).toInt() + releaseTailSamples).coerceIn(startIdx + 1, mixBuffer.size)
+        val noteOffIdx = ((endMs * sampleRate) / 1000L).toInt().coerceIn(startIdx + 1, endIdx)
+        val freq = 440.0 * 2.0.pow((midiNote - 69) / 12.0)
+        val amp = velocity.coerceIn(0.1f, 1.0f) * 0.24
+
+        for (i in startIdx until endIdx) {
+            val t = (i - startIdx).toDouble() / sampleRate
+            val env = if (i < noteOffIdx) {
+                val attack = ((i - startIdx) / (sampleRate * 0.015)).coerceIn(0.0, 1.0)
+                attack * (0.65 + 0.35 * exp(-t * 1.4))
+            } else {
+                val rem = (endIdx - i).toDouble() / releaseTailSamples.coerceAtLeast(1)
+                rem.coerceIn(0.0, 1.0) * 0.5
+            }
+            val wave = sin(2.0 * PI * freq * t) * 0.72 +
+                sin(2.0 * PI * freq * 2.0 * t) * 0.20 +
+                sin(2.0 * PI * freq * 3.0 * t) * 0.08
+            mixBuffer[i] += wave * amp * env
+        }
+    }
+
+    private fun writePcm16WavToStream(out: OutputStream, mixBuffer: DoubleArray, sampleRate: Int) {
+        val dataSize = mixBuffer.size * 2
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray(Charsets.US_ASCII))
+        header.putInt(36 + dataSize)
+        header.put("WAVE".toByteArray(Charsets.US_ASCII))
+        header.put("fmt ".toByteArray(Charsets.US_ASCII))
+        header.putInt(16)
+        header.putShort(1)
+        header.putShort(1)
+        header.putInt(sampleRate)
+        header.putInt(sampleRate * 2)
+        header.putShort(2)
+        header.putShort(16)
+        header.put("data".toByteArray(Charsets.US_ASCII))
+        header.putInt(dataSize)
+        out.write(header.array())
+
+        val chunk = ByteArray(8192)
+        val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
+        var idx = 0
+        while (idx < mixBuffer.size) {
+            bb.clear()
+            while (bb.remaining() >= 2 && idx < mixBuffer.size) {
+                val sample = mixBuffer[idx].coerceIn(-1.0, 1.0)
+                bb.putShort((sample * Short.MAX_VALUE).toInt().toShort())
+                idx++
+            }
+            out.write(chunk, 0, bb.position())
+        }
+        out.flush()
+    }
+}
