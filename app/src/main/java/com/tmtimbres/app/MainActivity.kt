@@ -43,6 +43,9 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -114,6 +117,8 @@ data class BackupBundle(
     val activeProfile: String,
     val activeScene: String
 )
+
+private data class PadPresetItem(val title: String, val notes: List<Int>, val accent: Color)
 
 enum class GospelRhythm(val title: String, val defaultBpm: Int) {
     ADORA_4_4("Adoração 4/4", 72),
@@ -662,7 +667,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private suspend fun askGemini(apiKey: String, prompt: String, chords: String): String = withContext(Dispatchers.IO) {
-    if (apiKey.isBlank()) return@withContext "Cole a sua chave da API Gemini para usar o assistente."
+    if (apiKey.isBlank()) return@withContext "Cole sua chave da API Gemini para usar o assistente."
     runCatching {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -835,6 +840,7 @@ fun TmTimbresApp(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 0 = Faders, 3 = Piano, 4 = YouTube, 5 = Internet, 6 = Pads, 1 = DAW, 2 = Estudo / IA
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
@@ -859,6 +865,11 @@ fun TmTimbresApp(
     val rhythmHandler = remember { Handler(Looper.getMainLooper()) }
 
     val layers = remember { mutableStateListOf<LayerUiState>().apply { addAll(initialLayers.take(12)) } }
+    // Começa com apenas 4 faders e permite ir adicionando (+) até 12
+    var visibleFaders by rememberSaveable { mutableIntStateOf(4) }
+    var activePadKey by remember { mutableStateOf<String?>(null) }
+    val activePadNotes = remember { mutableStateListOf<Int>() }
+
     val presetsCache = remember { mutableStateMapOf<Int, List<String>>() }
     var activeProf by remember { mutableStateOf(initialActiveProfileName) }
     val profiles = remember { mutableStateMapOf<String, MutableMap<String, String>>().apply { initialMidiProfiles.forEach { (k, v) -> put(k, v.toMutableMap()) } } }
@@ -919,6 +930,22 @@ fun TmTimbresApp(
         if (recording) {
             val t = (System.currentTimeMillis() - recStart).coerceAtLeast(0L)
             tracks.indices.filter { tracks[it].armed }.forEach { i -> tracks[i] = tracks[i].copy(events = tracks[i].events + RecordedEvent(t, false, k, 0f)) }
+        }
+    }
+
+    fun releaseActivePads() {
+        activePadNotes.toList().forEach { n -> onNoteOff(n) }
+        activePadNotes.clear()
+        activePadKey = null
+    }
+
+    fun triggerPad(pad: PadPresetItem, vel: Float = 0.72f) {
+        releaseActivePads()
+        activePadKey = pad.title
+        pad.notes.forEach { n ->
+            val clamped = n.coerceIn(0, 127)
+            activePadNotes.add(clamped)
+            onNoteOn(clamped, vel)
         }
     }
 
@@ -1034,7 +1061,7 @@ fun TmTimbresApp(
             "sustain_toggle" -> if (ccVal >= 64) setSust(!sustain)
             "gospel_toggle" -> if (ccVal >= 64) if (rhythmOn) stopRhythm() else startRhythm()
             "mute" -> if (ccVal >= 64) { muted = !muted; onMasterGain(if (muted) 0f else masterVol); if (muted) { stopRhythm(); onAllNotesOff() } }
-            "panic" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); stopDaw(); stopRhythm(); setSust(false); onAllNotesOff() }
+            "panic" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); releaseActivePads(); stopDaw(); stopRhythm(); setSust(false); onAllNotesOff() }
         }
     }
 
@@ -1087,7 +1114,15 @@ fun TmTimbresApp(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text("TM TIMBRES", color = Color(0xFFFFB300), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                listOf(0 to "Faders", 3 to "Piano", 1 to "DAW", 2 to "Estudo / IA").forEach { (i, lbl) ->
+                listOf(
+                    0 to "Faders",
+                    3 to "Piano",
+                    6 to "Pads",
+                    4 to "YouTube",
+                    5 to "Internet",
+                    1 to "DAW",
+                    2 to "Estudo / IA"
+                ).forEach { (i, lbl) ->
                     FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(lbl, fontSize = 11.sp) })
                 }
                 OutlinedButton(onClick = {
@@ -1149,7 +1184,7 @@ fun TmTimbresApp(
                         Color(0xFFFB7185)
                     )
                     val activeLayers = layers.filter { it.enabled && (it.presetName.isNotBlank() || it.sfPath.isNotBlank()) }
-                    val quickSlots = layers.filterIndexed { idx, l -> l.enabled || l.presetName.isNotBlank() || idx < 4 }
+                    val quickSlots = layers.take(visibleFaders.coerceIn(1, 12))
 
                     Column(
                         Modifier
@@ -1433,6 +1468,208 @@ fun TmTimbresApp(
                     }
                 }
 
+                // TELA EXCLUSIVA DO YOUTUBE
+                4 -> {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF121721))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("YOUTUBE", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFF5252))
+                            OutlinedTextField(
+                                ytQuery,
+                                { ytQuery = it },
+                                singleLine = true,
+                                label = { Text("Buscar no YouTube") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(onClick = {
+                                ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/"
+                                else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.trim())}"
+                            }) { Text("Buscar") }
+                            OutlinedButton(onClick = { ytQuery = ""; ytUrl = "https://m.youtube.com/" }) { Text("Início") }
+                        }
+                        AndroidView(
+                            factory = { context ->
+                                WebView(context).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    webViewClient = WebViewClient()
+                                    loadUrl(ytUrl)
+                                }
+                            },
+                            update = { wv -> if (wv.url != ytUrl) wv.loadUrl(ytUrl) },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    }
+                }
+
+                // TELA EXCLUSIVA DA INTERNET / WEB
+                5 -> {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF121721))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("INTERNET", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF38BDF8))
+                            OutlinedTextField(
+                                webUrl,
+                                { webUrl = it },
+                                singleLine = true,
+                                label = { Text("Site ou endereço") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(onClick = {
+                                val raw = webUrl.trim()
+                                webUrl = when {
+                                    raw.isBlank() -> "https://www.cifraclub.com.br/"
+                                    raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                                    else -> "https://$raw"
+                                }
+                            }) { Text("Ir") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { webUrl = "https://www.cifraclub.com.br/" }) { Text("Cifra Club", fontSize = 10.sp) }
+                            OutlinedButton(onClick = { webUrl = "https://www.google.com/" }) { Text("Google", fontSize = 10.sp) }
+                        }
+                        AndroidView(
+                            factory = { context ->
+                                WebView(context).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    webViewClient = WebViewClient()
+                                    loadUrl(webUrl)
+                                }
+                            },
+                            update = { wv -> if (wv.url != webUrl) wv.loadUrl(webUrl) },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    }
+                }
+
+                // TELA EXCLUSIVA DE PADS
+                6 -> {
+                    val padPresets = listOf(
+                        PadPresetItem("C Pad", listOf(36, 48, 55, 60, 64), Color(0xFFFFB300)),
+                        PadPresetItem("G Pad", listOf(43, 47, 50, 59, 62), Color(0xFF38BDF8)),
+                        PadPresetItem("Am Pad", listOf(45, 48, 52, 57, 64), Color(0xFF4CAF50)),
+                        PadPresetItem("F Pad", listOf(41, 45, 48, 53, 60), Color(0xFFF472B6)),
+                        PadPresetItem("Dm Pad", listOf(38, 41, 45, 50, 62), Color(0xFFA78BFA)),
+                        PadPresetItem("Em Pad", listOf(40, 43, 47, 52, 64), Color(0xFFFB7185)),
+                        PadPresetItem("Bb Pad", listOf(46, 50, 53, 58, 62), Color(0xFF26A69A)),
+                        PadPresetItem("Dsus2 Pad", listOf(38, 45, 50, 52, 57), Color(0xFFFF7043))
+                    )
+                    val padLayer = layers.firstOrNull { it.enabled && it.sfLabel.contains("pad", ignoreCase = true) } ?: layers[0]
+
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0E131C))
+                            .border(1.dp, Color(0xFF252E3D), RoundedCornerShape(12.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("PADS", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
+                            OutlinedButton(
+                                onClick = {
+                                    sfItems = onListSavedSfs()
+                                    slotIdx = padLayer.index
+                                    if (padLayer.sfPath.isNotBlank() && presetsCache[padLayer.index] == null) {
+                                        onLoadLayerSfPath(padLayer.index, padLayer.sfPath, padLayer.sfLabel) { r ->
+                                            if (r.ok) presetsCache[padLayer.index] = r.presets
+                                        }
+                                    }
+                                    dialog = "pick_sf"
+                                },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Text("Timbre: ${padLayer.presetName.ifBlank { "Slot ${padLayer.index + 1}" }}", fontSize = 10.sp, maxLines = 1)
+                            }
+                            Button(
+                                onClick = { setSust(!sustain) },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text(if (sustain) "HOLD ON" else "HOLD / SUST", fontSize = 10.sp) }
+                            OutlinedButton(
+                                onClick = { releaseActivePads() },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("PARAR PAD", fontSize = 10.sp) }
+                        }
+
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
+                            items(padPresets) { pad ->
+                                val isPlaying = activePadKey == pad.title
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(78.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isPlaying) Brush.verticalGradient(listOf(pad.accent.copy(alpha = 0.45f), Color(0xFF1A2230)))
+                                            else Brush.verticalGradient(listOf(Color(0xFF18202E), Color(0xFF10151F)))
+                                        )
+                                        .border(1.5.dp, if (isPlaying) pad.accent else Color(0xFF2B3548), RoundedCornerShape(12.dp))
+                                        .pointerInput(pad.title) {
+                                            detectTapGestures(
+                                                onPress = {
+                                                    triggerPad(pad)
+                                                    try {
+                                                        tryAwaitRelease()
+                                                    } finally {
+                                                        if (!sustain) releaseActivePads()
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        .padding(10.dp)
+                                ) {
+                                    Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(pad.title, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF8FAFC))
+                                        Text(
+                                            pad.notes.joinToString(" ") { noteName(it) },
+                                            fontSize = 10.sp,
+                                            color = pad.accent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isPlaying) pad.accent else Color(0xFF334155))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 1 -> {
                     Row(
                         Modifier
@@ -1488,8 +1725,8 @@ fun TmTimbresApp(
                             }
                             1 -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Pesquisar no YouTube") }, modifier = Modifier.weight(1f))
-                                    Button(onClick = { ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery)}" }) { Text("Pesquisar") }
+                                    OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Buscar no YouTube") }, modifier = Modifier.weight(1f))
+                                    Button(onClick = { ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/" else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery)}" }) { Text("Buscar") }
                                 }
                                 AndroidView({ WebView(it).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(ytUrl) } }, modifier = Modifier.weight(1f).fillMaxWidth())
                             }
@@ -1500,7 +1737,7 @@ fun TmTimbresApp(
                                 }
                                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                                     items(aiMsgs) { m -> Text("${if (m.role == "user") "Você" else "IA"}: ${m.text}", fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp)) }
-                                    if (aiLoading) item { Text("A gerar...", fontSize = 11.sp, color = Color(0xFFFFCA28)) }
+                                    if (aiLoading) item { Text("Gerando...", fontSize = 11.sp, color = Color(0xFFFFCA28)) }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     OutlinedTextField(aiInput, { aiInput = it }, singleLine = true, modifier = Modifier.weight(1f))
@@ -1532,6 +1769,7 @@ fun TmTimbresApp(
                 }
 
                 else -> {
+                    val shownLayers = layers.take(visibleFaders.coerceIn(1, 12))
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -1542,7 +1780,8 @@ fun TmTimbresApp(
                             .padding(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        layers.forEachIndexed { idx, l ->
+                        shownLayers.forEach { l ->
+                            val idx = l.index
                             Column(
                                 Modifier
                                     .width(116.dp)
@@ -1586,14 +1825,39 @@ fun TmTimbresApp(
                                 }
                             }
                         }
+
+                        if (visibleFaders < 12) {
+                            Column(
+                                Modifier
+                                    .width(96.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF131924))
+                                    .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val nextIdx = visibleFaders
+                                        visibleFaders = (visibleFaders + 1).coerceAtMost(12)
+                                        layers[nextIdx] = layers[nextIdx].copy(enabled = true).also(onLayerChanged)
+                                        saveAll()
+                                    }
+                                    .padding(8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Criar fader", tint = Color(0xFFFFB300), modifier = Modifier.size(28.dp))
+                                Spacer(Modifier.height(6.dp))
+                                Text("CRIAR", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
+                                Text("Fader ${visibleFaders + 1}", fontSize = 10.sp, color = Color(0xFFCBD5E1))
+                            }
+                        }
                     }
                 }
             }
         }
 
         pendingMidi?.let { d ->
-            AlertDialog(onDismissRequest = { pendingMidi = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI DETETADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = { Text("Ligar controlador ${d.name}?", fontSize = 12.sp) },
-                confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Ligar") } },
+            AlertDialog(onDismissRequest = { pendingMidi = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI DETECTADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = { Text("Conectar controlador ${d.name}?", fontSize = 12.sp) },
+                confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Conectar") } },
                 dismissButton = { TextButton(onClick = { onToggleMidiDevice(d, false); pendingMidi = null }) { Text("Ignorar") } })
         }
 
@@ -1621,16 +1885,16 @@ fun TmTimbresApp(
             "midi_learn" -> learnId?.let { id ->
                 AlertDialog(onDismissRequest = { dialog = null; learnId = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
                     KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
-                        Text("Mova um fader/botão no controlador ou indique o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                        Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
                         OutlinedTextField(ccInput, { ccInput = it.filter(Char::isDigit) }, singleLine = true, label = { Text("CC (0-127)") })
                     }
-                }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Guardar") } },
+                }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Salvar") } },
                     dismissButton = { TextButton(onClick = { dialog = null; learnId = null }) { Text("Cancelar") } })
             }
             "midi_config" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI RACK · $activeProf", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
                 LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        KontaktModuleCard(title = "AUTO-LIGAÇÃO E PERFIL", badge = if (autoMidi) "AUTO ON" else "MANUAL", accent = Color(0xFF4FC3F7)) {
+                        KontaktModuleCard(title = "AUTO-CONEXÃO E PERFIL", badge = if (autoMidi) "AUTO ON" else "MANUAL", accent = Color(0xFF4FC3F7)) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -1641,7 +1905,7 @@ fun TmTimbresApp(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Ligar MIDI automaticamente", fontSize = 11.sp)
+                                Text("Conectar MIDI automaticamente", fontSize = 11.sp)
                                 Checkbox(autoMidi, { autoMidi = it; onSelectAudioDevice(audioId, bufferBursts, it, concurrent) })
                             }
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1656,7 +1920,7 @@ fun TmTimbresApp(
                     item {
                         KontaktModuleCard(title = "PORTAS MIDI", badge = lastMidiSignal, accent = Color(0xFF66BB6A)) {
                             if (midiDevices.isEmpty()) {
-                                Text("Nenhum teclado/controlador USB ou Bluetooth detetado.", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                                Text("Nenhum teclado/controlador USB ou Bluetooth detectado.", fontSize = 11.sp, color = Color(0xFF94A3B8))
                             } else {
                                 midiDevices.forEach { d ->
                                     val on = activeMidiIds.contains(d.id)
@@ -1689,7 +1953,7 @@ fun TmTimbresApp(
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome da cena") }, modifier = Modifier.weight(1f))
-                            Button(onClick = { if (newName.isNotBlank()) { scenes[newName.trim()] = layers.toList(); activeScene = newName.trim(); newName = ""; saveAll() } }) { Text("Guardar") }
+                            Button(onClick = { if (newName.isNotBlank()) { scenes[newName.trim()] = layers.toList(); activeScene = newName.trim(); newName = ""; saveAll() } }) { Text("Salvar") }
                         }
                     }
                     items(scenes.keys.toList().sorted()) { s ->
@@ -1705,7 +1969,7 @@ fun TmTimbresApp(
                             badge = "~${String.format("%.1f", latencyMs)} ms · ${bufferBursts}x",
                             accent = Color(0xFF66BB6A)
                         ) {
-                            Text("Ajuste o buffer conforme a placa USB ou estabilidade do dispositivo:", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                            Text("Ajuste o buffer conforme a placa USB ou estabilidade do aparelho:", fontSize = 11.sp, color = Color(0xFFCBD5E1))
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(1 to "1x Ultra (Palco)", 2 to "2x Padrão", 4 to "4x Estável").forEach { (b, lbl) ->
                                     FilterChip(
@@ -1753,7 +2017,7 @@ fun TmTimbresApp(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Tocar em simultâneo com outras apps", fontSize = 11.sp)
+                                Text("Tocar junto com outros apps", fontSize = 11.sp)
                                 Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, bufferBursts, autoMidi, it) })
                             }
                         }
@@ -1790,7 +2054,7 @@ fun TmTimbresApp(
                                     )
                                 }
                             }
-                            OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) { Text("Detetar Placa USB / Atualizar", fontSize = 11.sp) }
+                            OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) { Text("Detectar Placa USB / Atualizar", fontSize = 11.sp) }
                         }
                     }
                 }
@@ -1807,19 +2071,19 @@ fun TmTimbresApp(
                                 if (b.scenes.isNotEmpty()) { scenes.clear(); scenes.putAll(b.scenes); applyScene(b.activeScene.ifBlank { scenes.keys.first() }) }
                                 saveAll(); dialog = null
                             }
-                        }, Modifier.weight(1f)) { Text("Repor", fontSize = 11.sp) }
+                        }, Modifier.weight(1f)) { Text("Restaurar", fontSize = 11.sp) }
                     }
                 }
             }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
             "chords" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Cifras", fontWeight = FontWeight.Bold) }, text = {
                 OutlinedTextField(chords, { chords = it }, Modifier.fillMaxWidth().height(180.dp))
-            }, confirmButton = { TextButton(onClick = { onSaveChords(chords); dialog = null }) { Text("Guardar") } })
+            }, confirmButton = { TextButton(onClick = { onSaveChords(chords); dialog = null }) { Text("Salvar") } })
             "web" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Pesquisar", fontWeight = FontWeight.Bold) }, text = {
-                OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou tema") })
+                OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") })
             }, confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { webUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"; studyTab = 0; tab = 2; dialog = null }) { Text("Web") }
-                    TextButton(onClick = { ytUrl = "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.ifBlank { "tutorial teclado" })}"; studyTab = 1; tab = 2; dialog = null }) { Text("YouTube") }
+                    TextButton(onClick = { webUrl = "https://www.google.com/search?q=${Uri.encode(ytQuery.ifBlank { "cifra teclado" })}"; tab = 5; dialog = null }) { Text("Internet") }
+                    TextButton(onClick = { ytUrl = "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.ifBlank { "tutorial teclado" })}"; tab = 4; dialog = null }) { Text("YouTube") }
                 }
             })
         }
