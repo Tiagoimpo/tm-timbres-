@@ -63,7 +63,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +106,7 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -435,7 +439,7 @@ class MainActivity : ComponentActivity() {
             val t = (i - startIdx).toDouble() / sampleRate
             val env = if (i < noteOffIdx) {
                 val attack = ((i - startIdx) / (sampleRate * 0.015)).coerceIn(0.0, 1.0)
-                attack * (0.65 + 0.35 * kotlin.math.exp(-t * 1.4))
+                attack * (0.65 + 0.35 * exp(-t * 1.4))
             } else {
                 val rem = (endIdx - i).toDouble() / releaseTailSamples.coerceAtLeast(1)
                 rem.coerceIn(0.0, 1.0) * 0.5
@@ -943,7 +947,7 @@ class MainActivity : ComponentActivity() {
             val ids = entries.map { it.id }.toSet()
             mainHandler.post {
                 midiDevices.removeAll { it.id !in ids }
-                activeMidiIds.removeAll { it !in ids }
+                activeMidiIds.removeAll { it.id !in ids }
                 entries.forEach { e ->
                     if (midiDevices.none { it.id == e.id }) {
                         midiDevices.add(e)
@@ -1523,7 +1527,7 @@ fun TmTimbresApp(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
     var webZoom by rememberSaveable { mutableIntStateOf(78) }
-    var desktopMode by rememberSaveable { mutableStateOf(false) }
+    var desktopMode by remember { mutableStateOf(false) }
 
     var configSection by rememberSaveable { mutableStateOf("audio") }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
@@ -1561,29 +1565,36 @@ fun TmTimbresApp(
     var fadeJob by remember { mutableStateOf<Job?>(null) }
     var fadingOutPad by remember { mutableStateOf(false) }
 
+    fun updateLayerAt(index: Int, transform: (LayerUiState) -> LayerUiState) {
+        if (index !in layers.indices) return
+        val updated = transform(layers[index])
+        layers[index] = updated
+        onLayerChanged(updated)
+    }
+
     fun togglePadOnlyMode(enablePadOnly: Boolean) {
         if (enablePadOnly) {
-            val saved: MutableMap<Int, Boolean> = mutableMapOf()
+            val saved = mutableMapOf<Int, Boolean>()
             for (i in 0 until 11) {
-                val prevEnabled: Boolean = layers[i].enabled
+                val prevEnabled = layers[i].enabled
                 saved[i] = prevEnabled
                 if (prevEnabled) {
-                    layers[i] = layers[i].copy(enabled = false).also(onLayerChanged)
+                    updateLayerAt(i) { it.copy(enabled = false) }
                 }
             }
             faderSavedStates = saved.toMap()
-            layers[padSlotIndex] = layers[padSlotIndex].copy(
-                enabled = true,
-                volume01 = padVolume01,
-                octaveOffset = padOctaveOffset
-            ).also(onLayerChanged)
+            updateLayerAt(padSlotIndex) {
+                it.copy(
+                    enabled = true,
+                    volume01 = padVolume01,
+                    octaveOffset = padOctaveOffset
+                )
+            }
             padOnlyMode = true
         } else {
-            faderSavedStates.entries.forEach { entry ->
-                val idx = entry.key
-                val wasEnabled = entry.value
+            faderSavedStates.forEach { (idx, wasEnabled) ->
                 if (idx in 0 until 11 && layers[idx].enabled != wasEnabled) {
-                    layers[idx] = layers[idx].copy(enabled = wasEnabled).also(onLayerChanged)
+                    updateLayerAt(idx) { it.copy(enabled = wasEnabled) }
                 }
             }
             faderSavedStates = emptyMap()
@@ -1705,7 +1716,7 @@ fun TmTimbresApp(
         activePadNotes.toList().forEach { n -> onNoteOff(n) }
         activePadNotes.clear()
         activePadKey = null
-        layers[padSlotIndex] = layers[padSlotIndex].copy(volume01 = padVolume01).also(onLayerChanged)
+        updateLayerAt(padSlotIndex) { it.copy(volume01 = padVolume01) }
     }
 
     fun fadeOutActivePads() {
@@ -1718,7 +1729,7 @@ fun TmTimbresApp(
                 val steps = 10
                 for (s in steps downTo 1) {
                     val v = (startVol * (s / steps.toFloat())).coerceIn(0.02f, 1.0f)
-                    layers[padSlotIndex] = layers[padSlotIndex].copy(volume01 = v).also(onLayerChanged)
+                    updateLayerAt(padSlotIndex) { it.copy(volume01 = v) }
                     delay(70L)
                 }
             } finally {
@@ -1726,7 +1737,7 @@ fun TmTimbresApp(
                 activePadNotes.toList().forEach { n -> onNoteOff(n) }
                 activePadNotes.clear()
                 activePadKey = null
-                layers[padSlotIndex] = layers[padSlotIndex].copy(volume01 = padVolume01).also(onLayerChanged)
+                updateLayerAt(padSlotIndex) { it.copy(volume01 = padVolume01) }
             }
         }
     }
@@ -1885,7 +1896,7 @@ fun TmTimbresApp(
             val i = id.removePrefix("slot_").removeSuffix("_vol").toIntOrNull()?.minus(1)
             if (i != null && i in 0 until 12) {
                 val v = ccVal.coerceIn(0, 127) / 127f
-                layers[i] = layers[i].copy(volume01 = v, enabled = if (v > 0.01f) true else layers[i].enabled).also(onLayerChanged)
+                updateLayerAt(i) { it.copy(volume01 = v, enabled = if (v > 0.01f) true else it.enabled) }
             }
             return
         }
@@ -1893,7 +1904,7 @@ fun TmTimbresApp(
             val i = id.removePrefix("slot_").removeSuffix("_toggle").toIntOrNull()?.minus(1)
             if (i != null && i in 0 until 12 && ccVal >= 64) {
                 val next = !layers[i].enabled
-                layers[i] = layers[i].copy(enabled = next).also(onLayerChanged)
+                updateLayerAt(i) { it.copy(enabled = next) }
                 saveAll(); if (!next) onAllNotesOff()
             }
             return
@@ -1963,13 +1974,15 @@ fun TmTimbresApp(
             onPickSoundFontForLayer(target, uri) { res ->
                 if (res.ok) {
                     sfItems = onListSavedSfs(); presetsCache[target] = res.presets
-                    layers[target] = layers[target].copy(
-                        sfPath = res.path,
-                        sfLabel = res.label,
-                        presetIndex = 0,
-                        presetName = res.presets.firstOrNull() ?: "Timbre 1",
-                        enabled = true
-                    ).also(onLayerChanged)
+                    updateLayerAt(target) {
+                        it.copy(
+                            sfPath = res.path,
+                            sfLabel = res.label,
+                            presetIndex = 0,
+                            presetName = res.presets.firstOrNull() ?: "Timbre 1",
+                            enabled = true
+                        )
+                    }
                     selectedSfGroup = res.label
                     dialog = "pick_sf"
                 }
@@ -2484,7 +2497,7 @@ fun TmTimbresApp(
                                             .border(1.dp, if (isOn) zoneColor else Color(0xFF232C3C), RoundedCornerShape(8.dp))
                                             .clickable {
                                                 val next = !layers[idx].enabled
-                                                layers[idx] = layers[idx].copy(enabled = next).also(onLayerChanged)
+                                                updateLayerAt(idx) { it.copy(enabled = next) }
                                                 saveAll()
                                                 if (!next) onAllNotesOff()
                                             }
@@ -2711,7 +2724,7 @@ fun TmTimbresApp(
                                 value = padVolume01,
                                 onValueChange = { v ->
                                     padVolume01 = v
-                                    layers[padSlotIndex] = layers[padSlotIndex].copy(volume01 = v).also(onLayerChanged)
+                                    updateLayerAt(padSlotIndex) { it.copy(volume01 = v) }
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -3239,15 +3252,15 @@ fun TmTimbresApp(
                                         ChannelFader(
                                             value = l.volume01,
                                             active = l.enabled,
-                                            onChange = { v -> layers[idx] = l.copy(volume01 = v, enabled = true).also(onLayerChanged) },
+                                            onChange = { v -> updateLayerAt(idx) { it.copy(volume01 = v, enabled = true) } },
                                             onDone = ::saveAll,
                                             onLongPress = { learnId = "slot_${idx + 1}_vol"; learnLabel = "Vol ${idx + 1}"; dialog = "midi_learn" },
                                             modifier = Modifier.width(56.dp).weight(1f)
                                         )
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text("-1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset - 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
+                                            Text("-1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { updateLayerAt(idx) { it.copy(octaveOffset = (it.octaveOffset - 1).coerceIn(-3, 3), enabled = true) }; saveAll() })
                                             Text("OCT ${if (l.octaveOffset >= 0) "+${l.octaveOffset}" else "${l.octaveOffset}"}", fontSize = 9.sp, color = Color(0xFFCBD5E1))
-                                            Text("+1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset + 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
+                                            Text("+1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { updateLayerAt(idx) { it.copy(octaveOffset = (it.octaveOffset + 1).coerceIn(-3, 3), enabled = true) }; saveAll() })
                                         }
                                     }
                                 }
@@ -3263,7 +3276,7 @@ fun TmTimbresApp(
                                             .clickable {
                                                 val nextIdx = visibleFaders
                                                 visibleFaders = (visibleFaders + 1).coerceAtMost(11)
-                                                layers[nextIdx] = layers[nextIdx].copy(enabled = true).also(onLayerChanged)
+                                                updateLayerAt(nextIdx) { it.copy(enabled = true) }
                                                 saveAll()
                                             }
                                             .padding(8.dp),
@@ -3425,13 +3438,13 @@ fun TmTimbresApp(
                                                 RoundedCornerShape(8.dp)
                                             )
                                             .clickable {
-                                                val updated = l.copy(
-                                                    presetIndex = pi,
-                                                    presetName = pn,
-                                                    enabled = true
-                                                )
-                                                layers[slotIdx] = updated
-                                                onLayerChanged(updated)
+                                                updateLayerAt(slotIdx) {
+                                                    it.copy(
+                                                        presetIndex = pi,
+                                                        presetName = pn,
+                                                        enabled = true
+                                                    )
+                                                }
                                             }
                                             .padding(horizontal = 10.dp, vertical = 9.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -3466,15 +3479,15 @@ fun TmTimbresApp(
                                                 onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
                                                     if (r.ok) {
                                                         presetsCache[slotIdx] = r.presets
-                                                        val updated = l.copy(
-                                                            sfPath = r.path,
-                                                            sfLabel = r.label,
-                                                            presetIndex = 0,
-                                                            presetName = r.presets.firstOrNull() ?: "Timbre 1",
-                                                            enabled = true
-                                                        )
-                                                        layers[slotIdx] = updated
-                                                        onLayerChanged(updated)
+                                                        updateLayerAt(slotIdx) {
+                                                            it.copy(
+                                                                sfPath = r.path,
+                                                                sfLabel = r.label,
+                                                                presetIndex = 0,
+                                                                presetName = r.presets.firstOrNull() ?: "Timbre 1",
+                                                                enabled = true
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -3539,7 +3552,7 @@ fun TmTimbresApp(
                             Text("Volume: ${(l.volume01 * 100).toInt()}%", color = Color(0xFFE2E8F0))
                             Slider(
                                 l.volume01,
-                                { layers[slotIdx] = l.copy(volume01 = it, enabled = true).also(onLayerChanged) },
+                                { v -> updateLayerAt(slotIdx) { it.copy(volume01 = v, enabled = true) } },
                                 onValueChangeFinished = ::saveAll
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3547,7 +3560,7 @@ fun TmTimbresApp(
                                     onClick = {
                                         val target = (0 until 11).firstOrNull { it != slotIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
                                             ?: ((slotIdx + 1) % 11)
-                                        layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
+                                        updateLayerAt(target) { l.copy(index = target, enabled = true) }
                                         if (target >= visibleFaders) visibleFaders = (target + 1).coerceAtMost(11)
                                         saveAll()
                                         dialog = null
@@ -3556,7 +3569,7 @@ fun TmTimbresApp(
                                 ) { Text("Duplicar", fontSize = 11.sp) }
                                 OutlinedButton(
                                     onClick = {
-                                        layers[slotIdx] = LayerUiState(slotIdx, enabled = false, presetIndex = -1).also(onLayerChanged)
+                                        updateLayerAt(slotIdx) { LayerUiState(slotIdx, enabled = false, presetIndex = -1) }
                                         saveAll()
                                         dialog = null
                                     },
