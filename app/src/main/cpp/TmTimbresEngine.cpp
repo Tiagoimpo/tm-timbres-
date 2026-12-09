@@ -1,3 +1,4 @@
+#define TSF_IMPLEMENTATION
 #include "TmTimbresEngine.h"
 
 #include <algorithm>
