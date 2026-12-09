@@ -122,7 +122,7 @@ data class RecordedEvent(val timeMs: Long, val isNoteOn: Boolean, val key: Int, 
 data class DawTrackState(
     val id: Int,
     val name: String,
-    val sourceType: String = "MIDI / TECLADO", // "MIDI / TECLADO" ou "VOZ / MIC"
+    val sourceType: String = "MIDI / TECLADO",
     val armed: Boolean = false,
     val muted: Boolean = false,
     val events: List<RecordedEvent> = emptyList(),
@@ -191,6 +191,11 @@ class MainActivity : ComponentActivity() {
     @Volatile private var recordingMic = false
     private val micBufferOut = ByteArrayOutputStream()
 
+    // Controle confiável de sustain no lado Kotlin para complementar o motor nativo
+    @Volatile private var sustainDownState = false
+    private val heldNotes = mutableSetOf<Int>()
+    private val sustainedNotes = mutableSetOf<Int>()
+
     companion object {
         init { System.loadLibrary("tmtimbres") }
         private const val PREFS = "tm_timbres_prefs"
@@ -210,6 +215,50 @@ class MainActivity : ComponentActivity() {
         private const val K_AI_KEY = "gemini_api_key_v1"
         private const val K_ORIENT = "screen_orientation_mode"
         private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
+    }
+
+    fun safeNoteOn(key: Int, velocity: Float) {
+        val k = key.coerceIn(0, 127)
+        synchronized(heldNotes) {
+            heldNotes.add(k)
+            sustainedNotes.remove(k)
+        }
+        nativeNoteOn(k, velocity.coerceIn(0.05f, 1.0f))
+    }
+
+    fun safeNoteOff(key: Int) {
+        val k = key.coerceIn(0, 127)
+        synchronized(heldNotes) {
+            heldNotes.remove(k)
+            if (sustainDownState) {
+                sustainedNotes.add(k)
+                return
+            }
+        }
+        nativeNoteOff(k)
+    }
+
+    fun safeSetSustain(down: Boolean) {
+        sustainDownState = down
+        nativeSetSustain(down)
+        if (!down) {
+            val toRelease: List<Int>
+            synchronized(heldNotes) {
+                toRelease = sustainedNotes.filter { !heldNotes.contains(it) }
+                sustainedNotes.clear()
+            }
+            toRelease.forEach { nativeNoteOff(it) }
+        }
+    }
+
+    fun safeAllNotesOff() {
+        synchronized(heldNotes) {
+            sustainDownState = false
+            heldNotes.clear()
+            sustainedNotes.clear()
+        }
+        nativeSetSustain(false)
+        nativeAllNotesOff()
     }
 
     fun startMicCapture() {
@@ -286,7 +335,6 @@ class MainActivity : ComponentActivity() {
                     val totalSamples = ((totalMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
                     val mixBuffer = DoubleArray(totalSamples)
 
-                    // Mistura áudio de microfone / voz gravado nos canais
                     tracks.filter { !it.muted && it.sourceType == "VOZ / MIC" && it.pcmBytes.size >= 2 }.forEach { tr ->
                         val bb = ByteBuffer.wrap(tr.pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
                         var i = 0
@@ -297,7 +345,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Renderiza notas MIDI/teclado em síntese limpa para exportar WAV
                     tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.forEach { tr ->
                         val activeMap = mutableMapOf<Int, Pair<Long, Float>>()
                         val sorted = tr.events.sortedBy { it.timeMs }
@@ -384,8 +431,8 @@ class MainActivity : ComponentActivity() {
             header.put("WAVE".toByteArray(Charsets.US_ASCII))
             header.put("fmt ".toByteArray(Charsets.US_ASCII))
             header.putInt(16)
-            header.putShort(1) // PCM
-            header.putShort(1) // Mono
+            header.putShort(1)
+            header.putShort(1)
             header.putInt(sampleRate)
             header.putInt(sampleRate * 2)
             header.putShort(2)
@@ -542,18 +589,15 @@ class MainActivity : ComponentActivity() {
                 },
                 onExportBackupJson = ::buildBackup,
                 onImportBackupJson = ::parseBackup,
-                onNoteOn = ::nativeNoteOn,
-                onNoteOff = ::nativeNoteOff,
+                onNoteOn = ::safeNoteOn,
+                onNoteOff = ::safeNoteOff,
                 onPitchBend = ::nativeSetPitchBend,
-                onSustain = ::nativeSetSustain,
+                onSustain = ::safeSetSustain,
                 onMasterGain = { g ->
                     nativeSetMasterGain(g)
                     prefs.edit().putFloat(K_VOL, g.coerceIn(0f, 1f)).apply()
                 },
-                onAllNotesOff = {
-                    nativeSetSustain(false)
-                    nativeAllNotesOff()
-                },
+                onAllNotesOff = ::safeAllNotesOff,
                 onSaveChords = { txt -> prefs.edit().putString(K_CHORDS, txt).apply() },
                 onStartMicCapture = ::startMicCapture,
                 onStopMicCapture = ::stopMicCapture,
@@ -797,7 +841,7 @@ class MainActivity : ComponentActivity() {
                     val active = activeMidiIds.remove(d.id)
                     openedMidiDevices.remove(d.id)?.close()
                     midiDevices.removeAll { it.id == d.id }
-                    nativeSetSustain(false); nativeAllNotesOff()
+                    safeAllNotesOff()
                     if (active) onMidiRemoved?.invoke(nm)
                 }
             }
@@ -849,7 +893,7 @@ class MainActivity : ComponentActivity() {
         } else {
             activeMidiIds.remove(entry.id)
             midiIoHandler.post { openedMidiDevices.remove(entry.id)?.close() }
-            nativeSetSustain(false); nativeAllNotesOff()
+            safeAllNotesOff()
         }
     }
 
@@ -866,10 +910,10 @@ class MainActivity : ComponentActivity() {
                         val v = msg[i + 2].toInt() and 0x7F
                         if (v == 0) {
                             mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
-                            nativeNoteOff(n)
+                            safeNoteOff(n)
                         } else {
                             mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }
-                            nativeNoteOn(n, v / 127f)
+                            safeNoteOn(n, v / 127f)
                         }
                     }
                     i += 3
@@ -878,7 +922,7 @@ class MainActivity : ComponentActivity() {
                     if (i + 2 < end) {
                         val n = msg[i + 1].toInt() and 0x7F
                         mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
-                        nativeNoteOff(n)
+                        safeNoteOff(n)
                     }
                     i += 3
                 }
@@ -888,10 +932,10 @@ class MainActivity : ComponentActivity() {
                         val v7 = msg[i + 2].toInt() and 0x7F
                         if (cc == 64) {
                             val down = v7 >= 64
-                            nativeSetSustain(down)
+                            safeSetSustain(down)
                             mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
                         } else if (cc == 120 || cc == 123) {
-                            nativeSetSustain(false); nativeAllNotesOff()
+                            safeAllNotesOff()
                             mainHandler.post { onMidiCode?.invoke("PANIC", 0) }
                         } else {
                             mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
@@ -905,11 +949,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onPause() { super.onPause(); nativeSetSustain(false); nativeAllNotesOff() }
+    override fun onPause() { super.onPause(); safeAllNotesOff() }
 
     override fun onDestroy() {
         stopMicCapture()
-        nativeSetSustain(false); nativeAllNotesOff()
+        safeAllNotesOff()
         scope.cancel()
         openedMidiDevices.values.forEach { runCatching { it.close() } }
         openedMidiDevices.clear()
@@ -1312,10 +1356,9 @@ fun TmTimbresApp(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 0 = Faders, 3 = Piano, 6 = Pads, 1 = DAW, 2 = Estudo / IA, 7 = Config
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
-    var webZoom by rememberSaveable { mutableIntStateOf(78) }
+    var webZoom by rememberSaveable { mutableIntStateOf(75) }
     var desktopMode by rememberSaveable { mutableStateOf(false) }
 
     var configSection by rememberSaveable { mutableStateOf("audio") }
@@ -1343,14 +1386,43 @@ fun TmTimbresApp(
     val layers = remember { mutableStateListOf<LayerUiState>().apply { addAll(initialLayers.take(12)) } }
     var visibleFaders by rememberSaveable { mutableIntStateOf(4) }
 
-    // Pad independente dos faders (usa slot 11 como canal dedicado de pad com volume próprio)
+    // Pad totalmente independente dos faders
     val padSlotIndex = 11
+    var padOnlyMode by remember { mutableStateOf(false) }
+    var faderSavedStates by remember { mutableStateOf>(emptyMap()) }
     var padVolume01 by remember { mutableFloatStateOf(0.75f) }
+    var padOctaveOffset by remember { mutableIntStateOf(0) }
     var activePadKey by remember { mutableStateOf<String?>(null) }
     val activePadNotes = remember { mutableStateListOf<Int>() }
 
+    fun togglePadOnlyMode(enablePadOnly: Boolean) {
+        if (enablePadOnly) {
+            val saved = mutableMapOf<Int, Boolean>()
+            for (i in 0 until 11) {
+                saved[i] = layers[i].enabled
+                if (layers[i].enabled) {
+                    layers[i] = layers[i].copy(enabled = false).also(onLayerChanged)
+                }
+            }
+            faderSavedStates = saved
+            layers[padSlotIndex] = layers[padSlotIndex].copy(
+                enabled = true,
+                volume01 = padVolume01,
+                octaveOffset = padOctaveOffset
+            ).also(onLayerChanged)
+            padOnlyMode = true
+        } else {
+            faderSavedStates.forEach { (idx, wasEnabled) ->
+                if (idx in 0 until 11 && layers[idx].enabled != wasEnabled) {
+                    layers[idx] = layers[idx].copy(enabled = wasEnabled).also(onLayerChanged)
+                }
+            }
+            faderSavedStates = emptyMap()
+            padOnlyMode = false
+        }
+    }
+
     val presetsCache = remember { mutableStateMapOf<Int, List<String>>() }
-    // Estado temporário para testar timbres dentro do seletor antes de clicar em Concluir
     var previewLayerBackup by remember { mutableStateOf<LayerUiState?>(null) }
     var selectedSfGroup by remember { mutableStateOf<String?>(null) }
 
@@ -1361,9 +1433,7 @@ fun TmTimbresApp(
     val scenes = remember { mutableStateMapOf<String, List<LayerUiState>>().apply { putAll(initialScenes); if (isEmpty()) put("Cena Padrão", initialLayers.take(12)) } }
 
     val pressed = remember { mutableStateListOf<Int>() }
-    val pendingRelease = remember { mutableSetOf<Int>() }
 
-    // DAW estilo Reaper com múltiplos canais (MIDI/teclado e voz/microfone) + gravações salvas
     val tracks = remember {
         mutableStateListOf(
             DawTrackState(1, "Canal 1 · Piano/MIDI", "MIDI / TECLADO", armed = true),
@@ -1408,7 +1478,7 @@ fun TmTimbresApp(
         val l = scenes[name] ?: return
         activeScene = name
         layers.clear(); layers.addAll(l.take(12))
-        pressed.clear(); pendingRelease.clear()
+        pressed.clear()
         onAllNotesOff(); onApplyFullLayers(layers.toList()); saveAll()
     }
 
@@ -1416,15 +1486,13 @@ fun TmTimbresApp(
         sustain = down
         onSustain(down)
         if (!down) {
-            val rel = pendingRelease.filter { !pressed.contains(it) }
-            pendingRelease.clear()
-            rel.forEach(onNoteOff)
+            pressed.toList().forEach { k -> onNoteOff(k) }
+            pressed.clear()
         }
     }
 
     fun noteDown(k: Int, v: Float) {
         val vel = v.coerceIn(0.25f, 1f)
-        pendingRelease.remove(k)
         if (!pressed.contains(k)) pressed.add(k)
         onNoteOn(k, vel)
         if (recording) {
@@ -1437,11 +1505,7 @@ fun TmTimbresApp(
 
     fun noteUp(k: Int) {
         pressed.remove(k)
-        if (sustain) {
-            pendingRelease.add(k)
-        } else {
-            onNoteOff(k)
-        }
+        onNoteOff(k)
         if (recording) {
             val t = (System.currentTimeMillis() - recStart).coerceAtLeast(0L)
             tracks.indices.filter { tracks[it].armed && tracks[it].sourceType != "VOZ / MIC" }.forEach { i ->
@@ -1460,8 +1524,9 @@ fun TmTimbresApp(
         releaseActivePads()
         activePadKey = pad.title
         val effectiveVel = (padVolume01 * vel).coerceIn(0.15f, 1.0f)
+        val shift = padOctaveOffset * 12
         pad.notes.forEach { n ->
-            val clamped = n.coerceIn(0, 127)
+            val clamped = (n + shift).coerceIn(0, 127)
             activePadNotes.add(clamped)
             onNoteOn(clamped, effectiveVel)
         }
@@ -1623,13 +1688,13 @@ fun TmTimbresApp(
             return
         }
         when (id) {
-            "octave_down" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); onAllNotesOff(); octave = (octave - 1).coerceIn(1, 6); saveAll() }
-            "octave_up" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); onAllNotesOff(); octave = (octave + 1).coerceIn(1, 6); saveAll() }
+            "octave_down" -> if (ccVal >= 64) { pressed.clear(); onAllNotesOff(); octave = (octave - 1).coerceIn(1, 6); saveAll() }
+            "octave_up" -> if (ccVal >= 64) { pressed.clear(); onAllNotesOff(); octave = (octave + 1).coerceIn(1, 6); saveAll() }
             "sustain" -> setSust(ccVal >= 64)
             "sustain_toggle" -> if (ccVal >= 64) setSust(!sustain)
             "gospel_toggle" -> if (ccVal >= 64) if (rhythmOn) stopRhythm() else startRhythm()
             "mute" -> if (ccVal >= 64) { muted = !muted; onMasterGain(if (muted) 0f else masterVol); if (muted) { stopRhythm(); onAllNotesOff() } }
-            "panic" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); releaseActivePads(); stopDaw(); stopRhythm(); setSust(false); onAllNotesOff() }
+            "panic" -> if (ccVal >= 64) { pressed.clear(); releaseActivePads(); stopDaw(); stopRhythm(); setSust(false); onAllNotesOff() }
         }
     }
 
@@ -1657,11 +1722,10 @@ fun TmTimbresApp(
                 }
                 code.startsWith("NOTE_OFF:") -> {
                     val n = code.removePrefix("NOTE_OFF:").toIntOrNull()
-                    if (n != null) pressed.remove(n)
+                    if (n != null && !sustain) pressed.remove(n)
                 }
                 code == "PANIC" -> {
                     pressed.clear()
-                    pendingRelease.clear()
                 }
                 else -> {
                     lastMidiSignal = "$code ($cc)"
@@ -1966,7 +2030,7 @@ fun TmTimbresApp(
                         Color(0xFFFB7185)
                     )
                     val activeLayers = layers.filter { it.enabled && (it.presetName.isNotBlank() || it.sfPath.isNotBlank()) }
-                    val quickSlots = layers.take(visibleFaders.coerceIn(1, 12))
+                    val quickSlots = layers.take(visibleFaders.coerceIn(1, 11))
 
                     Column(
                         Modifier
@@ -2269,19 +2333,40 @@ fun TmTimbresApp(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("PADS INDEPENDENTES", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
+                            Text("PADS SEPARADOS", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
+
+                            FilterChip(
+                                selected = padOnlyMode,
+                                onClick = { togglePadOnlyMode(!padOnlyMode) },
+                                label = { Text(if (padOnlyMode) "SÓ PAD ATIVO" else "ISOLAR PAD", fontSize = 10.sp) }
+                            )
+
                             OutlinedButton(
                                 onClick = { openSfSelectorFor(padSlotIndex) },
                                 modifier = Modifier.height(28.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
-                                Text(padLayer.presetName.ifBlank { "Escolher Pad" }, fontSize = 10.sp, maxLines = 1)
+                                Text("Timbre Pad: ${padLayer.presetName.ifBlank { "Padrão" }}", fontSize = 10.sp, maxLines = 1)
                             }
+
+                            OutlinedButton(
+                                onClick = { padOctaveOffset = (padOctaveOffset - 1).coerceIn(-2, 2) },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) { Text("O-", fontSize = 10.sp) }
+                            Text("OCT $padOctaveOffset", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
+                            OutlinedButton(
+                                onClick = { padOctaveOffset = (padOctaveOffset + 1).coerceIn(-2, 2) },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) { Text("O+", fontSize = 10.sp) }
+
                             Button(
                                 onClick = { setSust(!sustain) },
                                 modifier = Modifier.height(28.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) { Text(if (sustain) "HOLD ON" else "HOLD / SUST", fontSize = 10.sp) }
+
                             OutlinedButton(
                                 onClick = { releaseActivePads() },
                                 modifier = Modifier.height(28.dp),
@@ -2299,7 +2384,7 @@ fun TmTimbresApp(
                                 value = padVolume01,
                                 onValueChange = { v ->
                                     padVolume01 = v
-                                    layers[padSlotIndex] = layers[padSlotIndex].copy(volume01 = v, enabled = true).also(onLayerChanged)
+                                    layers[padSlotIndex] = layers[padSlotIndex].copy(volume01 = v).also(onLayerChanged)
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -2340,7 +2425,7 @@ fun TmTimbresApp(
                                     Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(pad.title, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF8FAFC))
                                         Text(
-                                            pad.notes.joinToString(" ") { noteName(it) },
+                                            pad.notes.joinToString(" ") { noteName((it + padOctaveOffset * 12).coerceIn(0, 127)) },
                                             fontSize = 10.sp,
                                             color = pad.accent,
                                             maxLines = 1,
@@ -2534,8 +2619,8 @@ fun TmTimbresApp(
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF0E131C))
                             .border(1.dp, Color(0xFF252E3D), RoundedCornerShape(12.dp))
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -2573,20 +2658,6 @@ fun TmTimbresApp(
 
                         when (studyTab) {
                             0 -> {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        ytQuery,
-                                        { ytQuery = it },
-                                        singleLine = true,
-                                        label = { Text("Buscar no YouTube") },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Button(onClick = {
-                                        ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/"
-                                        else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.trim())}"
-                                    }) { Text("Buscar") }
-                                    OutlinedButton(onClick = { ytQuery = ""; ytUrl = "https://m.youtube.com/" }) { Text("Início") }
-                                }
                                 TunedWebView(
                                     url = ytUrl,
                                     zoomPercent = webZoom,
@@ -2612,10 +2683,6 @@ fun TmTimbresApp(
                                             else -> "https://$raw"
                                         }
                                     }) { Text("Abrir") }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    OutlinedButton(onClick = { webUrl = "https://www.cifraclub.com.br/" }) { Text("Cifra Club", fontSize = 10.sp) }
-                                    OutlinedButton(onClick = { webUrl = "https://www.letras.mus.br/" }) { Text("Letras", fontSize = 10.sp) }
                                 }
                                 TunedWebView(
                                     url = webUrl,
