@@ -1563,14 +1563,15 @@ fun TmTimbresApp(
 
     fun togglePadOnlyMode(enablePadOnly: Boolean) {
         if (enablePadOnly) {
-            val saved = mutableMapOf<Int, Boolean>()
+            val saved: MutableMap<Int, Boolean> = mutableMapOf()
             for (i in 0 until 11) {
-                saved[i] = layers[i].enabled
-                if (layers[i].enabled) {
+                val prevEnabled: Boolean = layers[i].enabled
+                saved[i] = prevEnabled
+                if (prevEnabled) {
                     layers[i] = layers[i].copy(enabled = false).also(onLayerChanged)
                 }
             }
-            faderSavedStates = saved
+            faderSavedStates = saved.toMap()
             layers[padSlotIndex] = layers[padSlotIndex].copy(
                 enabled = true,
                 volume01 = padVolume01,
@@ -1578,7 +1579,9 @@ fun TmTimbresApp(
             ).also(onLayerChanged)
             padOnlyMode = true
         } else {
-            faderSavedStates.forEach { (idx, wasEnabled) ->
+            faderSavedStates.entries.forEach { entry ->
+                val idx = entry.key
+                val wasEnabled = entry.value
                 if (idx in 0 until 11 && layers[idx].enabled != wasEnabled) {
                     layers[idx] = layers[idx].copy(enabled = wasEnabled).also(onLayerChanged)
                 }
