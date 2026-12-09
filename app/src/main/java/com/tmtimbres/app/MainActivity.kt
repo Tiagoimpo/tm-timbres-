@@ -48,23 +48,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -77,36 +61,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,10 +83,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -146,13 +101,8 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
-import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
-
-private const val TOTAL_LAYER_SLOTS = 12
-private const val FADER_SLOT_COUNT = 11
-private const val PAD_SLOT_INDEX = 11
 
 data class LayerUiState(
     val index: Int,
@@ -172,7 +122,7 @@ data class RecordedEvent(val timeMs: Long, val isNoteOn: Boolean, val key: Int, 
 data class DawTrackState(
     val id: Int,
     val name: String,
-    val sourceType: String = "MIDI / TECLADO",
+    val sourceType: String = "MIDI / TECLADO", // "MIDI / TECLADO" ou "VOZ / MIC"
     val armed: Boolean = false,
     val muted: Boolean = false,
     val events: List<RecordedEvent> = emptyList(),
@@ -183,22 +133,7 @@ data class LayerSfLoadResult(val ok: Boolean, val path: String, val label: Strin
 data class MidiDeviceEntry(val id: Int, val name: String, val info: MidiDeviceInfo)
 data class AudioDeviceEntry(val id: Int, val label: String, val typeName: String, val isUsbPlate: Boolean = false)
 data class AiChatMessage(val role: String, val text: String)
-data class StemTrackUi(
-    val id: Int,
-    val label: String,
-    val fileName: String = "",
-    val uriString: String = "",
-    val volume01: Float = 0.85f,
-    val muted: Boolean = false,
-    val solo: Boolean = false
-)
-data class SetlistSong(
-    val title: String,
-    val songKey: String,
-    val bpm: Int,
-    val sceneName: String,
-    val chords: String
-)
+data class StemTrackUi(val id: Int, val label: String, val fileName: String = "", val uriString: String = "", val volume01: Float = 0.85f, val muted: Boolean = false, val solo: Boolean = false)
 data class BackupBundle(
     val profiles: Map<String, MutableMap<String, String>>,
     val scenes: Map<String, List<LayerUiState>>,
@@ -206,32 +141,13 @@ data class BackupBundle(
     val activeScene: String
 )
 
-private data class PadPresetItem(val title: String, val degree: String, val notes: List<Int>, val accent: Color)
+private data class PadPresetItem(val title: String, val notes: List<Int>, val accent: Color)
 
 enum class GospelRhythm(val title: String, val defaultBpm: Int) {
     ADORA_4_4("Adoração 4/4", 72),
     PENTEC_6_8("Pentecostal 6/8", 112),
     MARCHA_FORTE("Marcha / Corinho", 128),
     BALLAD_GOSPEL("Balada Gospel", 80)
-}
-
-private fun ensureTwelveLayers(source: List<LayerUiState>): List<LayerUiState> {
-    val result = MutableList(TOTAL_LAYER_SLOTS) { idx ->
-        LayerUiState(index = idx, enabled = false, presetIndex = -1)
-    }
-    for (item in source) {
-        if (item.index in 0 until TOTAL_LAYER_SLOTS) {
-            val safeMin = item.minKey.coerceIn(0, 127)
-            val safeMax = item.maxKey.coerceIn(safeMin, 127)
-            result[item.index] = item.copy(
-                minKey = safeMin,
-                maxKey = safeMax,
-                octaveOffset = item.octaveOffset.coerceIn(-3, 3),
-                volume01 = item.volume01.coerceIn(0f, 1f)
-            )
-        }
-    }
-    return result
 }
 
 class MainActivity : ComponentActivity() {
@@ -245,15 +161,7 @@ class MainActivity : ComponentActivity() {
     private external fun nativeGetLayerPresetName(layerIndex: Int, presetIndex: Int): String
     private external fun nativeNoteOn(key: Int, velocity: Float)
     private external fun nativeNoteOff(key: Int)
-    private external fun nativeSetLayerConfig(
-        layerIndex: Int,
-        enabled: Boolean,
-        presetIndex: Int,
-        minKey: Int,
-        maxKey: Int,
-        octaveOffset: Int,
-        volume01: Float
-    )
+    private external fun nativeSetLayerConfig(layerIndex: Int, enabled: Boolean, presetIndex: Int, minKey: Int, maxKey: Int, octaveOffset: Int, volume01: Float)
     private external fun nativeSetPitchBend(pitchWheel14Bit: Int)
     private external fun nativeSetSustain(down: Boolean)
     private external fun nativeSetMasterGain(gain: Float)
@@ -280,21 +188,11 @@ class MainActivity : ComponentActivity() {
     private var onAutoAudioSelected: ((Int, String) -> Unit)? = null
 
     private var audioRecord: AudioRecord? = null
-    private var micThread: Thread? = null
     @Volatile private var recordingMic = false
     private val micBufferOut = ByteArrayOutputStream()
 
-    @Volatile private var sustainDownState = false
-    @Volatile private var invertSustainPolarity = false
-    private val noteLock = Any()
-    private val heldNotes = mutableSetOf<Int>()
-    private val sustainedNotes = mutableSetOf<Int>()
-
     companion object {
-        init {
-            System.loadLibrary("tmtimbres")
-        }
-
+        init { System.loadLibrary("tmtimbres") }
         private const val PREFS = "tm_timbres_prefs"
         private const val K_CHORDS = "chords_notepad_text"
         private const val K_LAYERS = "layers_state_v3"
@@ -305,85 +203,18 @@ class MainActivity : ComponentActivity() {
         private const val K_ACTIVE_PROF = "active_midi_profile_name_v1"
         private const val K_SCENES = "sound_scene_presets_v1"
         private const val K_ACTIVE_SCENE = "active_sound_scene_v1"
-        private const val K_SETLIST = "setlist_songs_v1"
         private const val K_AUDIO_ID = "selected_audio_device_id"
         private const val K_BUFFER_BURSTS = "audio_buffer_bursts_v1"
         private const val K_AUTO_MIDI = "auto_connect_midi_v1"
         private const val K_CONCURRENT = "concurrent_audio_mode"
         private const val K_AI_KEY = "gemini_api_key_v1"
         private const val K_ORIENT = "screen_orientation_mode"
-        private const val K_INV_SUSTAIN = "invert_sustain_polarity_v1"
         private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
-    }
-
-    fun isSustainInverted(): Boolean = invertSustainPolarity
-
-    fun setSustainInverted(invert: Boolean) {
-        invertSustainPolarity = invert
-        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(K_INV_SUSTAIN, invert)
-            .apply()
-        safeAllNotesOff()
-    }
-
-    fun safeNoteOn(key: Int, velocity: Float) {
-        val k = key.coerceIn(0, 127)
-        synchronized(noteLock) {
-            heldNotes.add(k)
-            sustainedNotes.remove(k)
-        }
-        nativeNoteOn(k, velocity.coerceIn(0.05f, 1.0f))
-    }
-
-    fun safeNoteOff(key: Int) {
-        val k = key.coerceIn(0, 127)
-        synchronized(noteLock) {
-            heldNotes.remove(k)
-            if (sustainDownState) {
-                sustainedNotes.add(k)
-                return
-            }
-        }
-        nativeNoteOff(k)
-    }
-
-    fun safeSetSustain(down: Boolean) {
-        val effectiveDown = if (invertSustainPolarity) !down else down
-        if (sustainDownState == effectiveDown) return
-        sustainDownState = effectiveDown
-        nativeSetSustain(effectiveDown)
-        if (!effectiveDown) {
-            val toRelease: List<Int>
-            synchronized(noteLock) {
-                toRelease = sustainedNotes.filter { !heldNotes.contains(it) }
-                sustainedNotes.clear()
-            }
-            for (note in toRelease) {
-                nativeNoteOff(note)
-            }
-        }
-    }
-
-    fun safeAllNotesOff() {
-        val allToRelease: List<Int>
-        synchronized(noteLock) {
-            sustainDownState = false
-            allToRelease = (heldNotes + sustainedNotes).distinct()
-            heldNotes.clear()
-            sustainedNotes.clear()
-        }
-        nativeSetSustain(false)
-        for (note in allToRelease) {
-            nativeNoteOff(note)
-        }
-        nativeAllNotesOff()
     }
 
     fun startMicCapture() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1042)
-            Toast.makeText(this, "Permita o uso do microfone para gravar voz.", Toast.LENGTH_SHORT).show()
             return
         }
         stopMicCapture()
@@ -393,7 +224,6 @@ class MainActivity : ComponentActivity() {
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(2048)
-
         runCatching {
             val rec = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
@@ -403,37 +233,29 @@ class MainActivity : ComponentActivity() {
                 minBuf * 2
             )
             if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                synchronized(micBufferOut) { micBufferOut.reset() }
+                micBufferOut.reset()
                 recordingMic = true
                 audioRecord = rec
                 rec.startRecording()
-                micThread = Thread {
+                Thread {
                     val buf = ByteArray(minBuf)
                     while (recordingMic) {
-                        val read = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(0)
+                        val read = rec.read(buf, 0, buf.size)
                         if (read > 0) {
                             synchronized(micBufferOut) {
                                 micBufferOut.write(buf, 0, read)
                             }
                         }
                     }
-                }.apply {
-                    name = "TmMicCaptureThread"
-                    start()
-                }
+                }.start()
             } else {
                 rec.release()
-                Toast.makeText(this, "Falha ao inicializar o microfone.", Toast.LENGTH_SHORT).show()
             }
-        }.onFailure {
-            Toast.makeText(this, "Erro ao acessar o microfone: ${it.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
     fun stopMicCapture(): ByteArray {
         recordingMic = false
-        runCatching { micThread?.join(400) }
-        micThread = null
         runCatching {
             audioRecord?.stop()
             audioRecord?.release()
@@ -464,49 +286,47 @@ class MainActivity : ComponentActivity() {
                     val totalSamples = ((totalMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
                     val mixBuffer = DoubleArray(totalSamples)
 
-                    for (tr in tracks) {
-                        if (!tr.muted && tr.sourceType == "VOZ / MIC" && tr.pcmBytes.size >= 2) {
-                            val bb = ByteBuffer.wrap(tr.pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
-                            var i = 0
-                            while (bb.remaining() >= 2 && i < totalSamples) {
-                                val s = bb.short / 32768.0
-                                mixBuffer[i] += s * 0.85
-                                i++
-                            }
+                    // Mistura áudio de microfone / voz gravado nos canais
+                    tracks.filter { !it.muted && it.sourceType == "VOZ / MIC" && it.pcmBytes.size >= 2 }.forEach { tr ->
+                        val bb = ByteBuffer.wrap(tr.pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+                        var i = 0
+                        while (bb.remaining() >= 2 && i < totalSamples) {
+                            val s = bb.short / 32768.0
+                            mixBuffer[i] += s * 0.85
+                            i++
                         }
                     }
 
-                    for (tr in tracks) {
-                        if (!tr.muted && tr.sourceType != "VOZ / MIC") {
-                            val activeMap = mutableMapOf<Int, Pair<Long, Float>>()
-                            val sorted = tr.events.sortedBy { it.timeMs }
-                            for (ev in sorted) {
-                                if (ev.isNoteOn) {
-                                    activeMap[ev.key] = ev.timeMs to ev.velocity
-                                } else {
-                                    val startPair = activeMap.remove(ev.key)
-                                    if (startPair != null) {
-                                        addSynthNoteToMix(
-                                            mixBuffer = mixBuffer,
-                                            sampleRate = sampleRate,
-                                            midiNote = ev.key,
-                                            velocity = startPair.second,
-                                            startMs = startPair.first,
-                                            endMs = ev.timeMs.coerceAtLeast(startPair.first + 90L)
-                                        )
-                                    }
+                    // Renderiza notas MIDI/teclado em síntese limpa para exportar WAV
+                    tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.forEach { tr ->
+                        val activeMap = mutableMapOf<Int, Pair<Long, Float>>()
+                        val sorted = tr.events.sortedBy { it.timeMs }
+                        sorted.forEach { ev ->
+                            if (ev.isNoteOn) {
+                                activeMap[ev.key] = ev.timeMs to ev.velocity
+                            } else {
+                                val startPair = activeMap.remove(ev.key)
+                                if (startPair != null) {
+                                    addSynthNoteToMix(
+                                        mixBuffer = mixBuffer,
+                                        sampleRate = sampleRate,
+                                        midiNote = ev.key,
+                                        velocity = startPair.second,
+                                        startMs = startPair.first,
+                                        endMs = ev.timeMs.coerceAtLeast(startPair.first + 90L)
+                                    )
                                 }
                             }
-                            for ((key, startPair) in activeMap.entries) {
-                                addSynthNoteToMix(
-                                    mixBuffer = mixBuffer,
-                                    sampleRate = sampleRate,
-                                    midiNote = key,
-                                    velocity = startPair.second,
-                                    startMs = startPair.first,
-                                    endMs = (startPair.first + 450L).coerceAtMost(totalMs)
-                                )
-                            }
+                        }
+                        activeMap.forEach { (key, startPair) ->
+                            addSynthNoteToMix(
+                                mixBuffer = mixBuffer,
+                                sampleRate = sampleRate,
+                                midiNote = key,
+                                velocity = startPair.second,
+                                startMs = startPair.first,
+                                endMs = (startPair.first + 450L).coerceAtMost(totalMs)
+                            )
                         }
                     }
 
@@ -532,9 +352,8 @@ class MainActivity : ComponentActivity() {
         startMs: Long,
         endMs: Long
     ) {
-        if (mixBuffer.isEmpty()) return
         val startIdx = ((startMs * sampleRate) / 1000L).toInt().coerceIn(0, mixBuffer.size - 1)
-        val releaseTailSamples = (sampleRate * 0.25).toInt().coerceAtLeast(1)
+        val releaseTailSamples = (sampleRate * 0.25).toInt()
         val endIdx = (((endMs * sampleRate) / 1000L).toInt() + releaseTailSamples).coerceIn(startIdx + 1, mixBuffer.size)
         val noteOffIdx = ((endMs * sampleRate) / 1000L).toInt().coerceIn(startIdx + 1, endIdx)
         val freq = 440.0 * 2.0.pow((midiNote - 69) / 12.0)
@@ -543,10 +362,10 @@ class MainActivity : ComponentActivity() {
         for (i in startIdx until endIdx) {
             val t = (i - startIdx).toDouble() / sampleRate
             val env = if (i < noteOffIdx) {
-                val attack = ((i - startIdx) / (sampleRate * 0.015).coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
-                attack * (0.65 + 0.35 * exp(-t * 1.4))
+                val attack = ((i - startIdx) / (sampleRate * 0.015)).coerceIn(0.0, 1.0)
+                attack * (0.65 + 0.35 * kotlin.math.exp(-t * 1.4))
             } else {
-                val rem = (endIdx - i).toDouble() / releaseTailSamples
+                val rem = (endIdx - i).toDouble() / releaseTailSamples.coerceAtLeast(1)
                 rem.coerceIn(0.0, 1.0) * 0.5
             }
             val wave = sin(2.0 * PI * freq * t) * 0.72 +
@@ -565,8 +384,8 @@ class MainActivity : ComponentActivity() {
             header.put("WAVE".toByteArray(Charsets.US_ASCII))
             header.put("fmt ".toByteArray(Charsets.US_ASCII))
             header.putInt(16)
-            header.putShort(1)
-            header.putShort(1)
+            header.putShort(1) // PCM
+            header.putShort(1) // Mono
             header.putInt(sampleRate)
             header.putInt(sampleRate * 2)
             header.putShort(2)
@@ -637,7 +456,6 @@ class MainActivity : ComponentActivity() {
         val orient = prefs.getString(K_ORIENT, "auto") ?: "auto"
         applyOrientation(orient)
 
-        invertSustainPolarity = prefs.getBoolean(K_INV_SUSTAIN, false)
         val concurrent = prefs.getBoolean(K_CONCURRENT, true)
         currentBufferBursts = prefs.getInt(K_BUFFER_BURSTS, 2).coerceIn(1, 6)
         autoConnectMidiEnabled = prefs.getBoolean(K_AUTO_MIDI, true)
@@ -646,20 +464,17 @@ class MainActivity : ComponentActivity() {
         nativeStartAudio()
         setupMidi()
         refreshAudio(autoPreferPlate = true)
-        for (cat in CATEGORIES) {
-            File(filesDir, "soundfonts/$cat").mkdirs()
-        }
+        CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() }
 
         val vol = prefs.getFloat(K_VOL, 0.85f).coerceIn(0f, 1f)
         val oct = prefs.getInt(K_OCT, 3).coerceIn(1, 6)
-        val layers = ensureTwelveLayers(deserializeLayers(prefs.getString(K_LAYERS, null)))
+        val layers = deserializeLayers(prefs.getString(K_LAYERS, null))
         val legacyMap = parseMap(prefs.getString(K_MIDI_MAP, null))
         val profiles = loadProfiles(prefs, legacyMap)
         val activeProf = prefs.getString(K_ACTIVE_PROF, null)?.trim()?.takeIf { it.isNotBlank() }
             ?: profiles.keys.firstOrNull() ?: "Controlador Padrão"
         val scenes = loadScenes(prefs)
         val activeScene = prefs.getString(K_ACTIVE_SCENE, "Cena Padrão") ?: "Cena Padrão"
-        val setlist = loadSetlist(prefs)
 
         nativeSetMasterGain(vol)
         applyLayersNative(layers)
@@ -675,15 +490,12 @@ class MainActivity : ComponentActivity() {
                 initialActiveProfileName = activeProf,
                 initialScenes = scenes,
                 initialActiveSceneName = activeScene,
-                initialSetlist = setlist,
                 initialSelectedAudioId = prefs.getInt(K_AUDIO_ID, -1),
                 initialBufferBursts = currentBufferBursts,
                 initialAutoConnectMidi = autoConnectMidiEnabled,
                 initialConcurrentAudio = concurrent,
                 initialGeminiApiKey = prefs.getString(K_AI_KEY, "") ?: "",
                 initialOrientationMode = orient,
-                initialInvertSustain = invertSustainPolarity,
-                onToggleInvertSustain = ::setSustainInverted,
                 onPasteClipboard = ::clipboardRead,
                 onCopyClipboard = ::clipboardWrite,
                 onSelectOrientationMode = { m ->
@@ -720,7 +532,7 @@ class MainActivity : ComponentActivity() {
                 onApplyFullLayers = ::applyLayersNative,
                 onSaveAllConfig = { lList, mVol, bOct, mMap, profs, aProf, scns, aScn ->
                     prefs.edit()
-                        .putString(K_LAYERS, serializeLayers(ensureTwelveLayers(lList)))
+                        .putString(K_LAYERS, serializeLayers(lList))
                         .putString(K_MIDI_MAP, serializeMap(mMap))
                         .putFloat(K_VOL, mVol)
                         .putInt(K_OCT, bOct)
@@ -728,18 +540,20 @@ class MainActivity : ComponentActivity() {
                     saveProfiles(prefs, profs, aProf)
                     saveScenes(prefs, scns, aScn)
                 },
-                onSaveSetlist = { list -> saveSetlist(prefs, list) },
                 onExportBackupJson = ::buildBackup,
                 onImportBackupJson = ::parseBackup,
-                onNoteOn = ::safeNoteOn,
-                onNoteOff = ::safeNoteOff,
+                onNoteOn = ::nativeNoteOn,
+                onNoteOff = ::nativeNoteOff,
                 onPitchBend = ::nativeSetPitchBend,
-                onSustain = ::safeSetSustain,
+                onSustain = ::nativeSetSustain,
                 onMasterGain = { g ->
                     nativeSetMasterGain(g)
                     prefs.edit().putFloat(K_VOL, g.coerceIn(0f, 1f)).apply()
                 },
-                onAllNotesOff = ::safeAllNotesOff,
+                onAllNotesOff = {
+                    nativeSetSustain(false)
+                    nativeAllNotesOff()
+                },
                 onSaveChords = { txt -> prefs.edit().putString(K_CHORDS, txt).apply() },
                 onStartMicCapture = ::startMicCapture,
                 onStopMicCapture = ::stopMicCapture,
@@ -749,38 +563,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applySingleLayerNative(l: LayerUiState) {
-        nativeSetLayerConfig(
-            l.index,
-            l.enabled,
-            l.presetIndex.coerceAtLeast(0),
-            l.minKey,
-            l.maxKey,
-            l.octaveOffset,
-            l.volume01
-        )
+        nativeSetLayerConfig(l.index, l.enabled, l.presetIndex.coerceAtLeast(0), l.minKey, l.maxKey, l.octaveOffset, l.volume01)
     }
 
     private fun applyLayersNative(list: List<LayerUiState>) {
-        for (l in ensureTwelveLayers(list)) {
-            if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
-                nativeLoadLayerSoundFont(l.index, l.sfPath)
-            }
+        list.forEach { l ->
+            if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) nativeLoadLayerSoundFont(l.index, l.sfPath)
             applySingleLayerNative(l)
         }
     }
 
-    private fun parseMap(raw: String?): MutableMap<String, String> {
-        val result = mutableMapOf<String, String>()
-        if (raw != null) {
-            for (part in raw.split(";")) {
-                val i = part.indexOf("=")
-                if (i > 0) {
-                    result[part.substring(0, i).trim()] = part.substring(i + 1).trim()
-                }
-            }
-        }
-        return result
-    }
+    private fun parseMap(raw: String?): MutableMap<String, String> =
+        raw?.split(";")?.mapNotNull {
+            val i = it.indexOf("=")
+            if (i > 0) it.substring(0, i).trim() to it.substring(i + 1).trim() else null
+        }?.toMap()?.toMutableMap() ?: mutableMapOf()
 
     private fun serializeMap(map: Map<String, String>): String =
         map.entries.joinToString(";") { "${it.key}=${it.value}" }
@@ -790,11 +587,7 @@ class MainActivity : ComponentActivity() {
         prefs.getString(K_PROFILES, null)?.let { raw ->
             runCatching {
                 val obj = JSONObject(raw)
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    if (k.isNotBlank()) out[k.trim()] = parseMap(obj.optString(k, ""))
-                }
+                obj.keys().forEach { k -> if (k.isNotBlank()) out[k.trim()] = parseMap(obj.optString(k, "")) }
             }
         }
         if (out.isEmpty()) out["Controlador Padrão"] = fallback.toMutableMap()
@@ -802,52 +595,40 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun saveProfiles(prefs: SharedPreferences, profs: Map<String, Map<String, String>>, active: String) {
-        val obj = JSONObject()
-        for (entry in profs.entries) {
-            obj.put(entry.key, serializeMap(entry.value))
-        }
+        val obj = JSONObject().apply { profs.forEach { (k, v) -> put(k, serializeMap(v)) } }
         prefs.edit().putString(K_PROFILES, obj.toString()).putString(K_ACTIVE_PROF, active).apply()
     }
 
     private fun serializeLayers(list: List<LayerUiState>): String =
-        ensureTwelveLayers(list).joinToString("|") { l ->
+        list.joinToString("|") { l ->
             listOf(
-                l.index,
-                if (l.enabled) 1 else 0,
+                l.index, if (l.enabled) 1 else 0,
                 l.sfPath.replace("|", "").replace("~~", ""),
                 l.sfLabel.replace("|", "").replace("~~", ""),
-                l.presetIndex,
-                l.presetName.replace("|", "").replace("~~", ""),
-                l.minKey,
-                l.maxKey,
-                l.octaveOffset,
-                l.volume01
+                l.presetIndex, l.presetName.replace("|", "").replace("~~", ""),
+                l.minKey, l.maxKey, l.octaveOffset, l.volume01
             ).joinToString("~~")
         }
 
     private fun deserializeLayers(raw: String?): List<LayerUiState> {
-        val base = MutableList(TOTAL_LAYER_SLOTS) { LayerUiState(it, enabled = false, presetIndex = -1) }
-        if (raw != null) {
-            for (entry in raw.split("|")) {
-                val p = entry.split("~~")
-                val idx = p.getOrNull(0)?.toIntOrNull()
-                if (p.size >= 9 && idx != null && idx in 0 until TOTAL_LAYER_SLOTS) {
-                    val pIdx = p[4].toIntOrNull() ?: -1
-                    val minK = (p[6].toIntOrNull() ?: 0).coerceIn(0, 127)
-                    val maxK = (p[7].toIntOrNull() ?: 127).coerceIn(minK, 127)
-                    base[idx] = LayerUiState(
-                        index = idx,
-                        enabled = p[1] == "1",
-                        sfPath = p[2],
-                        sfLabel = p[3],
-                        presetIndex = if (pIdx >= 0) pIdx else -1,
-                        presetName = p[5],
-                        minKey = minK,
-                        maxKey = maxK,
-                        octaveOffset = (p[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
-                        volume01 = (p.getOrNull(9)?.toFloatOrNull() ?: 1f).coerceIn(0f, 1f)
-                    )
-                }
+        val base = MutableList(12) { LayerUiState(it, enabled = false, presetIndex = -1) }
+        raw?.split("|")?.forEach { entry ->
+            val p = entry.split("~~")
+            val idx = p.getOrNull(0)?.toIntOrNull()
+            if (p.size >= 9 && idx != null && idx in 0 until 12) {
+                val pIdx = p[4].toIntOrNull() ?: -1
+                base[idx] = LayerUiState(
+                    index = idx,
+                    enabled = p[1] == "1",
+                    sfPath = p[2],
+                    sfLabel = p[3],
+                    presetIndex = if (pIdx >= 0) pIdx else -1,
+                    presetName = p[5],
+                    minKey = (p[6].toIntOrNull() ?: 0).coerceIn(0, 127),
+                    maxKey = (p[7].toIntOrNull() ?: 127).coerceIn(0, 127),
+                    octaveOffset = (p[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
+                    volume01 = (p.getOrNull(9)?.toFloatOrNull() ?: 1f).coerceIn(0f, 1f)
+                )
             }
         }
         return base
@@ -858,108 +639,36 @@ class MainActivity : ComponentActivity() {
         prefs.getString(K_SCENES, null)?.let { raw ->
             runCatching {
                 val obj = JSONObject(raw)
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    if (k.isNotBlank()) out[k.trim()] = ensureTwelveLayers(deserializeLayers(obj.optString(k, "")))
-                }
+                obj.keys().forEach { k -> if (k.isNotBlank()) out[k.trim()] = deserializeLayers(obj.optString(k, "")) }
             }
         }
         return out
     }
 
     private fun saveScenes(prefs: SharedPreferences, scenes: Map<String, List<LayerUiState>>, active: String) {
-        val obj = JSONObject()
-        for (entry in scenes.entries) {
-            obj.put(entry.key, serializeLayers(entry.value))
-        }
+        val obj = JSONObject().apply { scenes.forEach { (k, v) -> put(k, serializeLayers(v)) } }
         prefs.edit().putString(K_SCENES, obj.toString()).putString(K_ACTIVE_SCENE, active).apply()
     }
 
-    private fun loadSetlist(prefs: SharedPreferences): MutableList<SetlistSong> {
-        val out = mutableListOf<SetlistSong>()
-        prefs.getString(K_SETLIST, null)?.let { raw ->
-            runCatching {
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val title = o.optString("title", "").trim()
-                    if (title.isNotBlank()) {
-                        out.add(
-                            SetlistSong(
-                                title = title,
-                                songKey = o.optString("songKey", "C"),
-                                bpm = o.optInt("bpm", 72).coerceIn(50, 190),
-                                sceneName = o.optString("sceneName", "Cena Padrão"),
-                                chords = o.optString("chords", "")
-                            )
-                        )
-                    }
-                }
-            }
-        }
-        return out
-    }
-
-    private fun saveSetlist(prefs: SharedPreferences, list: List<SetlistSong>) {
-        val arr = JSONArray()
-        for (s in list) {
-            arr.put(
-                JSONObject().apply {
-                    put("title", s.title)
-                    put("songKey", s.songKey)
-                    put("bpm", s.bpm)
-                    put("sceneName", s.sceneName)
-                    put("chords", s.chords)
-                }
-            )
-        }
-        prefs.edit().putString(K_SETLIST, arr.toString()).apply()
-    }
-
-    private fun buildBackup(
-        profs: Map<String, Map<String, String>>,
-        activeProf: String,
-        scns: Map<String, List<LayerUiState>>,
-        activeScn: String
-    ): String {
-        val profObj = JSONObject()
-        for (entry in profs.entries) {
-            profObj.put(entry.key, serializeMap(entry.value))
-        }
-        val scnObj = JSONObject()
-        for (entry in scns.entries) {
-            scnObj.put(entry.key, serializeLayers(entry.value))
-        }
-        return JSONObject().apply {
+    private fun buildBackup(profs: Map<String, Map<String, String>>, activeProf: String, scns: Map<String, List<LayerUiState>>, activeScn: String): String =
+        JSONObject().apply {
             put("version", 1)
             put("activeProfile", activeProf)
             put("activeScene", activeScn)
-            put("midiProfiles", profObj)
-            put("scenes", scnObj)
+            put("midiProfiles", JSONObject().apply { profs.forEach { (k, v) -> put(k, serializeMap(v)) } })
+            put("scenes", JSONObject().apply { scns.forEach { (k, v) -> put(k, serializeLayers(v)) } })
         }.toString()
-    }
 
     private fun parseBackup(raw: String): BackupBundle? = runCatching {
-        val trimmed = raw.trim()
-        if (!trimmed.startsWith("{")) return@runCatching null
-        val root = JSONObject(trimmed)
+        val root = JSONObject(raw.trim())
         val profs = mutableMapOf<String, MutableMap<String, String>>().apply {
             root.optJSONObject("midiProfiles")?.let { o ->
-                val keys = o.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    if (k.isNotBlank()) put(k.trim(), parseMap(o.optString(k, "")))
-                }
+                o.keys().forEach { k -> if (k.isNotBlank()) put(k.trim(), parseMap(o.optString(k, ""))) }
             }
         }
         val scns = mutableMapOf<String, List<LayerUiState>>().apply {
             root.optJSONObject("scenes")?.let { o ->
-                val keys = o.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    if (k.isNotBlank()) put(k.trim(), ensureTwelveLayers(deserializeLayers(o.optString(k, ""))))
-                }
+                o.keys().forEach { k -> if (k.isNotBlank()) put(k.trim(), deserializeLayers(o.optString(k, ""))) }
             }
         }
         BackupBundle(profs, scns, root.optString("activeProfile", ""), root.optString("activeScene", ""))
@@ -969,11 +678,7 @@ class MainActivity : ComponentActivity() {
         val am = audioManager ?: return
         am.mode = AudioManager.MODE_NORMAL
         @Suppress("DEPRECATION")
-        am.requestAudioFocus(
-            null,
-            AudioManager.STREAM_MUSIC,
-            if (concurrent) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK else AudioManager.AUDIOFOCUS_GAIN
-        )
+        am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, if (concurrent) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK else AudioManager.AUDIOFOCUS_GAIN)
     }
 
     private fun refreshAudio(autoPreferPlate: Boolean = false) {
@@ -994,12 +699,7 @@ class MainActivity : ComponentActivity() {
                         else -> "Saída (${dev.type})"
                     }
                     val prod = dev.productName?.toString()?.takeIf { it.isNotBlank() }
-                    AudioDeviceEntry(
-                        id = dev.id,
-                        label = if (prod != null && prod != typeName) "$prod ($typeName)" else typeName,
-                        typeName = typeName,
-                        isUsbPlate = isUsb
-                    )
+                    AudioDeviceEntry(dev.id, if (prod != null && prod != typeName) "$prod ($typeName)" else typeName, typeName, isUsb)
                 }
             } else emptyList()
             audioDevices.clear()
@@ -1033,9 +733,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readPresets(layerIdx: Int): List<String> =
-        (0 until nativeGetLayerPresetCount(layerIdx).coerceAtLeast(0)).map { i ->
-            nativeGetLayerPresetName(layerIdx, i).ifBlank { "Timbre ${i + 1}" }
-        }
+        (0 until nativeGetLayerPresetCount(layerIdx)).map { i -> nativeGetLayerPresetName(layerIdx, i).ifBlank { "Timbre ${i + 1}" } }
 
     private fun loadSfPath(layerIdx: Int, path: String, label: String, onResult: (LayerSfLoadResult) -> Unit) {
         scope.launch {
@@ -1093,34 +791,31 @@ class MainActivity : ComponentActivity() {
                     onMidiAdded?.invoke(e)
                 }
             }
-
             override fun onDeviceRemoved(d: MidiDeviceInfo) {
                 val nm = d.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI #${d.id}"
                 mainHandler.post {
                     val active = activeMidiIds.remove(d.id)
-                    midiIoHandler.post { runCatching { openedMidiDevices.remove(d.id)?.close() } }
+                    openedMidiDevices.remove(d.id)?.close()
                     midiDevices.removeAll { it.id == d.id }
-                    safeAllNotesOff()
+                    nativeSetSustain(false); nativeAllNotesOff()
                     if (active) onMidiRemoved?.invoke(nm)
                 }
             }
         }
         deviceCallback = cb
-        @Suppress("DEPRECATION")
-        mgr.registerDeviceCallback(cb, midiIoHandler)
+        @Suppress("DEPRECATION") mgr.registerDeviceCallback(cb, midiIoHandler)
         refreshMidi(notify = false, autoConnectOnStart = autoConnectMidiEnabled)
     }
 
     private fun refreshMidi(notify: Boolean, autoConnectOnStart: Boolean = false) {
         val mgr = midiManager ?: return
         midiIoHandler.post {
-            @Suppress("DEPRECATION")
-            val entries = mgr.devices.map(::makeMidi)
+            @Suppress("DEPRECATION") val entries = mgr.devices.map(::makeMidi)
             val ids = entries.map { it.id }.toSet()
             mainHandler.post {
                 midiDevices.removeAll { it.id !in ids }
-                activeMidiIds.removeAll { it.id !in ids }
-                for (e in entries) {
+                activeMidiIds.removeAll { it !in ids }
+                entries.forEach { e ->
                     if (midiDevices.none { it.id == e.id }) {
                         midiDevices.add(e)
                         if (autoConnectOnStart) {
@@ -1153,8 +848,8 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             activeMidiIds.remove(entry.id)
-            midiIoHandler.post { runCatching { openedMidiDevices.remove(entry.id)?.close() } }
-            safeAllNotesOff()
+            midiIoHandler.post { openedMidiDevices.remove(entry.id)?.close() }
+            nativeSetSustain(false); nativeAllNotesOff()
         }
     }
 
@@ -1163,10 +858,7 @@ class MainActivity : ComponentActivity() {
         val end = offset + count
         while (i < end) {
             val st = msg[i].toInt() and 0xFF
-            if (st >= 0xF8) {
-                i++
-                continue
-            }
+            if (st >= 0xF8) { i++; continue }
             when (st and 0xF0) {
                 0x90 -> {
                     if (i + 2 < end) {
@@ -1174,74 +866,54 @@ class MainActivity : ComponentActivity() {
                         val v = msg[i + 2].toInt() and 0x7F
                         if (v == 0) {
                             mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
-                            safeNoteOff(n)
+                            nativeNoteOff(n)
                         } else {
                             mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }
-                            safeNoteOn(n, v / 127f)
+                            nativeNoteOn(n, v / 127f)
                         }
                     }
                     i += 3
                 }
-
                 0x80 -> {
                     if (i + 2 < end) {
                         val n = msg[i + 1].toInt() and 0x7F
                         mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
-                        safeNoteOff(n)
+                        nativeNoteOff(n)
                     }
                     i += 3
                 }
-
                 0xB0 -> {
                     if (i + 2 < end) {
                         val cc = msg[i + 1].toInt() and 0x7F
                         val v7 = msg[i + 2].toInt() and 0x7F
-                        when (cc) {
-                            64, 66 -> {
-                                val rawDown = v7 >= 64
-                                val effectiveDown = if (invertSustainPolarity) !rawDown else rawDown
-                                safeSetSustain(rawDown)
-                                mainHandler.post { onMidiCode?.invoke("CC:$cc", if (effectiveDown) 127 else 0) }
-                            }
-                            120, 123 -> {
-                                safeAllNotesOff()
-                                mainHandler.post { onMidiCode?.invoke("PANIC", 0) }
-                            }
-                            else -> {
-                                mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
-                            }
+                        if (cc == 64) {
+                            val down = v7 >= 64
+                            nativeSetSustain(down)
+                            mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
+                        } else if (cc == 120 || cc == 123) {
+                            nativeSetSustain(false); nativeAllNotesOff()
+                            mainHandler.post { onMidiCode?.invoke("PANIC", 0) }
+                        } else {
+                            mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
                         }
                     }
                     i += 3
                 }
-
-                0xE0 -> {
-                    if (i + 2 < end) {
-                        nativeSetPitchBend(((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F))
-                    }
-                    i += 3
-                }
-
+                0xE0 -> { if (i + 2 < end) nativeSetPitchBend(((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F)); i += 3 }
                 else -> i++
             }
         }
     }
 
-    override fun onPause() {
-        super.onPause()
-        safeAllNotesOff()
-    }
+    override fun onPause() { super.onPause(); nativeSetSustain(false); nativeAllNotesOff() }
 
     override fun onDestroy() {
         stopMicCapture()
-        safeAllNotesOff()
-        mainHandler.removeCallbacksAndMessages(null)
+        nativeSetSustain(false); nativeAllNotesOff()
         scope.cancel()
-        for (dev in openedMidiDevices.values) {
-            runCatching { dev.close() }
-        }
+        openedMidiDevices.values.forEach { runCatching { it.close() } }
         openedMidiDevices.clear()
-        deviceCallback?.let { runCatching { midiManager?.unregisterDeviceCallback(it) } }
+        deviceCallback?.let { midiManager?.unregisterDeviceCallback(it) }
         midiIoThread.quitSafely()
         nativeStopAudio()
         super.onDestroy()
@@ -1249,82 +921,33 @@ class MainActivity : ComponentActivity() {
 }
 
 private suspend fun askGemini(apiKey: String, prompt: String, chords: String): String = withContext(Dispatchers.IO) {
-    if (apiKey.isBlank()) return@withContext "Cole sua chave da API Gemini acima para usar o assistente."
+    if (apiKey.isBlank()) return@withContext "Cole sua chave da API Gemini para usar o assistente."
     runCatching {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            connectTimeout = 15000
-            readTimeout = 25000
-            doOutput = true
+            connectTimeout = 15000; readTimeout = 25000; doOutput = true
         }
         val text = buildString {
             append("Assistente de teclado e harmonia em português.\n")
-            if (chords.isNotBlank()) append("Cifras atuais:\n$chords\n\n")
+            if (chords.isNotBlank()) append("Cifras:\n$chords\n\n")
             append("Pedido: $prompt")
         }
-        val body = JSONObject().put(
-            "contents",
-            JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text))))
-        )
-        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-            it.write(body.toString())
-            it.flush()
-        }
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))))
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()); it.flush() }
         val code = conn.responseCode
-        val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)
-            ?.use { BufferedReader(InputStreamReader(it)).readText() }
-            .orEmpty()
+        val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { BufferedReader(InputStreamReader(it)).readText() }.orEmpty()
         conn.disconnect()
-        if (code !in 200..299) {
-            "Erro da API ($code)."
-        } else {
-            JSONObject(raw)
-                .optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
-                ?.optString("text")?.trim()
-                .takeUnless { it.isNullOrBlank() } ?: "Sem resposta."
-        }
+        if (code !in 200..299) "Erro da API ($code)."
+        else JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+            ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")?.trim().takeUnless { it.isNullOrBlank() } ?: "Sem resposta."
     }.getOrElse { "Falha de rede: ${it.message}" }
 }
 
 private fun noteName(midi: Int): String {
-    val safeMidi = midi.coerceIn(0, 127)
     val n = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-    return "${n[safeMidi % 12]}${(safeMidi / 12) - 1}"
-}
-
-private fun buildPadsForKey(rootKey: String): List<PadPresetItem> {
-    val rootOffsets = mapOf(
-        "C" to 0,
-        "D" to 2,
-        "E" to 4,
-        "F" to 5,
-        "G" to 7,
-        "A" to 9,
-        "B" to 11,
-        "Bb" to 10
-    )
-    val base = rootOffsets[rootKey] ?: 0
-    fun chordNotes(semi: Int, intervals: List<Int>): List<Int> =
-        intervals.map { (36 + base + semi + it).coerceIn(24, 84) }
-
-    fun degreeLabel(semi: Int, suffix: String): String {
-        val names = arrayOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
-        return "${names[(base + semi) % 12]}$suffix"
-    }
-
-    return listOf(
-        PadPresetItem("${degreeLabel(0, "")} Pad", "I", chordNotes(0, listOf(0, 12, 19, 24, 28)), Color(0xFFFFB300)),
-        PadPresetItem("${degreeLabel(7, "")} Pad", "V", chordNotes(7, listOf(0, 12, 19, 24, 28)), Color(0xFF38BDF8)),
-        PadPresetItem("${degreeLabel(9, "m")} Pad", "vi", chordNotes(9, listOf(0, 12, 15, 19, 24)), Color(0xFF4CAF50)),
-        PadPresetItem("${degreeLabel(5, "")} Pad", "IV", chordNotes(5, listOf(0, 12, 19, 24, 28)), Color(0xFFF472B6)),
-        PadPresetItem("${degreeLabel(2, "m")} Pad", "ii", chordNotes(2, listOf(0, 12, 15, 19, 24)), Color(0xFFA78BFA)),
-        PadPresetItem("${degreeLabel(4, "m")} Pad", "iii", chordNotes(4, listOf(0, 12, 15, 19, 24)), Color(0xFFFB7185)),
-        PadPresetItem("${degreeLabel(10, "")} Pad", "bVII", chordNotes(10, listOf(0, 12, 19, 24, 28)), Color(0xFF26A69A)),
-        PadPresetItem("${degreeLabel(0, "sus2")} Pad", "Isus2", chordNotes(0, listOf(0, 7, 12, 14, 19)), Color(0xFFFF7043))
-    )
+    return "${n[(midi % 12).coerceIn(0, 11)]}${(midi / 12) - 1}"
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -1333,7 +956,6 @@ private fun TunedWebView(
     url: String,
     zoomPercent: Int,
     desktopUserAgent: Boolean,
-    hideYouTubeHeader: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val mobileUa = remember {
@@ -1343,22 +965,6 @@ private fun TunedWebView(
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     }
     val targetUa = if (desktopUserAgent) desktopUa else mobileUa
-
-    fun injectYtCleanCss(wv: WebView?, loadedUrl: String?) {
-        if (!hideYouTubeHeader) return
-        if (loadedUrl?.contains("youtube.com", ignoreCase = true) == true || wv?.url?.contains("youtube.com", ignoreCase = true) == true) {
-            wv?.evaluateJavascript(
-                """
-                (function() {
-                    var style = document.createElement('style');
-                    style.innerHTML = 'ytm-mobile-topbar-renderer, #masthead, .mobile-topbar-header { display: none !important; }';
-                    document.head.appendChild(style);
-                })();
-                """.trimIndent(),
-                null
-            )
-        }
-    }
 
     AndroidView(
         factory = { context ->
@@ -1378,7 +984,6 @@ private fun TunedWebView(
                     override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                         super.onPageFinished(view, loadedUrl)
                         view?.setInitialScale(zoomPercent.coerceIn(45, 150))
-                        injectYtCleanCss(view, loadedUrl)
                     }
                 }
                 loadUrl(url)
@@ -1392,7 +997,6 @@ private fun TunedWebView(
                 wv.loadUrl(url)
             }
             wv.setInitialScale(zoomPercent.coerceIn(45, 150))
-            injectYtCleanCss(wv, wv.url)
         },
         modifier = modifier
             .fillMaxWidth()
@@ -1402,14 +1006,7 @@ private fun TunedWebView(
 }
 
 @Composable
-private fun ChannelFader(
-    value: Float,
-    active: Boolean,
-    onChange: (Float) -> Unit,
-    onDone: () -> Unit,
-    onLongPress: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun ChannelFader(value: Float, active: Boolean, onChange: (Float) -> Unit, onDone: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(
         modifier = modifier
             .pointerInput(active) {
@@ -1418,13 +1015,7 @@ private fun ChannelFader(
                     onChange((value - dy / size.height.coerceAtLeast(1)).coerceIn(0f, 1f))
                 }
             }
-            .combinedClickable(
-                onClick = {
-                    onChange(if (value > 0.05f) 0f else 1f)
-                    onDone()
-                },
-                onLongClick = onLongPress
-            ),
+            .combinedClickable(onClick = { onChange(if (value > 0.05f) 0f else 1f); onDone() }, onLongClick = onLongPress),
         contentAlignment = Alignment.Center
     ) {
         val travel = (maxHeight - 20.dp).coerceAtLeast(1.dp)
@@ -1432,8 +1023,8 @@ private fun ChannelFader(
             Modifier.fillMaxHeight().align(Alignment.CenterStart),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            for (mark in listOf("100", "75", "50", "25", "0")) {
-                Text(mark, fontSize = 7.sp, color = Color(0xFF94A3B8), lineHeight = 8.sp)
+            listOf("100", "75", "50", "25", "0").forEach { mark ->
+                Text(mark, fontSize = 7.sp, color = Color(0xFF64748B), lineHeight = 8.sp)
             }
         }
         Box(
@@ -1506,7 +1097,7 @@ private fun Mini61KeyVisualizer(
         ) {
             Box(Modifier.width(kw * whiteNotes.size).fillMaxHeight()) {
                 Row(Modifier.fillMaxSize()) {
-                    for (n in whiteNotes) {
+                    whiteNotes.forEach { n ->
                         val down = pressedNotes.contains(n)
                         val matchingZones = activeLayers.filter { n in it.minKey..it.maxKey }
                         val whiteBg = if (down) {
@@ -1525,11 +1116,7 @@ private fun Mini61KeyVisualizer(
                                     detectTapGestures(
                                         onPress = {
                                             onPressNote(n, 0.78f)
-                                            try {
-                                                tryAwaitRelease()
-                                            } finally {
-                                                onReleaseNote(n)
-                                            }
+                                            try { tryAwaitRelease() } finally { onReleaseNote(n) }
                                         }
                                     )
                                 }
@@ -1541,7 +1128,7 @@ private fun Mini61KeyVisualizer(
                                         .padding(top = 2.dp, start = 2.dp, end = 2.dp),
                                     horizontalArrangement = Arrangement.spacedBy(1.dp)
                                 ) {
-                                    for (z in matchingZones.take(3)) {
+                                    matchingZones.take(3).forEach { z ->
                                         Box(
                                             Modifier
                                                 .weight(1f)
@@ -1567,7 +1154,7 @@ private fun Mini61KeyVisualizer(
                     }
                 }
 
-                for ((wi, n) in blackNotes) {
+                blackNotes.forEach { (wi, n) ->
                     val down = pressedNotes.contains(n)
                     val blackBg = if (down) {
                         Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7)))
@@ -1587,11 +1174,7 @@ private fun Mini61KeyVisualizer(
                                 detectTapGestures(
                                     onPress = {
                                         onPressNote(n, 0.82f)
-                                        try {
-                                            tryAwaitRelease()
-                                        } finally {
-                                            onReleaseNote(n)
-                                        }
+                                        try { tryAwaitRelease() } finally { onReleaseNote(n) }
                                     }
                                 )
                             },
@@ -1616,37 +1199,25 @@ private fun Mini61KeyVisualizer(
 }
 
 @Composable
-private fun KontaktLevelMeter(
-    level01: Float,
-    muted: Boolean,
-    compact: Boolean = false,
-    modifier: Modifier = Modifier
-) {
+private fun KontaktLevelMeter(level01: Float, muted: Boolean, modifier: Modifier = Modifier) {
     val clamped = if (muted) 0f else level01.coerceIn(0f, 1f)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF090C11))
-            .border(1.dp, Color(0xFF28303D), RoundedCornerShape(7.dp))
-            .padding(horizontal = 6.dp, vertical = if (compact) 4.dp else 8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+            .border(1.dp, Color(0xFF28303D), RoundedCornerShape(8.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        if (!compact) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("SAÍDA / SINAL", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFCBD5E1))
-                Text(
-                    if (muted) "MUTED" else "${(clamped * 100).toInt()}%",
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (muted) Color(0xFFEF5350) else Color(0xFFFFB300)
-                )
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("MASTER BUS / PA", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9AA7B8))
+            Text(if (muted) "MUTED" else "${(clamped * 100).toInt()}%", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (muted) Color(0xFFEF5350) else Color(0xFFFFB300))
         }
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(if (compact) 6.dp else 10.dp)
+                .height(10.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(Color(0xFF151B24))
         ) {
@@ -1709,55 +1280,31 @@ private fun KontaktModuleCard(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TmTimbresApp(
-    initialChordsText: String,
-    initialMasterVolume: Float,
-    initialOctave: Int,
-    initialLayers: List<LayerUiState>,
-    initialMidiMap: Map<String, String>,
-    initialMidiProfiles: Map<String, Map<String, String>>,
-    initialActiveProfileName: String,
-    initialScenes: Map<String, List<LayerUiState>>,
-    initialActiveSceneName: String,
-    initialSetlist: List<SetlistSong>,
-    initialSelectedAudioId: Int,
-    initialBufferBursts: Int,
-    initialAutoConnectMidi: Boolean,
-    initialConcurrentAudio: Boolean,
-    initialGeminiApiKey: String,
-    initialOrientationMode: String,
-    initialInvertSustain: Boolean = false,
-    onToggleInvertSustain: (Boolean) -> Unit = {},
-    onPasteClipboard: () -> String,
-    onCopyClipboard: (String, String) -> Unit,
-    onSelectOrientationMode: (String) -> Unit,
-    onSaveGeminiApiKey: (String) -> Unit,
-    midiDevices: List<MidiDeviceEntry>,
-    activeMidiIds: List<Int>,
-    audioDevices: List<AudioDeviceEntry>,
+    initialChordsText: String, initialMasterVolume: Float, initialOctave: Int,
+    initialLayers: List<LayerUiState>, initialMidiMap: Map<String, String>,
+    initialMidiProfiles: Map<String, Map<String, String>>, initialActiveProfileName: String,
+    initialScenes: Map<String, List<LayerUiState>>, initialActiveSceneName: String,
+    initialSelectedAudioId: Int, initialBufferBursts: Int, initialAutoConnectMidi: Boolean,
+    initialConcurrentAudio: Boolean, initialGeminiApiKey: String, initialOrientationMode: String,
+    onPasteClipboard: () -> String, onCopyClipboard: (String, String) -> Unit,
+    onSelectOrientationMode: (String) -> Unit, onSaveGeminiApiKey: (String) -> Unit,
+    midiDevices: List<MidiDeviceEntry>, activeMidiIds: List<Int>, audioDevices: List<AudioDeviceEntry>,
     onToggleMidiDevice: (MidiDeviceEntry, Boolean) -> Unit,
     onRegisterMidiDetected: (((MidiDeviceEntry) -> Unit)?) -> Unit,
     onRegisterMidiDisconnected: (((String) -> Unit)?) -> Unit,
     onRegisterAutoAudioSelected: (((Int, String) -> Unit)?) -> Unit,
-    onRefreshAudioDevices: () -> Unit,
-    onGetLatencyMs: () -> Float,
+    onRefreshAudioDevices: () -> Unit, onGetLatencyMs: () -> Float,
     onSelectAudioDevice: (Int, Int, Boolean, Boolean) -> Unit,
     onListSavedSfs: () -> List<SavedSfItem>,
     onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit,
     onRegisterMidiHandler: (((String, Int) -> Unit)?) -> Unit,
-    onRefreshMidi: () -> Unit,
-    onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
-    onLayerChanged: (LayerUiState) -> Unit,
-    onApplyFullLayers: (List<LayerUiState>) -> Unit,
+    onRefreshMidi: () -> Unit, onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
+    onLayerChanged: (LayerUiState) -> Unit, onApplyFullLayers: (List<LayerUiState>) -> Unit,
     onSaveAllConfig: (List<LayerUiState>, Float, Int, Map<String, String>, Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> Unit,
-    onSaveSetlist: (List<SetlistSong>) -> Unit,
     onExportBackupJson: (Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> String,
     onImportBackupJson: (String) -> BackupBundle?,
-    onNoteOn: (Int, Float) -> Unit,
-    onNoteOff: (Int) -> Unit,
-    onPitchBend: (Int) -> Unit,
-    onSustain: (Boolean) -> Unit,
-    onMasterGain: (Float) -> Unit,
-    onAllNotesOff: () -> Unit,
+    onNoteOn: (Int, Float) -> Unit, onNoteOff: (Int) -> Unit, onPitchBend: (Int) -> Unit,
+    onSustain: (Boolean) -> Unit, onMasterGain: (Float) -> Unit, onAllNotesOff: () -> Unit,
     onSaveChords: (String) -> Unit,
     onStartMicCapture: () -> Unit = {},
     onStopMicCapture: () -> ByteArray = { ByteArray(0) },
@@ -1765,18 +1312,18 @@ fun TmTimbresApp(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 0 = Faders, 3 = Piano, 6 = Pads, 1 = DAW, 2 = Estudo / IA, 7 = Config
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
     var webZoom by rememberSaveable { mutableIntStateOf(78) }
-    var desktopMode by remember { mutableStateOf(false) }
+    var desktopMode by rememberSaveable { mutableStateOf(false) }
 
     var configSection by rememberSaveable { mutableStateOf("audio") }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
-    var invertSustain by rememberSaveable { mutableStateOf(initialInvertSustain) }
     var sfItems by remember { mutableStateOf(onListSavedSfs()) }
-    var octave by remember { mutableIntStateOf(initialOctave.coerceIn(1, 6)) }
+    var octave by remember { mutableIntStateOf(initialOctave) }
     var sustain by remember { mutableStateOf(false) }
-    var masterVol by remember { mutableFloatStateOf(initialMasterVolume.coerceIn(0f, 1f)) }
+    var masterVol by remember { mutableFloatStateOf(initialMasterVolume) }
     var muted by remember { mutableStateOf(false) }
     var audioId by remember { mutableIntStateOf(initialSelectedAudioId) }
     var bufferBursts by remember { mutableIntStateOf(initialBufferBursts.coerceIn(1, 6)) }
@@ -1792,116 +1339,31 @@ fun TmTimbresApp(
     var rhythmVol by remember { mutableFloatStateOf(0.55f) }
     var step by remember { mutableIntStateOf(0) }
     val rhythmHandler = remember { Handler(Looper.getMainLooper()) }
-    var rhythmRunnable by remember { mutableStateOf<Runnable?>(null) }
 
-    val layers = remember {
-        mutableStateListOf<LayerUiState>().apply { addAll(ensureTwelveLayers(initialLayers)) }
-    }
+    val layers = remember { mutableStateListOf<LayerUiState>().apply { addAll(initialLayers.take(12)) } }
     var visibleFaders by rememberSaveable { mutableIntStateOf(4) }
-    val faderSavedStates = remember { mutableStateMapOf<Int, Boolean>() }
-    var padOnlyMode by remember { mutableStateOf(false) }
+
+    // Pad independente dos faders (usa slot 11 como canal dedicado de pad com volume próprio)
+    val padSlotIndex = 11
     var padVolume01 by remember { mutableFloatStateOf(0.75f) }
-    var padOctaveOffset by remember { mutableIntStateOf(0) }
-    var padSongKey by rememberSaveable { mutableStateOf("C") }
     var activePadKey by remember { mutableStateOf<String?>(null) }
     val activePadNotes = remember { mutableStateListOf<Int>() }
-    var fadeJob by remember { mutableStateOf<Job?>(null) }
-    var fadingOutPad by remember { mutableStateOf(false) }
-
-    fun updateLayerAt(index: Int, transform: (LayerUiState) -> LayerUiState) {
-        if (index !in layers.indices) return
-        val base = layers[index]
-        val candidate = transform(base)
-        val updated = candidate.copy(
-            index = index,
-            volume01 = candidate.volume01.coerceIn(0f, 1f),
-            octaveOffset = candidate.octaveOffset.coerceIn(-3, 3)
-        )
-        layers[index] = updated
-        onLayerChanged(updated)
-    }
-
-    fun togglePadOnlyMode(enablePadOnly: Boolean) {
-        if (enablePadOnly) {
-            faderSavedStates.clear()
-            for (i in 0 until FADER_SLOT_COUNT) {
-                val prevEnabled = layers[i].enabled
-                faderSavedStates[i] = prevEnabled
-                if (prevEnabled) {
-                    updateLayerAt(i) { it.copy(enabled = false) }
-                }
-            }
-            updateLayerAt(PAD_SLOT_INDEX) {
-                it.copy(
-                    enabled = true,
-                    volume01 = padVolume01,
-                    octaveOffset = padOctaveOffset
-                )
-            }
-            padOnlyMode = true
-        } else {
-            for (idx in 0 until FADER_SLOT_COUNT) {
-                val wasEnabled = faderSavedStates[idx]
-                if (wasEnabled != null && layers[idx].enabled != wasEnabled) {
-                    updateLayerAt(idx) { it.copy(enabled = wasEnabled) }
-                }
-            }
-            faderSavedStates.clear()
-            padOnlyMode = false
-        }
-    }
 
     val presetsCache = remember { mutableStateMapOf<Int, List<String>>() }
+    // Estado temporário para testar timbres dentro do seletor antes de clicar em Concluir
     var previewLayerBackup by remember { mutableStateOf<LayerUiState?>(null) }
     var selectedSfGroup by remember { mutableStateOf<String?>(null) }
 
     var activeProf by remember { mutableStateOf(initialActiveProfileName) }
-    val profiles = remember {
-        mutableStateMapOf<String, MutableMap<String, String>>().apply {
-            for (entry in initialMidiProfiles.entries) {
-                val inner = mutableMapOf<String, String>()
-                for (sub in entry.value.entries) {
-                    inner[sub.key] = sub.value
-                }
-                put(entry.key, inner)
-            }
-        }
-    }
-    val midiMap = remember {
-        mutableStateMapOf<String, String>().apply {
-            val sourceMap = profiles[initialActiveProfileName] ?: initialMidiMap
-            for (entry in sourceMap.entries) {
-                put(entry.key, entry.value)
-            }
-        }
-    }
+    val profiles = remember { mutableStateMapOf<String, MutableMap<String, String>>().apply { initialMidiProfiles.forEach { (k, v) -> put(k, v.toMutableMap()) } } }
+    val midiMap = remember { mutableStateMapOf<String, String>().apply { putAll(profiles[initialActiveProfileName] ?: initialMidiMap) } }
     var activeScene by remember { mutableStateOf(initialActiveSceneName) }
-    val scenes = remember {
-        mutableStateMapOf<String, List<LayerUiState>>().apply {
-            for (entry in initialScenes.entries) {
-                put(entry.key, ensureTwelveLayers(entry.value))
-            }
-            if (isEmpty()) put("Cena Padrão", ensureTwelveLayers(initialLayers))
-        }
-    }
-    val setlist = remember { mutableStateListOf<SetlistSong>().apply { addAll(initialSetlist) } }
-
-    var newSongTitle by remember { mutableStateOf("") }
-    var newSongKey by remember { mutableStateOf("C") }
-    var newSongBpm by remember { mutableStateOf("72") }
+    val scenes = remember { mutableStateMapOf<String, List<LayerUiState>>().apply { putAll(initialScenes); if (isEmpty()) put("Cena Padrão", initialLayers.take(12)) } }
 
     val pressed = remember { mutableStateListOf<Int>() }
-    val heldBySustain = remember { mutableStateListOf<Int>() }
+    val pendingRelease = remember { mutableSetOf<Int>() }
 
-    val dynamicSignalLevel = remember(pressed.size, heldBySustain.size, activePadNotes.size, rhythmOn, masterVol, muted) {
-        if (muted) 0f
-        else {
-            val activity = (((pressed.size + heldBySustain.size) * 0.16f) + (if (activePadNotes.isNotEmpty()) 0.32f else 0f) + (if (rhythmOn) 0.25f else 0f))
-                .coerceIn(0.12f, 1.0f)
-            (masterVol * activity).coerceIn(0f, 1f)
-        }
-    }
-
+    // DAW estilo Reaper com múltiplos canais (MIDI/teclado e voz/microfone) + gravações salvas
     val tracks = remember {
         mutableStateListOf(
             DawTrackState(1, "Canal 1 · Piano/MIDI", "MIDI / TECLADO", armed = true),
@@ -1916,48 +1378,11 @@ fun TmTimbresApp(
     var playingDaw by remember { mutableStateOf(false) }
     var recStart by remember { mutableLongStateOf(0L) }
     val dawHandler = remember { Handler(Looper.getMainLooper()) }
-    var dawStopRunnable by remember { mutableStateOf<Runnable?>(null) }
     var micPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
     fun saveAll() {
-        val currentMapSnapshot = mutableMapOf<String, String>()
-        for (entry in midiMap.entries) {
-            currentMapSnapshot[entry.key] = entry.value
-        }
-        profiles[activeProf] = currentMapSnapshot
-
-        val profilesSnapshot = mutableMapOf<String, Map<String, String>>()
-        val profNames: List<String> = profiles.keys.toList()
-        for (profName in profNames) {
-            val srcInner: Map<String, String>? = profiles[profName]
-            val innerCopy = mutableMapOf<String, String>()
-            if (srcInner != null) {
-                for (subKey in srcInner.keys) {
-                    val subVal: String? = srcInner[subKey]
-                    if (subVal != null) {
-                        innerCopy[subKey] = subVal
-                    }
-                }
-            }
-            profilesSnapshot[profName] = innerCopy
-        }
-
-        val scenesSnapshot = mutableMapOf<String, List<LayerUiState>>()
-        for (entry in scenes.entries) {
-            scenesSnapshot[entry.key] = ensureTwelveLayers(entry.value)
-        }
-
-        onSaveAllConfig(
-            ensureTwelveLayers(layers.toList()),
-            masterVol,
-            octave,
-            currentMapSnapshot,
-            profilesSnapshot,
-            activeProf,
-            scenesSnapshot,
-            activeScene
-        )
-        onSaveSetlist(setlist.toList())
+        profiles[activeProf] = midiMap.toMutableMap()
+        onSaveAllConfig(layers.toList(), masterVol, octave, midiMap.toMap(), profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene)
     }
 
     fun openSettings(section: String = "audio") {
@@ -1973,68 +1398,39 @@ fun TmTimbresApp(
 
     fun switchProfile(name: String, copy: Boolean = false) {
         val clean = name.trim().ifBlank { "Controlador Padrão" }
-        val savedCurrent = mutableMapOf<String, String>()
-        for (entry in midiMap.entries) {
-            savedCurrent[entry.key] = entry.value
-        }
-        profiles[activeProf] = savedCurrent
-
-        if (!profiles.containsKey(clean)) {
-            val freshMap = mutableMapOf<String, String>()
-            if (copy) {
-                for (entry in savedCurrent.entries) {
-                    freshMap[entry.key] = entry.value
-                }
-            }
-            profiles[clean] = freshMap
-        }
+        profiles[activeProf] = midiMap.toMutableMap()
+        if (!profiles.containsKey(clean)) profiles[clean] = if (copy) midiMap.toMutableMap() else mutableMapOf()
         activeProf = clean
-        midiMap.clear()
-        val targetMap = profiles[clean]
-        if (targetMap != null) {
-            for (entry in targetMap.entries) {
-                midiMap[entry.key] = entry.value
-            }
-        }
+        midiMap.clear(); midiMap.putAll(profiles[clean].orEmpty())
     }
 
     fun applyScene(name: String) {
-        val rawScene = scenes[name] ?: return
-        val normalized = ensureTwelveLayers(rawScene)
+        val l = scenes[name] ?: return
         activeScene = name
-        layers.clear()
-        layers.addAll(normalized)
-        pressed.clear()
-        heldBySustain.clear()
-        onAllNotesOff()
-        onApplyFullLayers(layers.toList())
-        saveAll()
+        layers.clear(); layers.addAll(l.take(12))
+        pressed.clear(); pendingRelease.clear()
+        onAllNotesOff(); onApplyFullLayers(layers.toList()); saveAll()
     }
 
     fun setSust(down: Boolean) {
-        val effectiveDown = if (invertSustain) !down else down
-        sustain = effectiveDown
+        sustain = down
         onSustain(down)
-        if (!effectiveDown) {
-            val releasedKeys = heldBySustain.toList()
-            heldBySustain.clear()
-            for (k in releasedKeys) {
-                if (!pressed.contains(k)) onNoteOff(k)
-            }
+        if (!down) {
+            val rel = pendingRelease.filter { !pressed.contains(it) }
+            pendingRelease.clear()
+            rel.forEach(onNoteOff)
         }
     }
 
     fun noteDown(k: Int, v: Float) {
         val vel = v.coerceIn(0.25f, 1f)
+        pendingRelease.remove(k)
         if (!pressed.contains(k)) pressed.add(k)
-        heldBySustain.remove(k)
         onNoteOn(k, vel)
         if (recording) {
             val t = (System.currentTimeMillis() - recStart).coerceAtLeast(0L)
-            for (i in tracks.indices) {
-                if (tracks[i].armed && tracks[i].sourceType != "VOZ / MIC") {
-                    tracks[i] = tracks[i].copy(events = tracks[i].events + RecordedEvent(t, true, k, vel))
-                }
+            tracks.indices.filter { tracks[it].armed && tracks[it].sourceType != "VOZ / MIC" }.forEach { i ->
+                tracks[i] = tracks[i].copy(events = tracks[i].events + RecordedEvent(t, true, k, vel))
             }
         }
     }
@@ -2042,90 +1438,47 @@ fun TmTimbresApp(
     fun noteUp(k: Int) {
         pressed.remove(k)
         if (sustain) {
-            if (!heldBySustain.contains(k)) heldBySustain.add(k)
+            pendingRelease.add(k)
         } else {
             onNoteOff(k)
         }
         if (recording) {
             val t = (System.currentTimeMillis() - recStart).coerceAtLeast(0L)
-            for (i in tracks.indices) {
-                if (tracks[i].armed && tracks[i].sourceType != "VOZ / MIC") {
-                    tracks[i] = tracks[i].copy(events = tracks[i].events + RecordedEvent(t, false, k, 0f))
-                }
+            tracks.indices.filter { tracks[it].armed && tracks[it].sourceType != "VOZ / MIC" }.forEach { i ->
+                tracks[i] = tracks[i].copy(events = tracks[i].events + RecordedEvent(t, false, k, 0f))
             }
         }
     }
 
     fun releaseActivePads() {
-        fadeJob?.cancel()
-        fadeJob = null
-        fadingOutPad = false
-        for (n in activePadNotes.toList()) {
-            onNoteOff(n)
-        }
+        activePadNotes.toList().forEach { n -> onNoteOff(n) }
         activePadNotes.clear()
         activePadKey = null
-        updateLayerAt(PAD_SLOT_INDEX) { it.copy(volume01 = padVolume01) }
-    }
-
-    fun fadeOutActivePads() {
-        if (activePadNotes.isEmpty() || fadingOutPad) return
-        fadeJob?.cancel()
-        fadingOutPad = true
-        fadeJob = scope.launch {
-            try {
-                val startVol = padVolume01
-                val steps = 10
-                for (s in steps downTo 1) {
-                    val v = (startVol * (s / steps.toFloat())).coerceIn(0.02f, 1.0f)
-                    updateLayerAt(PAD_SLOT_INDEX) { it.copy(volume01 = v) }
-                    delay(70L)
-                }
-            } finally {
-                fadingOutPad = false
-                for (n in activePadNotes.toList()) {
-                    onNoteOff(n)
-                }
-                activePadNotes.clear()
-                activePadKey = null
-                updateLayerAt(PAD_SLOT_INDEX) { it.copy(volume01 = padVolume01) }
-            }
-        }
     }
 
     fun triggerPad(pad: PadPresetItem, vel: Float = padVolume01) {
         releaseActivePads()
         activePadKey = pad.title
         val effectiveVel = (padVolume01 * vel).coerceIn(0.15f, 1.0f)
-        val shift = padOctaveOffset * 12
-        for (n in pad.notes) {
-            val clamped = (n + shift).coerceIn(0, 127)
+        pad.notes.forEach { n ->
+            val clamped = n.coerceIn(0, 127)
             activePadNotes.add(clamped)
             onNoteOn(clamped, effectiveVel)
         }
     }
 
-    fun stopRhythm() {
-        rhythmRunnable?.let { rhythmHandler.removeCallbacks(it) }
-        rhythmRunnable = null
-        rhythmOn = false
-        step = 0
-        onNoteOff(36)
-        onNoteOff(42)
-    }
-
+    fun stopRhythm() { rhythmHandler.removeCallbacksAndMessages(null); rhythmOn = false; step = 0; onNoteOff(36); onNoteOff(42) }
     fun startRhythm() {
         stopRhythm()
         if (muted || rhythmVol <= 0.02f) return
         rhythmOn = true
-        val runner = object : Runnable {
+        rhythmHandler.post(object : Runnable {
             override fun run() {
                 if (!rhythmOn) return
                 val total = if (rhythm == GospelRhythm.PENTEC_6_8) 6 else 8
                 val s = step % total
                 val v = (rhythmVol * if (s % 4 == 0) 0.9f else 0.55f).coerceIn(0.15f, 1f)
-                onNoteOff(36)
-                onNoteOff(42)
+                onNoteOff(36); onNoteOff(42)
                 val kick = when (rhythm) {
                     GospelRhythm.ADORA_4_4 -> s == 0 || s == 5
                     GospelRhythm.PENTEC_6_8 -> s == 0 || s == 3
@@ -2137,19 +1490,13 @@ fun TmTimbresApp(
                 step = (s + 1) % total
                 rhythmHandler.postDelayed(this, ((60_000L / bpm.coerceIn(50, 190)) / 2L).coerceAtLeast(90L))
             }
-        }
-        rhythmRunnable = runner
-        rhythmHandler.post(runner)
+        })
     }
 
     fun stopDaw() {
         dawHandler.removeCallbacksAndMessages(null)
-        dawStopRunnable = null
         playingDaw = false
-        runCatching {
-            micPlayer?.stop()
-            micPlayer?.release()
-        }
+        runCatching { micPlayer?.stop(); micPlayer?.release() }
         micPlayer = null
         onAllNotesOff()
     }
@@ -2158,16 +1505,10 @@ fun TmTimbresApp(
         stopDaw()
         playingDaw = true
         var maxT = 0L
-        for (tr in tracks) {
-            if (!tr.muted && tr.sourceType != "VOZ / MIC") {
-                for (ev in tr.events) {
-                    if (ev.timeMs > maxT) maxT = ev.timeMs
-                    dawHandler.postDelayed({
-                        if (playingDaw) {
-                            if (ev.isNoteOn) onNoteOn(ev.key, ev.velocity) else onNoteOff(ev.key)
-                        }
-                    }, ev.timeMs)
-                }
+        tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.forEach { tr ->
+            tr.events.forEach { ev ->
+                if (ev.timeMs > maxT) maxT = ev.timeMs
+                dawHandler.postDelayed({ if (playingDaw) if (ev.isNoteOn) onNoteOn(ev.key, ev.velocity) else onNoteOff(ev.key) }, ev.timeMs)
             }
         }
         val micTrack = tracks.firstOrNull { !it.muted && it.sourceType == "VOZ / MIC" && it.pcmBytes.isNotEmpty() }
@@ -2182,22 +1523,11 @@ fun TmTimbresApp(
                 }
                 val bb = ByteBuffer.allocate(44 + samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                 val dataSize = samples.size * 2
-                bb.put("RIFF".toByteArray(Charsets.US_ASCII))
-                bb.putInt(36 + dataSize)
-                bb.put("WAVE".toByteArray(Charsets.US_ASCII))
-                bb.put("fmt ".toByteArray(Charsets.US_ASCII))
-                bb.putInt(16)
-                bb.putShort(1)
-                bb.putShort(1)
-                bb.putInt(44100)
-                bb.putInt(88200)
-                bb.putShort(2)
-                bb.putShort(16)
-                bb.put("data".toByteArray(Charsets.US_ASCII))
-                bb.putInt(dataSize)
-                for (sample in samples) {
-                    bb.putShort((sample * Short.MAX_VALUE).toInt().toShort())
-                }
+                bb.put("RIFF".toByteArray(Charsets.US_ASCII)); bb.putInt(36 + dataSize)
+                bb.put("WAVE".toByteArray(Charsets.US_ASCII)); bb.put("fmt ".toByteArray(Charsets.US_ASCII))
+                bb.putInt(16); bb.putShort(1); bb.putShort(1); bb.putInt(44100); bb.putInt(88200); bb.putShort(2); bb.putShort(16)
+                bb.put("data".toByteArray(Charsets.US_ASCII)); bb.putInt(dataSize)
+                samples.forEach { bb.putShort((it * Short.MAX_VALUE).toInt().toShort()) }
                 FileOutputStream(tempWav).use { it.write(bb.array()) }
                 val mp = MediaPlayer().apply {
                     setDataSource(tempWav.absolutePath)
@@ -2208,9 +1538,7 @@ fun TmTimbresApp(
                 maxT = maxOf(maxT, mp.duration.toLong())
             }
         }
-        val stopRunner = Runnable { if (playingDaw) stopDaw() }
-        dawStopRunnable = stopRunner
-        dawHandler.postDelayed(stopRunner, maxT + 250L)
+        dawHandler.postDelayed({ if (playingDaw) { stopDaw() } }, maxT + 250L)
     }
 
     var chords by remember { mutableStateOf(initialChordsText) }
@@ -2222,23 +1550,16 @@ fun TmTimbresApp(
     var apiKey by remember { mutableStateOf(initialGeminiApiKey) }
     var aiInput by remember { mutableStateOf("") }
     var aiLoading by remember { mutableStateOf(false) }
-    val aiMsgs = remember { mutableStateListOf(AiChatMessage("assistant", "Peça cifras, rearmonização, timbres ou plano de treino.")) }
+    val aiMsgs = remember { mutableStateListOf(AiChatMessage("assistant", "Peça cifras, rearmonização ou plano de treino.")) }
 
-    val stems = remember {
-        mutableStateListOf(
-            StemTrackUi(0, "VOZ"),
-            StemTrackUi(1, "BATERIA"),
-            StemTrackUi(2, "BAIXO"),
-            StemTrackUi(3, "BASE")
-        )
-    }
+    val stems = remember { mutableStateListOf(StemTrackUi(0, "VOZ"), StemTrackUi(1, "BATERIA"), StemTrackUi(2, "BAIXO"), StemTrackUi(3, "BASE")) }
     val players = remember { mutableMapOf<Int, MediaPlayer>() }
     var playingStems by remember { mutableStateOf(false) }
     var pickStemIdx by remember { mutableIntStateOf(0) }
 
     fun syncStems() {
         val hasSolo = stems.any { it.solo && it.uriString.isNotBlank() }
-        for (st in stems) {
+        stems.forEach { st ->
             val g = if (st.uriString.isBlank() || st.muted || (hasSolo && !st.solo)) 0f else st.volume01.coerceIn(0f, 1f)
             runCatching { players[st.id]?.setVolume(g, g) }
         }
@@ -2246,30 +1567,18 @@ fun TmTimbresApp(
 
     val stemPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val targetIdx = pickStemIdx.coerceIn(0, stems.lastIndex)
-            val stemItem = stems[targetIdx]
             val name = ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
                 val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (i >= 0 && c.moveToFirst()) c.getString(i) else null
             } ?: "faixa"
-            runCatching { players[stemItem.id]?.release() }
+            players[pickStemIdx]?.release()
             runCatching {
-                players[stemItem.id] = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    setDataSource(ctx, uri)
-                    isLooping = true
-                    prepare()
+                players[pickStemIdx] = MediaPlayer().apply {
+                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    setDataSource(ctx, uri); isLooping = true; prepare()
                 }
-                stems[targetIdx] = stemItem.copy(fileName = name, uriString = uri.toString(), muted = false)
+                stems[pickStemIdx] = stems[pickStemIdx].copy(fileName = name, uriString = uri.toString(), muted = false)
                 syncStems()
-                Toast.makeText(ctx, "Faixa carregada: $name", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(ctx, "Não foi possível carregar o áudio.", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -2283,14 +1592,13 @@ fun TmTimbresApp(
     var backupText by remember { mutableStateOf("") }
 
     fun openSfSelectorFor(targetSlot: Int) {
-        val safeSlot = targetSlot.coerceIn(0, TOTAL_LAYER_SLOTS - 1)
         sfItems = onListSavedSfs()
-        slotIdx = safeSlot
-        previewLayerBackup = layers[safeSlot]
+        slotIdx = targetSlot
+        previewLayerBackup = layers[targetSlot]
         selectedSfGroup = null
-        if (layers[safeSlot].sfPath.isNotBlank() && presetsCache[safeSlot] == null) {
-            onLoadLayerSfPath(safeSlot, layers[safeSlot].sfPath, layers[safeSlot].sfLabel) { r ->
-                if (r.ok) presetsCache[safeSlot] = r.presets
+        if (layers[targetSlot].sfPath.isNotBlank() && presetsCache[targetSlot] == null) {
+            onLoadLayerSfPath(targetSlot, layers[targetSlot].sfPath, layers[targetSlot].sfLabel) { r ->
+                if (r.ok) presetsCache[targetSlot] = r.presets
             }
         }
         dialog = "pick_sf"
@@ -2299,60 +1607,29 @@ fun TmTimbresApp(
     fun execControl(id: String, ccVal: Int = 127) {
         if (id.startsWith("slot_") && id.endsWith("_vol")) {
             val i = id.removePrefix("slot_").removeSuffix("_vol").toIntOrNull()?.minus(1)
-            if (i != null && i in 0 until TOTAL_LAYER_SLOTS) {
+            if (i != null && i in 0 until 12) {
                 val v = ccVal.coerceIn(0, 127) / 127f
-                updateLayerAt(i) { it.copy(volume01 = v, enabled = if (v > 0.01f) true else it.enabled) }
+                layers[i] = layers[i].copy(volume01 = v, enabled = if (v > 0.01f) true else layers[i].enabled).also(onLayerChanged)
             }
             return
         }
         if (id.startsWith("slot_") && id.endsWith("_toggle")) {
             val i = id.removePrefix("slot_").removeSuffix("_toggle").toIntOrNull()?.minus(1)
-            if (i != null && i in 0 until TOTAL_LAYER_SLOTS && ccVal >= 64) {
+            if (i != null && i in 0 until 12 && ccVal >= 64) {
                 val next = !layers[i].enabled
-                updateLayerAt(i) { it.copy(enabled = next) }
-                saveAll()
-                if (!next) onAllNotesOff()
+                layers[i] = layers[i].copy(enabled = next).also(onLayerChanged)
+                saveAll(); if (!next) onAllNotesOff()
             }
             return
         }
         when (id) {
-            "octave_down" -> if (ccVal >= 64) {
-                pressed.clear()
-                heldBySustain.clear()
-                onAllNotesOff()
-                octave = (octave - 1).coerceIn(1, 6)
-                saveAll()
-            }
-
-            "octave_up" -> if (ccVal >= 64) {
-                pressed.clear()
-                heldBySustain.clear()
-                onAllNotesOff()
-                octave = (octave + 1).coerceIn(1, 6)
-                saveAll()
-            }
-
+            "octave_down" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); onAllNotesOff(); octave = (octave - 1).coerceIn(1, 6); saveAll() }
+            "octave_up" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); onAllNotesOff(); octave = (octave + 1).coerceIn(1, 6); saveAll() }
             "sustain" -> setSust(ccVal >= 64)
             "sustain_toggle" -> if (ccVal >= 64) setSust(!sustain)
             "gospel_toggle" -> if (ccVal >= 64) if (rhythmOn) stopRhythm() else startRhythm()
-            "mute" -> if (ccVal >= 64) {
-                muted = !muted
-                onMasterGain(if (muted) 0f else masterVol)
-                if (muted) {
-                    stopRhythm()
-                    onAllNotesOff()
-                }
-            }
-
-            "panic" -> if (ccVal >= 64) {
-                pressed.clear()
-                heldBySustain.clear()
-                releaseActivePads()
-                stopDaw()
-                stopRhythm()
-                setSust(false)
-                onAllNotesOff()
-            }
+            "mute" -> if (ccVal >= 64) { muted = !muted; onMasterGain(if (muted) 0f else masterVol); if (muted) { stopRhythm(); onAllNotesOff() } }
+            "panic" -> if (ccVal >= 64) { pressed.clear(); pendingRelease.clear(); releaseActivePads(); stopDaw(); stopRhythm(); setSust(false); onAllNotesOff() }
         }
     }
 
@@ -2362,10 +1639,7 @@ fun TmTimbresApp(
             latencyMs = onGetLatencyMs()
             Toast.makeText(ctx, "Áudio: $label", Toast.LENGTH_SHORT).show()
         }
-        onRegisterMidiDetected {
-            disconnectMsg = null
-            if (!autoMidi) pendingMidi = it
-        }
+        onRegisterMidiDetected { disconnectMsg = null; if (!autoMidi) pendingMidi = it }
         onRegisterMidiDisconnected { disconnectMsg = "MIDI desconectado: $it" }
         onRegisterMidiHandler { code, cc ->
             when {
@@ -2374,114 +1648,61 @@ fun TmTimbresApp(
                     if (n != null) {
                         lastMidiSignal = "${noteName(n)} ($cc)"
                         if (!pressed.contains(n)) pressed.add(n)
-                        heldBySustain.remove(n)
                     }
-                    val targetLearnId = learnId
-                    if (dialog == "midi_learn" && targetLearnId != null) {
-                        midiMap[targetLearnId] = code
-                        saveAll()
-                        dialog = null
-                        learnId = null
+                    if (dialog == "midi_learn" && learnId != null) {
+                        midiMap[learnId!!] = code; saveAll(); dialog = null; learnId = null
                     } else {
                         midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
                     }
                 }
-
                 code.startsWith("NOTE_OFF:") -> {
                     val n = code.removePrefix("NOTE_OFF:").toIntOrNull()
-                    if (n != null) {
-                        pressed.remove(n)
-                        if (sustain && !heldBySustain.contains(n)) {
-                            heldBySustain.add(n)
-                        }
-                    }
+                    if (n != null) pressed.remove(n)
                 }
-
                 code == "PANIC" -> {
                     pressed.clear()
-                    heldBySustain.clear()
+                    pendingRelease.clear()
                 }
-
                 else -> {
                     lastMidiSignal = "$code ($cc)"
-                    val targetLearnId = learnId
-                    if (dialog == "midi_learn" && targetLearnId != null) {
-                        midiMap[targetLearnId] = code
-                        saveAll()
-                        dialog = null
-                        learnId = null
-                    } else if ((code == "CC:64" || code == "CC:66") && midiMap["sustain"] == null) {
-                        val rawDown = cc >= 64
-                        sustain = if (invertSustain) !rawDown else rawDown
-                        if (!sustain) {
-                            val releasedKeys = heldBySustain.toList()
-                            heldBySustain.clear()
-                            for (k in releasedKeys) {
-                                if (!pressed.contains(k)) onNoteOff(k)
-                            }
-                        }
-                    } else {
-                        midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
-                    }
+                    if (dialog == "midi_learn" && learnId != null) {
+                        midiMap[learnId!!] = code; saveAll(); dialog = null; learnId = null
+                    } else if (code == "CC:64" && midiMap["sustain"] == null) setSust(cc >= 64)
+                    else midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
                 }
             }
         }
         onDispose {
-            fadeJob?.cancel()
             onRegisterAutoAudioSelected(null)
-            onRegisterMidiDetected(null)
-            onRegisterMidiDisconnected(null)
-            onRegisterMidiHandler(null)
-            stopDaw()
-            stopRhythm()
-            for (mp in players.values) {
-                runCatching { mp.release() }
-            }
-            players.clear()
-            onAllNotesOff()
+            onRegisterMidiDetected(null); onRegisterMidiDisconnected(null); onRegisterMidiHandler(null)
+            dawHandler.removeCallbacksAndMessages(null); rhythmHandler.removeCallbacksAndMessages(null)
+            runCatching { micPlayer?.stop(); micPlayer?.release() }
+            players.values.forEach { runCatching { it.release() } }; players.clear(); onAllNotesOff()
         }
     }
 
     val sfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val target = slotIdx.coerceIn(0, TOTAL_LAYER_SLOTS - 1)
+            val target = slotIdx
             onPickSoundFontForLayer(target, uri) { res ->
                 if (res.ok) {
-                    sfItems = onListSavedSfs()
-                    presetsCache[target] = res.presets
-                    updateLayerAt(target) {
-                        it.copy(
-                            sfPath = res.path,
-                            sfLabel = res.label,
-                            presetIndex = 0,
-                            presetName = res.presets.firstOrNull() ?: "Timbre 1",
-                            enabled = true
-                        )
-                    }
+                    sfItems = onListSavedSfs(); presetsCache[target] = res.presets
+                    layers[target] = layers[target].copy(
+                        sfPath = res.path,
+                        sfLabel = res.label,
+                        presetIndex = 0,
+                        presetName = res.presets.firstOrNull() ?: "Timbre 1",
+                        enabled = true
+                    ).also(onLayerChanged)
                     selectedSfGroup = res.label
                     dialog = "pick_sf"
-                } else {
-                    Toast.makeText(ctx, res.label.ifBlank { "Erro ao importar .sf2" }, Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
-    val activeAudioEntry = audioDevices.firstOrNull { it.id == audioId }
-
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Color(0xFFFFB300),
-            background = Color(0xFF090C10),
-            surface = Color(0xFF131821),
-            onSurface = Color(0xFFF1F5F9),
-            onBackground = Color(0xFFF1F5F9)
-        )
-    ) {
-        Column(
-            Modifier.fillMaxSize().background(Color(0xFF090C10)).padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFFFB300), background = Color(0xFF090C10), surface = Color(0xFF131821))) {
+        Column(Modifier.fillMaxSize().background(Color(0xFF090C10)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -2490,60 +1711,25 @@ fun TmTimbresApp(
                     .background(Color(0xFF141A24))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text("TM TIMBRES", color = Color(0xFFFFB300), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF0D1118))
-                        .border(1.dp, Color(0xFF263042), RoundedCornerShape(6.dp))
-                        .clickable { openSettings(if (activeMidiIds.isEmpty()) "midi" else "audio") }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (activeMidiIds.isNotEmpty()) Color(0xFF4CAF50) else Color(0xFF64748B))
-                    )
-                    Text(
-                        text = if (activeMidiIds.isNotEmpty()) "MIDI ON" else "SEM MIDI",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (activeMidiIds.isNotEmpty()) Color(0xFF81C784) else Color(0xFFCBD5E1)
-                    )
-                    Text("·", fontSize = 9.sp, color = Color(0xFF64748B))
-                    Text(
-                        text = "${if (activeAudioEntry?.isUsbPlate == true) "USB " else ""}${String.format("%.1f", latencyMs)}ms",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF38BDF8)
-                    )
-                }
-
-                for ((i, lbl) in listOf(
+                listOf(
                     0 to "Faders",
                     3 to "Piano",
                     6 to "Pads",
                     1 to "DAW",
                     2 to "Estudo / IA",
                     7 to "Config"
-                )) {
+                ).forEach { (i, lbl) ->
                     FilterChip(
                         selected = tab == i,
                         onClick = { if (i == 7) openSettings(configSection) else tab = i },
-                        label = { Text(lbl, fontSize = 11.sp, color = Color(0xFFF1F5F9)) }
+                        label = { Text(lbl, fontSize = 11.sp) }
                     )
                 }
                 FilledTonalButton(
-                    onClick = {
-                        saveAll()
-                        Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = { saveAll(); Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show() },
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.height(28.dp)
                 ) { Text("Salvar", fontSize = 11.sp) }
@@ -2585,16 +1771,16 @@ fun TmTimbresApp(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            for ((key, label) in listOf(
+                            listOf(
                                 "audio" to "Áudio & Placa",
                                 "midi" to "MIDI (${activeMidiIds.size}/${midiDevices.size})",
-                                "scenes" to "Setlist & Cenas",
+                                "scenes" to "Cenas & Tela",
                                 "chords" to "Cifras & Atalhos"
-                            )) {
+                            ).forEach { (key, label) ->
                                 FilterChip(
                                     selected = configSection == key,
                                     onClick = { openSettings(key) },
-                                    label = { Text(label, fontSize = 11.sp, color = Color(0xFFF1F5F9)) }
+                                    label = { Text(label, fontSize = 11.sp) }
                                 )
                             }
                         }
@@ -2615,92 +1801,36 @@ fun TmTimbresApp(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("Conectar MIDI automaticamente", fontSize = 12.sp, color = Color(0xFFE2E8F0))
-                                                Checkbox(autoMidi, {
-                                                    autoMidi = it
-                                                    onSelectAudioDevice(audioId, bufferBursts, it, concurrent)
-                                                })
-                                            }
-                                            Row(
-                                                Modifier.fillMaxWidth().clickable {
-                                                    invertSustain = !invertSustain
-                                                    onToggleInvertSustain(invertSustain)
-                                                },
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text("Inverter polaridade do pedal Sustain", fontSize = 12.sp, color = Color(0xFFE2E8F0))
-                                                Checkbox(invertSustain, {
-                                                    invertSustain = it
-                                                    onToggleInvertSustain(it)
-                                                })
+                                                Text("Conectar MIDI automaticamente", fontSize = 12.sp)
+                                                Checkbox(autoMidi, { autoMidi = it; onSelectAudioDevice(audioId, bufferBursts, it, concurrent) })
                                             }
                                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                for (p in profiles.keys.sorted()) {
-                                                    FilterChip(
-                                                        selected = p == activeProf,
-                                                        onClick = {
-                                                            switchProfile(p)
-                                                            saveAll()
-                                                        },
-                                                        label = { Text(p, fontSize = 10.sp) }
-                                                    )
+                                                profiles.keys.sorted().forEach { p ->
+                                                    FilterChip(selected = p == activeProf, onClick = { switchProfile(p); saveAll() }, label = { Text(p, fontSize = 10.sp) })
                                                 }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Novo perfil") }, modifier = Modifier.weight(1f))
-                                                Button(onClick = {
-                                                    if (newName.isNotBlank()) {
-                                                        switchProfile(newName, true)
-                                                        newName = ""
-                                                        saveAll()
-                                                    }
-                                                }) { Text("Criar") }
+                                                Button(onClick = { if (newName.isNotBlank()) { switchProfile(newName, true); newName = ""; saveAll() } }) { Text("Criar") }
                                             }
-                                            for (d in midiDevices) {
+                                            midiDevices.forEach { d ->
                                                 val on = activeMidiIds.contains(d.id)
                                                 Row(
                                                     Modifier.fillMaxWidth().clickable {
                                                         onToggleMidiDevice(d, !on)
-                                                        if (!on) {
-                                                            switchProfile(d.name)
-                                                            saveAll()
-                                                        }
+                                                        if (!on) { switchProfile(d.name); saveAll() }
                                                     }.padding(vertical = 4.dp),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text(d.name, fontSize = 12.sp, color = Color(0xFFF1F5F9), modifier = Modifier.weight(1f))
-                                                    Checkbox(on, {
-                                                        onToggleMidiDevice(d, it)
-                                                        if (it) {
-                                                            switchProfile(d.name)
-                                                            saveAll()
-                                                        }
-                                                    })
+                                                    Text(d.name, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                                    Checkbox(on, { onToggleMidiDevice(d, it); if (it) { switchProfile(d.name); saveAll() } })
                                                 }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedButton(onClick = { onRefreshMidi() }, Modifier.weight(1f)) { Text("Atualizar MIDI") }
                                                 OutlinedButton(onClick = {
-                                                    val profsExport = mutableMapOf<String, Map<String, String>>()
-                                                    for (entry in profiles.entries) {
-                                                        val inner = mutableMapOf<String, String>()
-                                                        for (sub in entry.value.entries) {
-                                                            inner[sub.key] = sub.value
-                                                        }
-                                                        profsExport[entry.key] = inner
-                                                    }
-                                                    val scenesExport = mutableMapOf<String, List<LayerUiState>>()
-                                                    for (entry in scenes.entries) {
-                                                        scenesExport[entry.key] = ensureTwelveLayers(entry.value)
-                                                    }
-                                                    backupText = onExportBackupJson(
-                                                        profsExport,
-                                                        activeProf,
-                                                        scenesExport,
-                                                        activeScene
-                                                    )
+                                                    backupText = onExportBackupJson(profiles.mapValues { it.value.toMap() }, activeProf, scenes.toMap(), activeScene)
                                                     dialog = "backup"
                                                 }, Modifier.weight(1f)) { Text("Backup JSON") }
                                             }
@@ -2710,117 +1840,30 @@ fun TmTimbresApp(
 
                                 "scenes" -> {
                                     item {
-                                        KontaktModuleCard(title = "SETLIST DE LOUVOR (1 TOQUE)", badge = "${setlist.size} MÚSICAS", accent = Color(0xFF38BDF8)) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                OutlinedTextField(
-                                                    value = newSongTitle,
-                                                    onValueChange = { newSongTitle = it },
-                                                    singleLine = true,
-                                                    label = { Text("Nome da música") },
-                                                    modifier = Modifier.weight(1.6f)
-                                                )
-                                                OutlinedTextField(
-                                                    value = newSongKey,
-                                                    onValueChange = { newSongKey = it.take(3) },
-                                                    singleLine = true,
-                                                    label = { Text("Tom") },
-                                                    modifier = Modifier.width(66.dp)
-                                                )
-                                                OutlinedTextField(
-                                                    value = newSongBpm,
-                                                    onValueChange = { newSongBpm = it.filter(Char::isDigit).take(3) },
-                                                    singleLine = true,
-                                                    label = { Text("BPM") },
-                                                    modifier = Modifier.width(72.dp)
-                                                )
-                                                Button(onClick = {
-                                                    if (newSongTitle.isNotBlank()) {
-                                                        setlist.add(
-                                                            SetlistSong(
-                                                                title = newSongTitle.trim(),
-                                                                songKey = newSongKey.trim().ifBlank { "C" },
-                                                                bpm = (newSongBpm.toIntOrNull() ?: bpm).coerceIn(50, 190),
-                                                                sceneName = activeScene,
-                                                                chords = chords
-                                                            )
-                                                        )
-                                                        newSongTitle = ""
-                                                        saveAll()
-                                                    }
-                                                }) { Text("+") }
-                                            }
-                                            setlist.forEachIndexed { idx, song ->
-                                                Row(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(Color(0xFF161D2A))
-                                                        .clickable {
-                                                            applyScene(song.sceneName)
-                                                            bpm = song.bpm
-                                                            padSongKey = song.songKey
-                                                            if (song.chords.isNotBlank()) {
-                                                                chords = song.chords
-                                                                onSaveChords(chords)
-                                                            }
-                                                            Toast.makeText(ctx, "${song.title} (${song.songKey} · ${song.bpm} BPM)", Toast.LENGTH_SHORT).show()
-                                                            tab = 0
-                                                        }
-                                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(Modifier.weight(1f)) {
-                                                        Text("${idx + 1}. ${song.title}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF8FAFC))
-                                                        Text("Tom: ${song.songKey} · ${song.bpm} BPM · Cena: ${song.sceneName}", fontSize = 10.sp, color = Color(0xFF94A3B8))
-                                                    }
-                                                    TextButton(onClick = {
-                                                        setlist.removeAt(idx)
-                                                        saveAll()
-                                                    }) {
-                                                        Text("Remover", fontSize = 10.sp, color = Color(0xFFEF5350))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    item {
                                         KontaktModuleCard(title = "TELA E CENAS", badge = activeScene, accent = Color(0xFFFFB300)) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Text("Orientação:", fontSize = 12.sp, color = Color(0xFFE2E8F0), modifier = Modifier.weight(1f))
-                                                for ((m, lbl) in listOf("auto" to "Auto", "landscape" to "Horiz.", "portrait" to "Vert.")) {
-                                                    FilterChip(
-                                                        selected = orient == m,
-                                                        onClick = {
-                                                            orient = m
-                                                            onSelectOrientationMode(m)
-                                                        },
-                                                        label = { Text(lbl, fontSize = 10.sp) }
-                                                    )
+                                                Text("Orientação:", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                                listOf("auto" to "Auto", "landscape" to "Horiz.", "portrait" to "Vert.").forEach { (m, lbl) ->
+                                                    FilterChip(selected = orient == m, onClick = { orient = m; onSelectOrientationMode(m) }, label = { Text(lbl, fontSize = 10.sp) })
                                                 }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("Nome da cena") }, modifier = Modifier.weight(1f))
                                                 Button(onClick = {
                                                     if (newName.isNotBlank()) {
-                                                        val cleanScene = newName.trim()
-                                                        scenes[cleanScene] = ensureTwelveLayers(layers.toList())
-                                                        activeScene = cleanScene
+                                                        scenes[newName.trim()] = layers.toList()
+                                                        activeScene = newName.trim()
                                                         newName = ""
                                                         saveAll()
                                                     }
                                                 }) { Text("Salvar cena") }
                                             }
-                                            for (s in scenes.keys.toList().sorted()) {
+                                            scenes.keys.toList().sorted().forEach { s ->
                                                 Text(
                                                     s,
                                                     fontSize = 12.sp,
-                                                    color = if (s == activeScene) Color(0xFFFFCA28) else Color(0xFFE2E8F0),
-                                                    modifier = Modifier.fillMaxWidth().clickable {
-                                                        applyScene(s)
-                                                        tab = 0
-                                                    }.padding(vertical = 6.dp)
+                                                    color = if (s == activeScene) Color(0xFFFFCA28) else Color.White,
+                                                    modifier = Modifier.fillMaxWidth().clickable { applyScene(s); tab = 0 }.padding(vertical = 6.dp)
                                                 )
                                             }
                                         }
@@ -2831,10 +1874,7 @@ fun TmTimbresApp(
                                     item {
                                         KontaktModuleCard(title = "CIFRAS E PESQUISA RÁPIDA", badge = "REPERTÓRIO", accent = Color(0xFF38BDF8)) {
                                             OutlinedTextField(chords, { chords = it }, Modifier.fillMaxWidth().height(150.dp), label = { Text("Cifras / Sequência") })
-                                            Button(onClick = {
-                                                onSaveChords(chords)
-                                                Toast.makeText(ctx, "Cifras salvas!", Toast.LENGTH_SHORT).show()
-                                            }) { Text("Salvar cifras") }
+                                            Button(onClick = { onSaveChords(chords); Toast.makeText(ctx, "Cifras salvas!", Toast.LENGTH_SHORT).show() }) { Text("Salvar cifras") }
                                             HorizontalDivider(color = Color(0xFF232C3C))
                                             OutlinedTextField(ytQuery, { ytQuery = it }, singleLine = true, label = { Text("Música ou assunto") }, modifier = Modifier.fillMaxWidth())
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2861,9 +1901,9 @@ fun TmTimbresApp(
                                             badge = "~${String.format("%.1f", latencyMs)} ms · ${bufferBursts}x",
                                             accent = Color(0xFF4FC3F7)
                                         ) {
-                                            KontaktLevelMeter(level01 = dynamicSignalLevel, muted = muted)
+                                            KontaktLevelMeter(level01 = masterVol, muted = muted)
                                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                for ((b, lbl) in listOf(1 to "1x Ultra", 2 to "2x Padrão", 4 to "4x Estável")) {
+                                                listOf(1 to "1x Ultra", 2 to "2x Padrão", 4 to "4x Estável").forEach { (b, lbl) ->
                                                     FilterChip(
                                                         selected = bufferBursts == b,
                                                         onClick = {
@@ -2875,15 +1915,7 @@ fun TmTimbresApp(
                                                     )
                                                 }
                                             }
-                                            Slider(
-                                                value = masterVol,
-                                                onValueChange = {
-                                                    masterVol = it
-                                                    muted = it <= 0.01f
-                                                    onMasterGain(if (muted) 0f else masterVol)
-                                                },
-                                                onValueChangeFinished = ::saveAll
-                                            )
+                                            Slider(masterVol, { masterVol = it; muted = it <= 0.01f; onMasterGain(if (muted) 0f else masterVol) }, onValueChangeFinished = ::saveAll)
                                             Row(
                                                 Modifier.fillMaxWidth().clickable {
                                                     concurrent = !concurrent
@@ -2892,13 +1924,10 @@ fun TmTimbresApp(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("Tocar junto com outros apps", fontSize = 12.sp, color = Color(0xFFE2E8F0))
-                                                Checkbox(concurrent, {
-                                                    concurrent = it
-                                                    onSelectAudioDevice(audioId, bufferBursts, autoMidi, it)
-                                                })
+                                                Text("Tocar junto com outros apps", fontSize = 12.sp)
+                                                Checkbox(concurrent, { concurrent = it; onSelectAudioDevice(audioId, bufferBursts, autoMidi, it) })
                                             }
-                                            for (d in audioDevices) {
+                                            audioDevices.forEach { d ->
                                                 val sel = audioId == d.id
                                                 Row(
                                                     Modifier.fillMaxWidth().clickable {
@@ -2913,19 +1942,10 @@ fun TmTimbresApp(
                                                         onSelectAudioDevice(d.id, bufferBursts, autoMidi, concurrent)
                                                         latencyMs = onGetLatencyMs()
                                                     })
-                                                    Text(
-                                                        if (d.isUsbPlate) "★ ${d.label}" else d.label,
-                                                        fontSize = 12.sp,
-                                                        color = Color(0xFFF1F5F9),
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                                    Text(if (d.isUsbPlate) "★ ${d.label}" else d.label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
                                             }
-                                            OutlinedButton(onClick = {
-                                                onRefreshAudioDevices()
-                                                latencyMs = onGetLatencyMs()
-                                            }, Modifier.fillMaxWidth()) {
+                                            OutlinedButton(onClick = { onRefreshAudioDevices(); latencyMs = onGetLatencyMs() }, Modifier.fillMaxWidth()) {
                                                 Text("Detectar Placa USB / Atualizar")
                                             }
                                         }
@@ -2946,7 +1966,7 @@ fun TmTimbresApp(
                         Color(0xFFFB7185)
                     )
                     val activeLayers = layers.filter { it.enabled && (it.presetName.isNotBlank() || it.sfPath.isNotBlank()) }
-                    val quickSlots = layers.take(visibleFaders.coerceIn(1, FADER_SLOT_COUNT))
+                    val quickSlots = layers.take(visibleFaders.coerceIn(1, 12))
 
                     Column(
                         Modifier
@@ -2999,19 +2019,21 @@ fun TmTimbresApp(
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) { Text(if (rhythmOn) "PARAR RITMO" else "RITMO", fontSize = 10.sp) }
 
-                            for (r in GospelRhythm.entries) {
+                            GospelRhythm.entries.forEach { r ->
                                 FilterChip(
                                     selected = rhythm == r,
-                                    onClick = {
-                                        rhythm = r
-                                        bpm = r.defaultBpm
-                                        if (rhythmOn) startRhythm()
-                                    },
+                                    onClick = { rhythm = r; bpm = r.defaultBpm; if (rhythmOn) startRhythm() },
                                     label = { Text(r.title, fontSize = 10.sp) }
                                 )
                             }
 
-                            Text("$bpm BPM", fontSize = 11.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
+                            Text("${bpm} BPM", fontSize = 11.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold)
+
+                            OutlinedButton(
+                                onClick = { execControl("panic") },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("PANIC", fontSize = 10.sp) }
                         }
 
                         Column(
@@ -3040,7 +2062,7 @@ fun TmTimbresApp(
                                 Text(
                                     "Toque = Liga/Desl. · + = Subpastas",
                                     fontSize = 9.sp,
-                                    color = Color(0xFFCBD5E1)
+                                    color = Color(0xFF94A3B8)
                                 )
                             }
 
@@ -3050,7 +2072,7 @@ fun TmTimbresApp(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                for (layer in quickSlots) {
+                                quickSlots.forEach { layer ->
                                     val idx = layer.index
                                     val zoneColor = zoneColors[idx % zoneColors.size]
                                     val title = layer.presetName.ifBlank {
@@ -3064,7 +2086,7 @@ fun TmTimbresApp(
                                             .border(1.dp, if (isOn) zoneColor else Color(0xFF232C3C), RoundedCornerShape(8.dp))
                                             .clickable {
                                                 val next = !layers[idx].enabled
-                                                updateLayerAt(idx) { it.copy(enabled = next) }
+                                                layers[idx] = layers[idx].copy(enabled = next).also(onLayerChanged)
                                                 saveAll()
                                                 if (!next) onAllNotesOff()
                                             }
@@ -3091,7 +2113,7 @@ fun TmTimbresApp(
                                             Text(
                                                 "${(layer.volume01 * 100).toInt()}% · OCT ${if (layer.octaveOffset >= 0) "+${layer.octaveOffset}" else "${layer.octaveOffset}"} · ${noteName(layer.minKey)}-${noteName(layer.maxKey)}",
                                                 fontSize = 9.sp,
-                                                color = if (isOn) zoneColor else Color(0xFF94A3B8),
+                                                color = if (isOn) zoneColor else Color(0xFF64748B),
                                                 maxLines = 1
                                             )
                                         }
@@ -3128,9 +2150,9 @@ fun TmTimbresApp(
                                 Box(Modifier.width(kw * 14).fillMaxHeight()) {
                                     Row(Modifier.fillMaxSize()) {
                                         repeat(2) { oct ->
-                                            for (off in whites) {
+                                            whites.forEach { off ->
                                                 val n = (start + oct * 12 + off).coerceIn(0, 127)
-                                                val down = pressed.contains(n) || heldBySustain.contains(n)
+                                                val down = pressed.contains(n)
                                                 val matchingZones = activeLayers.filter { n in it.minKey..it.maxKey }
                                                 val whiteBg = if (down) {
                                                     Brush.verticalGradient(listOf(Color(0xFFFFB300), Color(0xFFF59E0B)))
@@ -3148,11 +2170,7 @@ fun TmTimbresApp(
                                                             detectTapGestures(
                                                                 onPress = {
                                                                     noteDown(n, 0.45f + (it.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.55f)
-                                                                    try {
-                                                                        tryAwaitRelease()
-                                                                    } finally {
-                                                                        noteUp(n)
-                                                                    }
+                                                                    try { tryAwaitRelease() } finally { noteUp(n) }
                                                                 }
                                                             )
                                                         }
@@ -3164,7 +2182,7 @@ fun TmTimbresApp(
                                                                 .padding(top = 4.dp, start = 4.dp, end = 4.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                                                         ) {
-                                                            for (z in matchingZones.take(3)) {
+                                                            matchingZones.take(3).forEach { z ->
                                                                 Box(
                                                                     Modifier
                                                                         .weight(1f)
@@ -3189,9 +2207,9 @@ fun TmTimbresApp(
                                         }
                                     }
                                     repeat(2) { oct ->
-                                        for ((wi, bo) in blacks) {
+                                        blacks.forEach { (wi, bo) ->
                                             val n = (start + oct * 12 + bo).coerceIn(0, 127)
-                                            val down = pressed.contains(n) || heldBySustain.contains(n)
+                                            val down = pressed.contains(n)
                                             val blackBg = if (down) {
                                                 Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7)))
                                             } else {
@@ -3210,11 +2228,7 @@ fun TmTimbresApp(
                                                         detectTapGestures(
                                                             onPress = {
                                                                 noteDown(n, 0.5f + (it.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.5f)
-                                                                try {
-                                                                    tryAwaitRelease()
-                                                                } finally {
-                                                                    noteUp(n)
-                                                                }
+                                                                try { tryAwaitRelease() } finally { noteUp(n) }
                                                             }
                                                         )
                                                     }
@@ -3228,8 +2242,17 @@ fun TmTimbresApp(
                 }
 
                 6 -> {
-                    val padPresets = remember(padSongKey) { buildPadsForKey(padSongKey) }
-                    val padLayer = layers[PAD_SLOT_INDEX]
+                    val padPresets = listOf(
+                        PadPresetItem("C Pad", listOf(36, 48, 55, 60, 64), Color(0xFFFFB300)),
+                        PadPresetItem("G Pad", listOf(43, 47, 50, 59, 62), Color(0xFF38BDF8)),
+                        PadPresetItem("Am Pad", listOf(45, 48, 52, 57, 64), Color(0xFF4CAF50)),
+                        PadPresetItem("F Pad", listOf(41, 45, 48, 53, 60), Color(0xFFF472B6)),
+                        PadPresetItem("Dm Pad", listOf(38, 41, 45, 50, 62), Color(0xFFA78BFA)),
+                        PadPresetItem("Em Pad", listOf(40, 43, 47, 52, 64), Color(0xFFFB7185)),
+                        PadPresetItem("Bb Pad", listOf(46, 50, 53, 58, 62), Color(0xFF26A69A)),
+                        PadPresetItem("Dsus2 Pad", listOf(38, 45, 50, 52, 57), Color(0xFFFF7043))
+                    )
+                    val padLayer = layers[padSlotIndex]
 
                     Column(
                         Modifier
@@ -3246,47 +2269,24 @@ fun TmTimbresApp(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("PADS", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
-
-                            for (k in listOf("C", "D", "E", "F", "G", "A", "B", "Bb")) {
-                                FilterChip(
-                                    selected = padSongKey == k,
-                                    onClick = { padSongKey = k },
-                                    label = { Text(k, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                                )
-                            }
-
-                            FilterChip(
-                                selected = padOnlyMode,
-                                onClick = { togglePadOnlyMode(!padOnlyMode) },
-                                label = { Text(if (padOnlyMode) "SÓ PAD" else "ISOLAR PAD", fontSize = 10.sp) }
-                            )
-
+                            Text("PADS INDEPENDENTES", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
                             OutlinedButton(
-                                onClick = { openSfSelectorFor(PAD_SLOT_INDEX) },
+                                onClick = { openSfSelectorFor(padSlotIndex) },
                                 modifier = Modifier.height(28.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
-                                Text("Timbre: ${padLayer.presetName.ifBlank { "Padrão" }}", fontSize = 10.sp, maxLines = 1)
+                                Text(padLayer.presetName.ifBlank { "Escolher Pad" }, fontSize = 10.sp, maxLines = 1)
                             }
-
                             Button(
                                 onClick = { setSust(!sustain) },
                                 modifier = Modifier.height(28.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) { Text(if (sustain) "HOLD ON" else "HOLD / SUST", fontSize = 10.sp) }
-
-                            FilledTonalButton(
-                                onClick = { fadeOutActivePads() },
-                                modifier = Modifier.height(28.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp)
-                            ) { Text(if (fadingOutPad) "SUAVIZANDO..." else "FADE OUT", fontSize = 10.sp) }
-
                             OutlinedButton(
                                 onClick = { releaseActivePads() },
                                 modifier = Modifier.height(28.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp)
-                            ) { Text("PARAR", fontSize = 10.sp) }
+                            ) { Text("PARAR PAD", fontSize = 10.sp) }
                         }
 
                         Row(
@@ -3299,21 +2299,10 @@ fun TmTimbresApp(
                                 value = padVolume01,
                                 onValueChange = { v ->
                                     padVolume01 = v
-                                    updateLayerAt(PAD_SLOT_INDEX) { it.copy(volume01 = v) }
+                                    layers[padSlotIndex] = layers[padSlotIndex].copy(volume01 = v, enabled = true).also(onLayerChanged)
                                 },
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedButton(
-                                onClick = { padOctaveOffset = (padOctaveOffset - 1).coerceIn(-2, 2) },
-                                modifier = Modifier.height(28.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) { Text("O-", fontSize = 10.sp) }
-                            Text("OCT $padOctaveOffset", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
-                            OutlinedButton(
-                                onClick = { padOctaveOffset = (padOctaveOffset + 1).coerceIn(-2, 2) },
-                                modifier = Modifier.height(28.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) { Text("O+", fontSize = 10.sp) }
                         }
 
                         LazyVerticalGrid(
@@ -3327,14 +2316,14 @@ fun TmTimbresApp(
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(74.dp)
+                                        .height(78.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(
                                             if (isPlaying) Brush.verticalGradient(listOf(pad.accent.copy(alpha = 0.45f), Color(0xFF1A2230)))
                                             else Brush.verticalGradient(listOf(Color(0xFF18202E), Color(0xFF10151F)))
                                         )
                                         .border(1.5.dp, if (isPlaying) pad.accent else Color(0xFF2B3548), RoundedCornerShape(12.dp))
-                                        .pointerInput(pad.title, padSongKey) {
+                                        .pointerInput(pad.title) {
                                             detectTapGestures(
                                                 onPress = {
                                                     triggerPad(pad)
@@ -3349,14 +2338,11 @@ fun TmTimbresApp(
                                         .padding(10.dp)
                                 ) {
                                     Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(pad.title, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF8FAFC))
-                                            Text(pad.degree, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = pad.accent)
-                                        }
+                                        Text(pad.title, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF8FAFC))
                                         Text(
-                                            pad.notes.joinToString(" ") { noteName((it + padOctaveOffset * 12).coerceIn(0, 127)) },
+                                            pad.notes.joinToString(" ") { noteName(it) },
                                             fontSize = 10.sp,
-                                            color = Color(0xFFCBD5E1),
+                                            color = pad.accent,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -3402,22 +2388,15 @@ fun TmTimbresApp(
                                     recording = false
                                     val capturedPcm = onStopMicCapture()
                                     if (capturedPcm.isNotEmpty()) {
-                                        for (i in tracks.indices) {
-                                            if (tracks[i].armed && tracks[i].sourceType == "VOZ / MIC") {
-                                                tracks[i] = tracks[i].copy(pcmBytes = capturedPcm)
-                                            }
+                                        tracks.indices.filter { tracks[it].armed && tracks[it].sourceType == "VOZ / MIC" }.forEach { i ->
+                                            tracks[i] = tracks[i].copy(pcmBytes = capturedPcm)
                                         }
                                     }
                                     onAllNotesOff()
                                 }
                             }) { Text(if (recording) "PARAR REC" else "REC", fontSize = 11.sp) }
 
-                            Button(onClick = {
-                                if (playingDaw) stopDaw() else {
-                                    recording = false
-                                    startDaw()
-                                }
-                            }) {
+                            Button(onClick = { if (playingDaw) stopDaw() else { recording = false; startDaw() } }) {
                                 Text(if (playingDaw) "PAUSAR" else "PLAY", fontSize = 11.sp)
                             }
                             OutlinedButton(onClick = {
@@ -3426,10 +2405,8 @@ fun TmTimbresApp(
                                     recording = false
                                     val capturedPcm = onStopMicCapture()
                                     if (capturedPcm.isNotEmpty()) {
-                                        for (i in tracks.indices) {
-                                            if (tracks[i].armed && tracks[i].sourceType == "VOZ / MIC") {
-                                                tracks[i] = tracks[i].copy(pcmBytes = capturedPcm)
-                                            }
+                                        tracks.indices.filter { tracks[it].armed && tracks[it].sourceType == "VOZ / MIC" }.forEach { i ->
+                                            tracks[i] = tracks[i].copy(pcmBytes = capturedPcm)
                                         }
                                     }
                                 }
@@ -3478,7 +2455,7 @@ fun TmTimbresApp(
                                         Text(
                                             "${tr.sourceType} · ${if (hasAudioData) "Gravado" else "Vazio"}",
                                             fontSize = 10.sp,
-                                            color = if (hasAudioData) Color(0xFF4CAF50) else Color(0xFFCBD5E1)
+                                            color = if (hasAudioData) Color(0xFF4CAF50) else Color(0xFF94A3B8)
                                         )
                                     }
                                     OutlinedButton(
@@ -3523,7 +2500,7 @@ fun TmTimbresApp(
                                             Text(
                                                 if (take.wavPath.isNotBlank()) "WAV: ${take.wavPath}" else "Salvo na sessão",
                                                 fontSize = 9.sp,
-                                                color = Color(0xFFCBD5E1),
+                                                color = Color(0xFF94A3B8),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -3531,20 +2508,13 @@ fun TmTimbresApp(
                                         Button(
                                             onClick = {
                                                 stopDaw()
-                                                projectTitle = take.name
                                                 playingDaw = true
                                                 var maxT = 0L
-                                                for (ev in take.events) {
+                                                take.events.forEach { ev ->
                                                     if (ev.timeMs > maxT) maxT = ev.timeMs
-                                                    dawHandler.postDelayed({
-                                                        if (playingDaw) {
-                                                            if (ev.isNoteOn) onNoteOn(ev.key, ev.velocity) else onNoteOff(ev.key)
-                                                        }
-                                                    }, ev.timeMs)
+                                                    dawHandler.postDelayed({ if (playingDaw) if (ev.isNoteOn) onNoteOn(ev.key, ev.velocity) else onNoteOff(ev.key) }, ev.timeMs)
                                                 }
-                                                val stopRunner = Runnable { if (playingDaw) stopDaw() }
-                                                dawStopRunnable = stopRunner
-                                                dawHandler.postDelayed(stopRunner, maxT + 250L)
+                                                dawHandler.postDelayed({ if (playingDaw) stopDaw() }, maxT + 250L)
                                             },
                                             contentPadding = PaddingValues(horizontal = 8.dp),
                                             modifier = Modifier.height(28.dp)
@@ -3564,22 +2534,22 @@ fun TmTimbresApp(
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF0E131C))
                             .border(1.dp, Color(0xFF252E3D), RoundedCornerShape(12.dp))
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            for ((i, l) in listOf(
+                            listOf(
                                 0 to "YouTube",
                                 1 to "Cifras & Sites",
                                 2 to "Pesquisa",
                                 3 to "IA",
                                 4 to "Stems"
-                            )) {
-                                FilterChip(selected = studyTab == i, onClick = { studyTab = i }, label = { Text(l, fontSize = 11.sp, color = Color(0xFFF1F5F9)) })
+                            ).forEach { (i, l) ->
+                                FilterChip(selected = studyTab == i, onClick = { studyTab = i }, label = { Text(l, fontSize = 11.sp) })
                             }
                             if (studyTab in 0..2) {
                                 OutlinedButton(
@@ -3603,11 +2573,24 @@ fun TmTimbresApp(
 
                         when (studyTab) {
                             0 -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        ytQuery,
+                                        { ytQuery = it },
+                                        singleLine = true,
+                                        label = { Text("Buscar no YouTube") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(onClick = {
+                                        ytUrl = if (ytQuery.isBlank()) "https://m.youtube.com/"
+                                        else "https://m.youtube.com/results?search_query=${Uri.encode(ytQuery.trim())}"
+                                    }) { Text("Buscar") }
+                                    OutlinedButton(onClick = { ytQuery = ""; ytUrl = "https://m.youtube.com/" }) { Text("Início") }
+                                }
                                 TunedWebView(
                                     url = ytUrl,
                                     zoomPercent = webZoom,
                                     desktopUserAgent = desktopMode,
-                                    hideYouTubeHeader = true,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -3629,6 +2612,10 @@ fun TmTimbresApp(
                                             else -> "https://$raw"
                                         }
                                     }) { Text("Abrir") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(onClick = { webUrl = "https://www.cifraclub.com.br/" }) { Text("Cifra Club", fontSize = 10.sp) }
+                                    OutlinedButton(onClick = { webUrl = "https://www.letras.mus.br/" }) { Text("Letras", fontSize = 10.sp) }
                                 }
                                 TunedWebView(
                                     url = webUrl,
@@ -3663,66 +2650,17 @@ fun TmTimbresApp(
                             3 -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedTextField(apiKey, { apiKey = it; onSaveGeminiApiKey(it) }, singleLine = true, label = { Text("API Key Gemini") }, modifier = Modifier.weight(1f))
-                                    FilledTonalButton(onClick = {
-                                        onPasteClipboard().takeIf { p -> p.isNotBlank() }?.let {
-                                            apiKey = it
-                                            onSaveGeminiApiKey(it)
-                                        }
-                                    }) { Text("Colar") }
-                                }
-                                Row(
-                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    for ((chipLabel, promptText) in listOf(
-                                        "Gerar cifra gospel" to "Monte uma progressão de acordes de adoração em $padSongKey com passagens bonitas.",
-                                        "Rearmonizar" to "Rearmonize minhas cifras atuais mantendo a melodia fluida para teclado.",
-                                        "Sugerir timbres" to "Quais camadas (piano, pad, strings) combinam melhor para louvor congregacional?",
-                                        "Treino BPM" to "Crie um exercício curto de independência das mãos em $bpm BPM."
-                                    )) {
-                                        AssistChip(
-                                            onClick = {
-                                                if (!aiLoading) {
-                                                    aiMsgs.add(AiChatMessage("user", promptText))
-                                                    aiLoading = true
-                                                    scope.launch {
-                                                        aiMsgs.add(AiChatMessage("assistant", askGemini(apiKey, promptText, chords)))
-                                                        aiLoading = false
-                                                    }
-                                                }
-                                            },
-                                            label = { Text(chipLabel, fontSize = 10.sp, color = Color(0xFFFFCA28)) }
-                                        )
-                                    }
+                                    FilledTonalButton(onClick = { onPasteClipboard().takeIf { p -> p.isNotBlank() }?.let { apiKey = it; onSaveGeminiApiKey(it) } }) { Text("Colar") }
                                 }
                                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                                    items(aiMsgs) { m ->
-                                        Text(
-                                            text = "${if (m.role == "user") "Você" else "IA"}: ${m.text}",
-                                            fontSize = 12.sp,
-                                            color = if (m.role == "user") Color(0xFFFFCA28) else Color(0xFFE2E8F0),
-                                            modifier = Modifier.padding(vertical = 4.dp)
-                                        )
-                                    }
+                                    items(aiMsgs) { m -> Text("${if (m.role == "user") "Você" else "IA"}: ${m.text}", fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp)) }
                                     if (aiLoading) item { Text("Gerando...", fontSize = 11.sp, color = Color(0xFFFFCA28)) }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        value = aiInput,
-                                        onValueChange = { aiInput = it },
-                                        singleLine = true,
-                                        placeholder = { Text("Pergunte sobre cifras, acordes ou timbres...", color = Color(0xFF94A3B8)) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(aiInput, { aiInput = it }, singleLine = true, modifier = Modifier.weight(1f))
                                     Button(enabled = !aiLoading && aiInput.isNotBlank(), onClick = {
-                                        val q = aiInput.trim()
-                                        aiInput = ""
-                                        aiMsgs.add(AiChatMessage("user", q))
-                                        aiLoading = true
-                                        scope.launch {
-                                            aiMsgs.add(AiChatMessage("assistant", askGemini(apiKey, q, chords)))
-                                            aiLoading = false
-                                        }
+                                        val q = aiInput.trim(); aiInput = ""; aiMsgs.add(AiChatMessage("user", q)); aiLoading = true
+                                        scope.launch { aiMsgs.add(AiChatMessage("assistant", askGemini(apiKey, q, chords))); aiLoading = false }
                                     }) { Text("Enviar") }
                                 }
                             }
@@ -3730,46 +2668,17 @@ fun TmTimbresApp(
                             else -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = {
-                                        if (playingStems) {
-                                            playingStems = false
-                                            for (mp in players.values) {
-                                                runCatching { mp.pause(); mp.seekTo(0) }
-                                            }
-                                        } else {
-                                            syncStems()
-                                            playingStems = players.values.any { runCatching { it.start() }.isSuccess }
-                                        }
+                                        if (playingStems) { playingStems = false; players.values.forEach { runCatching { it.pause(); it.seekTo(0) } } }
+                                        else { syncStems(); playingStems = players.values.any { runCatching { it.start() }.isSuccess } }
                                     }) { Text(if (playingStems) "PAUSAR" else "TOCAR STEMS", fontSize = 11.sp) }
                                 }
                                 stems.forEachIndexed { i, st ->
                                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(st.label, fontSize = 11.sp, color = Color(0xFFF1F5F9), modifier = Modifier.width(70.dp))
-                                        OutlinedButton(onClick = {
-                                            pickStemIdx = i
-                                            stemPicker.launch(arrayOf("audio/*"))
-                                        }) { Text("Áudio", fontSize = 10.sp) }
-                                        Slider(st.volume01, {
-                                            stems[i] = st.copy(volume01 = it)
-                                            syncStems()
-                                        }, modifier = Modifier.weight(1f))
-                                        Text(
-                                            "MUD",
-                                            fontSize = 10.sp,
-                                            color = if (st.muted) Color.Red else Color.White,
-                                            modifier = Modifier.clickable {
-                                                stems[i] = st.copy(muted = !st.muted)
-                                                syncStems()
-                                            }
-                                        )
-                                        Text(
-                                            "SOLO",
-                                            fontSize = 10.sp,
-                                            color = if (st.solo) Color(0xFFFFB300) else Color.White,
-                                            modifier = Modifier.clickable {
-                                                stems[i] = st.copy(solo = !st.solo)
-                                                syncStems()
-                                            }
-                                        )
+                                        Text(st.label, fontSize = 11.sp, modifier = Modifier.width(70.dp))
+                                        OutlinedButton(onClick = { pickStemIdx = i; stemPicker.launch(arrayOf("audio/*")) }) { Text("Áudio", fontSize = 10.sp) }
+                                        Slider(st.volume01, { stems[i] = st.copy(volume01 = it); syncStems() }, modifier = Modifier.weight(1f))
+                                        Text("MUD", fontSize = 10.sp, color = if (st.muted) Color.Red else Color.White, modifier = Modifier.clickable { stems[i] = st.copy(muted = !st.muted); syncStems() })
+                                        Text("SOLO", fontSize = 10.sp, color = if (st.solo) Color(0xFFFFB300) else Color.White, modifier = Modifier.clickable { stems[i] = st.copy(solo = !st.solo); syncStems() })
                                     }
                                 }
                             }
@@ -3778,7 +2687,7 @@ fun TmTimbresApp(
                 }
 
                 else -> {
-                    val shownLayers = layers.take(visibleFaders.coerceIn(1, FADER_SLOT_COUNT))
+                    val shownLayers = layers.take(visibleFaders.coerceIn(1, 11))
                     val activeLayers = layers.filter { it.enabled && (it.presetName.isNotBlank() || it.sfPath.isNotBlank()) }
                     Column(
                         Modifier
@@ -3796,31 +2705,18 @@ fun TmTimbresApp(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("FADERS ($visibleFaders)", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFB300))
-                            Button(
-                                onClick = { setSust(!sustain) },
-                                modifier = Modifier.height(26.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp)
-                            ) { Text(if (sustain) "SUSTAIN ON" else "SUSTAIN", fontSize = 9.sp) }
-                            for (scName in scenes.keys.take(4)) {
+                            scenes.keys.take(4).forEach { scName ->
                                 FilterChip(
                                     selected = scName == activeScene,
                                     onClick = { applyScene(scName) },
                                     label = { Text(scName, fontSize = 10.sp, maxLines = 1) }
                                 )
                             }
-                            if (setlist.isNotEmpty()) {
-                                Text("· SETLIST:", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
-                                for (song in setlist.take(3)) {
-                                    AssistChip(
-                                        onClick = {
-                                            applyScene(song.sceneName)
-                                            bpm = song.bpm
-                                            padSongKey = song.songKey
-                                        },
-                                        label = { Text("${song.title} (${song.songKey})", fontSize = 9.sp) }
-                                    )
-                                }
-                            }
+                            OutlinedButton(
+                                onClick = { execControl("panic") },
+                                modifier = Modifier.height(28.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("PANIC", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF5350)) }
                         }
 
                         Row(
@@ -3834,7 +2730,7 @@ fun TmTimbresApp(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                for (l in shownLayers) {
+                                shownLayers.forEach { l ->
                                     val idx = l.index
                                     Column(
                                         Modifier
@@ -3852,13 +2748,8 @@ fun TmTimbresApp(
                                     ) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                             Text("F${idx + 1}", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = if (l.enabled) Color(0xFFFFCA28) else Color(0xFF94A3B8))
-                                            Text("${noteName(l.minKey)}-${noteName(l.maxKey)}", fontSize = 8.sp, color = Color(0xFF94A3B8))
-                                            IconButton(onClick = {
-                                                slotIdx = idx
-                                                dialog = "slot_config"
-                                            }, modifier = Modifier.size(20.dp)) {
-                                                Icon(Icons.Default.Settings, contentDescription = "Configurar fader", modifier = Modifier.size(13.dp))
-                                            }
+                                            Text("${noteName(l.minKey)}-${noteName(l.maxKey)}", fontSize = 8.sp, color = Color(0xFF64748B))
+                                            IconButton(onClick = { slotIdx = idx; dialog = "slot_config" }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Settings, null, Modifier.size(13.dp)) }
                                         }
                                         Box(
                                             Modifier
@@ -3868,11 +2759,7 @@ fun TmTimbresApp(
                                                 .background(if (l.enabled) Color(0xFF2E7D32) else Color(0xFF26323E))
                                                 .combinedClickable(
                                                     onClick = { execControl("slot_${idx + 1}_toggle") },
-                                                    onLongClick = {
-                                                        learnId = "slot_${idx + 1}_toggle"
-                                                        learnLabel = "Fader ${idx + 1} Liga/Desl"
-                                                        dialog = "midi_learn"
-                                                    }
+                                                    onLongClick = { learnId = "slot_${idx + 1}_toggle"; learnLabel = "Fader ${idx + 1} Liga/Desl"; dialog = "midi_learn" }
                                                 ),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -3883,7 +2770,7 @@ fun TmTimbresApp(
                                             contentPadding = PaddingValues(horizontal = 4.dp),
                                             modifier = Modifier.fillMaxWidth().height(26.dp)
                                         ) {
-                                            if (l.presetName.isBlank()) Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(12.dp))
+                                            if (l.presetName.isBlank()) Icon(Icons.Default.Add, null, Modifier.size(12.dp))
                                             Text(l.presetName.ifBlank { "Timbre" }, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Text(
@@ -3897,30 +2784,20 @@ fun TmTimbresApp(
                                         ChannelFader(
                                             value = l.volume01,
                                             active = l.enabled,
-                                            onChange = { v -> updateLayerAt(idx) { it.copy(volume01 = v, enabled = true) } },
+                                            onChange = { v -> layers[idx] = l.copy(volume01 = v, enabled = true).also(onLayerChanged) },
                                             onDone = ::saveAll,
-                                            onLongPress = {
-                                                learnId = "slot_${idx + 1}_vol"
-                                                learnLabel = "Vol ${idx + 1}"
-                                                dialog = "midi_learn"
-                                            },
+                                            onLongPress = { learnId = "slot_${idx + 1}_vol"; learnLabel = "Vol ${idx + 1}"; dialog = "midi_learn" },
                                             modifier = Modifier.width(56.dp).weight(1f)
                                         )
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text("-1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
-                                                updateLayerAt(idx) { it.copy(octaveOffset = (it.octaveOffset - 1).coerceIn(-3, 3), enabled = true) }
-                                                saveAll()
-                                            })
+                                            Text("-1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset - 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
                                             Text("OCT ${if (l.octaveOffset >= 0) "+${l.octaveOffset}" else "${l.octaveOffset}"}", fontSize = 9.sp, color = Color(0xFFCBD5E1))
-                                            Text("+1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
-                                                updateLayerAt(idx) { it.copy(octaveOffset = (it.octaveOffset + 1).coerceIn(-3, 3), enabled = true) }
-                                                saveAll()
-                                            })
+                                            Text("+1", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { layers[idx] = l.copy(octaveOffset = (l.octaveOffset + 1).coerceIn(-3, 3), enabled = true).also(onLayerChanged); saveAll() })
                                         }
                                     }
                                 }
 
-                                if (visibleFaders < FADER_SLOT_COUNT) {
+                                if (visibleFaders < 11) {
                                     Column(
                                         Modifier
                                             .width(96.dp)
@@ -3929,9 +2806,9 @@ fun TmTimbresApp(
                                             .background(Color(0xFF131924))
                                             .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(12.dp))
                                             .clickable {
-                                                val nextIdx = visibleFaders.coerceIn(0, FADER_SLOT_COUNT - 1)
-                                                visibleFaders = (visibleFaders + 1).coerceAtMost(FADER_SLOT_COUNT)
-                                                updateLayerAt(nextIdx) { it.copy(enabled = true) }
+                                                val nextIdx = visibleFaders
+                                                visibleFaders = (visibleFaders + 1).coerceAtMost(11)
+                                                layers[nextIdx] = layers[nextIdx].copy(enabled = true).also(onLayerChanged)
                                                 saveAll()
                                             }
                                             .padding(8.dp),
@@ -3955,7 +2832,7 @@ fun TmTimbresApp(
                                     .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
                                     .padding(6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("MASTER", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
                                 Text("${if (muted) 0 else (masterVol * 100).toInt()}%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF8FAFC))
@@ -3968,37 +2845,30 @@ fun TmTimbresApp(
                                         onMasterGain(if (muted) 0f else masterVol)
                                     },
                                     onDone = ::saveAll,
-                                    onLongPress = {
-                                        learnId = "mute"
-                                        learnLabel = "Master Mute"
-                                        dialog = "midi_learn"
-                                    },
+                                    onLongPress = { learnId = "mute"; learnLabel = "Master Mute"; dialog = "midi_learn" },
                                     modifier = Modifier.width(52.dp).weight(1f)
                                 )
-                                KontaktLevelMeter(level01 = dynamicSignalLevel, muted = muted, compact = true)
+                                KontaktLevelMeter(level01 = masterVol, muted = muted)
                                 Box(
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(22.dp)
+                                        .height(24.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(if (muted) Color(0xFFB71C1C) else Color(0xFF263244))
                                         .clickable {
                                             muted = !muted
                                             onMasterGain(if (muted) 0f else masterVol)
-                                            if (muted) {
-                                                stopRhythm()
-                                                onAllNotesOff()
-                                            }
+                                            if (muted) { stopRhythm(); onAllNotesOff() }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(if (muted) "MUDO" else "SOM ON", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    Text(if (muted) "MUDO" else "SOM ON", fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
 
                         Mini61KeyVisualizer(
-                            pressedNotes = pressed + heldBySustain,
+                            pressedNotes = pressed,
                             activeLayers = activeLayers,
                             onPressNote = ::noteDown,
                             onReleaseNote = ::noteUp
@@ -4009,129 +2879,79 @@ fun TmTimbresApp(
         }
 
         pendingMidi?.let { d ->
-            AlertDialog(
-                onDismissRequest = { pendingMidi = null },
-                containerColor = Color(0xFF10141C),
-                title = { Text("MIDI DETECTADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) },
-                text = { Text("Conectar controlador ${d.name}?", fontSize = 12.sp, color = Color(0xFFE2E8F0)) },
-                confirmButton = {
-                    Button(onClick = {
-                        disconnectMsg = null
-                        onToggleMidiDevice(d, true)
-                        switchProfile(d.name)
-                        saveAll()
-                        pendingMidi = null
-                    }) { Text("Conectar") }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        onToggleMidiDevice(d, false)
-                        pendingMidi = null
-                    }) { Text("Ignorar") }
-                }
-            )
+            AlertDialog(onDismissRequest = { pendingMidi = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI DETECTADO", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = { Text("Conectar controlador ${d.name}?", fontSize = 12.sp) },
+                confirmButton = { Button(onClick = { disconnectMsg = null; onToggleMidiDevice(d, true); switchProfile(d.name); saveAll(); pendingMidi = null }) { Text("Conectar") } },
+                dismissButton = { TextButton(onClick = { onToggleMidiDevice(d, false); pendingMidi = null }) { Text("Ignorar") } })
         }
 
         when (dialog) {
             "pick_sf" -> {
-                val safeSlot = slotIdx.coerceIn(0, TOTAL_LAYER_SLOTS - 1)
-                val l = layers[safeSlot]
+                val l = layers[slotIdx]
                 val activeSfLabel = selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
-                val ps = presetsCache[safeSlot].orEmpty()
-
-                fun restoreAndCloseSfDialog() {
-                    previewLayerBackup?.let { orig ->
-                        val restored = orig.copy(index = safeSlot)
-                        layers[safeSlot] = restored
-                        onLayerChanged(restored)
-                    }
-                    previewLayerBackup = null
-                    selectedSfGroup = null
-                    dialog = null
-                }
+                val ps = presetsCache[slotIdx].orEmpty()
 
                 AlertDialog(
-                    onDismissRequest = { restoreAndCloseSfDialog() },
+                    onDismissRequest = {
+                        previewLayerBackup?.let { orig ->
+                            layers[slotIdx] = orig
+                            onLayerChanged(orig)
+                        }
+                        previewLayerBackup = null
+                        selectedSfGroup = null
+                        dialog = null
+                    },
                     containerColor = Color(0xFF10141C),
                     title = {
                         Text(
-                            text = if (activeSfLabel != null) {
-                                "Slot ${safeSlot + 1} · $activeSfLabel"
-                            } else {
-                                "Slot ${safeSlot + 1} · Pastas / SF2"
-                            },
+                            if (activeSfLabel != null) "Slot ${slotIdx + 1} · $activeSfLabel" else "Slot ${slotIdx + 1} · Pastas / SF2",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = Color(0xFFFFCA28)
                         )
                     },
                     text = {
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 340.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             item {
                                 Button(
-                                    onClick = {
-                                        previewLayerBackup = null
-                                        selectedSfGroup = null
-                                        dialog = null
-                                        sfPicker.launch(arrayOf("*/*"))
-                                    },
+                                    onClick = { dialog = null; sfPicker.launch(arrayOf("*/*")) },
                                     modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Importar .sf2")
-                                }
+                                ) { Text("Importar .sf2") }
                             }
-
                             if (activeSfLabel != null) {
                                 item {
+                                    OutlinedButton(
+                                        onClick = { selectedSfGroup = null },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("← Voltar para arquivos / subpastas", fontSize = 11.sp) }
+                                }
+                                item {
                                     Text(
-                                        text = "Toque no teclado/MIDI para testar e escolha o instrumento:",
+                                        "Toque no teclado/MIDI para testar e escolha o instrumento:",
                                         fontSize = 11.sp,
-                                        color = Color(0xFFCBD5E1),
-                                        modifier = Modifier.padding(vertical = 2.dp)
+                                        color = Color(0xFF94A3B8),
+                                        modifier = Modifier.padding(vertical = 4.dp)
                                     )
                                 }
-
                                 itemsIndexed(ps) { pi, pn ->
                                     val selectedPreset = l.presetIndex == pi
                                     Row(
-                                        modifier = Modifier
+                                        Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (selectedPreset) Color(0xFF243146) else Color(0xFF161C27))
-                                            .border(
-                                                1.dp,
-                                                if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042),
-                                                RoundedCornerShape(8.dp)
-                                            )
+                                            .border(1.dp, if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042), RoundedCornerShape(8.dp))
                                             .clickable {
-                                                updateLayerAt(safeSlot) {
-                                                    it.copy(
-                                                        presetIndex = pi,
-                                                        presetName = pn,
-                                                        enabled = true
-                                                    )
-                                                }
+                                                val updated = l.copy(presetIndex = pi, presetName = pn, enabled = true)
+                                                layers[slotIdx] = updated
+                                                onLayerChanged(updated)
                                             }
                                             .padding(horizontal = 10.dp, vertical = 9.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = "${pi + 1}. $pn",
-                                            fontSize = 12.sp,
-                                            fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Normal,
-                                            color = Color(0xFFF8FAFC)
-                                        )
+                                        Text("${pi + 1}. $pn", fontSize = 12.sp, fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Normal, color = Color(0xFFF8FAFC))
                                         if (selectedPreset) {
-                                            Text(
-                                                text = "TESTANDO",
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFFFFCA28)
-                                            )
+                                            Text("TESTANDO", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
                                         }
                                     }
                                 }
@@ -4139,26 +2959,24 @@ fun TmTimbresApp(
                                 items(sfItems) { item ->
                                     val lbl = "${item.category}/${item.name}"
                                     Row(
-                                        modifier = Modifier
+                                        Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color(0xFF161C27))
                                             .clickable {
                                                 selectedSfGroup = lbl
-                                                onLoadLayerSfPath(safeSlot, item.path, lbl) { r ->
+                                                onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
                                                     if (r.ok) {
-                                                        presetsCache[safeSlot] = r.presets
-                                                        updateLayerAt(safeSlot) {
-                                                            it.copy(
-                                                                sfPath = r.path,
-                                                                sfLabel = r.label,
-                                                                presetIndex = 0,
-                                                                presetName = r.presets.firstOrNull() ?: "Timbre 1",
-                                                                enabled = true
-                                                            )
-                                                        }
-                                                    } else {
-                                                        Toast.makeText(ctx, "Falha ao abrir $lbl", Toast.LENGTH_SHORT).show()
+                                                        presetsCache[slotIdx] = r.presets
+                                                        val updated = l.copy(
+                                                            sfPath = r.path,
+                                                            sfLabel = r.label,
+                                                            presetIndex = 0,
+                                                            presetName = r.presets.firstOrNull() ?: "Timbre 1",
+                                                            enabled = true
+                                                        )
+                                                        layers[slotIdx] = updated
+                                                        onLayerChanged(updated)
                                                     }
                                                 }
                                             }
@@ -4166,225 +2984,91 @@ fun TmTimbresApp(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = "[${item.category}] ${item.name}",
-                                            fontSize = 12.sp,
-                                            color = Color(0xFFF8FAFC),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "ABRIR >",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFFFCA28)
-                                        )
+                                        Text("[${item.category}] ${item.name}", fontSize = 12.sp, color = Color(0xFFF8FAFC), modifier = Modifier.weight(1f))
+                                        Text("ABRIR >", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
                                     }
                                 }
                             }
-                        }
-                    },
-                    confirmButton = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (activeSfLabel != null) {
-                                TextButton(
-                                    onClick = {
-                                        previewLayerBackup?.let { orig ->
-                                            val restored = orig.copy(index = safeSlot)
-                                            layers[safeSlot] = restored
-                                            onLayerChanged(restored)
-                                        }
-                                        selectedSfGroup = null
-                                    }
-                                ) {
-                                    Text("Voltar", fontSize = 12.sp)
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    saveAll()
-                                    previewLayerBackup = null
-                                    selectedSfGroup = null
-                                    dialog = null
-                                    Toast.makeText(ctx, "Timbre confirmado!", Toast.LENGTH_SHORT).show()
-                                }
-                            ) {
-                                Text("Concluir", fontSize = 12.sp)
-                            }
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { restoreAndCloseSfDialog() }) {
-                            Text("Cancelar", fontSize = 12.sp)
-                        }
-                    }
-                )
-            }
-
-            "slot_config" -> {
-                val safeSlot = slotIdx.coerceIn(0, TOTAL_LAYER_SLOTS - 1)
-                val l = layers[safeSlot]
-                AlertDialog(
-                    onDismissRequest = { dialog = null },
-                    containerColor = Color(0xFF10141C),
-                    title = { Text("Fader ${safeSlot + 1}", fontWeight = FontWeight.Bold) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Volume: ${(l.volume01 * 100).toInt()}%", color = Color(0xFFE2E8F0))
-                            Slider(
-                                value = l.volume01,
-                                onValueChange = { v -> updateLayerAt(safeSlot) { it.copy(volume01 = v, enabled = true) } },
-                                onValueChangeFinished = ::saveAll
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val target = (0 until FADER_SLOT_COUNT).firstOrNull {
-                                            it != safeSlot && !layers[it].enabled && layers[it].sfPath.isBlank()
-                                        } ?: ((safeSlot + 1) % FADER_SLOT_COUNT)
-                                        updateLayerAt(target) { l.copy(index = target, enabled = true) }
-                                        if (target >= visibleFaders) visibleFaders = (target + 1).coerceAtMost(FADER_SLOT_COUNT)
-                                        saveAll()
-                                        dialog = null
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Duplicar", fontSize = 11.sp) }
-                                OutlinedButton(
-                                    onClick = {
-                                        updateLayerAt(safeSlot) { LayerUiState(safeSlot, enabled = false, presetIndex = -1) }
-                                        saveAll()
-                                        dialog = null
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Limpar", fontSize = 11.sp) }
-                            }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } }
-                )
-            }
-
-            "midi_learn" -> learnId?.let { targetId ->
-                AlertDialog(
-                    onDismissRequest = {
-                        dialog = null
-                        learnId = null
-                    },
-                    containerColor = Color(0xFF10141C),
-                    title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) },
-                    text = {
-                        KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
-                            Text(
-                                "Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[targetId] ?: "Nenhum"}).",
-                                fontSize = 11.sp,
-                                color = Color(0xFFCBD5E1)
-                            )
-                            OutlinedTextField(
-                                value = ccInput,
-                                onValueChange = { ccInput = it.filter(Char::isDigit) },
-                                singleLine = true,
-                                label = { Text("CC (0-127)") }
-                            )
                         }
                     },
                     confirmButton = {
                         Button(onClick = {
-                            ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { ccNum ->
-                                midiMap[targetId] = "CC:$ccNum"
-                                saveAll()
-                            }
+                            saveAll()
+                            previewLayerBackup = null
+                            selectedSfGroup = null
                             dialog = null
-                            learnId = null
-                        }) { Text("Salvar") }
+                            Toast.makeText(ctx, "Timbre confirmado!", Toast.LENGTH_SHORT).show()
+                        }) { Text("Concluir") }
                     },
                     dismissButton = {
                         TextButton(onClick = {
+                            previewLayerBackup?.let { orig ->
+                                layers[slotIdx] = orig
+                                onLayerChanged(orig)
+                            }
+                            previewLayerBackup = null
+                            selectedSfGroup = null
                             dialog = null
-                            learnId = null
                         }) { Text("Cancelar") }
                     }
                 )
             }
-
-            "backup" -> {
-                val currentBackupText = backupText
-                AlertDialog(
-                    onDismissRequest = { dialog = null },
-                    containerColor = Color(0xFF10141C),
-                    title = { Text("Backup JSON", fontWeight = FontWeight.Bold) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = currentBackupText,
-                                onValueChange = { updated -> backupText = updated },
-                                modifier = Modifier.fillMaxWidth().height(150.dp)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        onCopyClipboard("TM Backup", backupText)
-                                        Toast.makeText(ctx, "Backup copiado!", Toast.LENGTH_SHORT).show()
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Copiar", fontSize = 11.sp) }
-
-                                FilledTonalButton(
-                                    onClick = {
-                                        val pasted = onPasteClipboard()
-                                        if (pasted.isNotBlank()) backupText = pasted
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Colar", fontSize = 11.sp) }
-
-                                Button(
-                                    onClick = {
-                                        val imported = onImportBackupJson(backupText)
-                                        if (imported != null) {
-                                            if (imported.profiles.isNotEmpty()) {
-                                                profiles.clear()
-                                                for (profEntry in imported.profiles.entries) {
-                                                    val copiedMap = mutableMapOf<String, String>()
-                                                    for (subEntry in profEntry.value.entries) {
-                                                        copiedMap[subEntry.key] = subEntry.value
-                                                    }
-                                                    profiles[profEntry.key] = copiedMap
-                                                }
-                                                val targetProf = imported.activeProfile.ifBlank {
-                                                    profiles.keys.firstOrNull() ?: "Controlador Padrão"
-                                                }
-                                                switchProfile(targetProf)
-                                            }
-                                            if (imported.scenes.isNotEmpty()) {
-                                                scenes.clear()
-                                                for (sceneEntry in imported.scenes.entries) {
-                                                    scenes[sceneEntry.key] = ensureTwelveLayers(sceneEntry.value)
-                                                }
-                                                val targetScene = imported.activeScene.ifBlank {
-                                                    scenes.keys.firstOrNull() ?: "Cena Padrão"
-                                                }
-                                                if (scenes.containsKey(targetScene)) {
-                                                    applyScene(targetScene)
-                                                }
-                                            }
-                                            saveAll()
-                                            dialog = null
-                                            Toast.makeText(ctx, "Backup restaurado!", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(ctx, "JSON inválido para restauração.", Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Restaurar", fontSize = 11.sp) }
-                            }
+            "slot_config" -> {
+                val l = layers[slotIdx]
+                AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Fader ${slotIdx + 1}", fontWeight = FontWeight.Bold) }, text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Volume: ${(l.volume01 * 100).toInt()}%")
+                        Slider(l.volume01, { layers[slotIdx] = l.copy(volume01 = it, enabled = true).also(onLayerChanged) }, onValueChangeFinished = ::saveAll)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val target = (0 until 11).firstOrNull { it != slotIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
+                                        ?: ((slotIdx + 1) % 11)
+                                    layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
+                                    if (target >= visibleFaders) visibleFaders = (target + 1).coerceAtMost(11)
+                                    saveAll()
+                                    dialog = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Duplicar", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    layers[slotIdx] = LayerUiState(slotIdx, enabled = false, presetIndex = -1).also(onLayerChanged)
+                                    if (visibleFaders > 4 && slotIdx == visibleFaders - 1) visibleFaders -= 1
+                                    saveAll()
+                                    dialog = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Limpar", fontSize = 11.sp) }
                         }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { dialog = null }) { Text("Fechar") }
                     }
-                )
+                }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } })
             }
+            "midi_learn" -> learnId?.let { id ->
+                AlertDialog(onDismissRequest = { dialog = null; learnId = null }, containerColor = Color(0xFF10141C), title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) }, text = {
+                    KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
+                        Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                        OutlinedTextField(ccInput, { ccInput = it.filter(Char::isDigit) }, singleLine = true, label = { Text("CC (0-127)") })
+                    }
+                }, confirmButton = { Button(onClick = { ccInput.toIntOrNull()?.coerceIn(0, 127)?.let { midiMap[id] = "CC:$it"; saveAll() }; dialog = null; learnId = null }) { Text("Salvar") } },
+                    dismissButton = { TextButton(onClick = { dialog = null; learnId = null }) { Text("Cancelar") } })
+            }
+            "backup" -> AlertDialog(onDismissRequest = { dialog = null }, containerColor = Color(0xFF10141C), title = { Text("Backup JSON", fontWeight = FontWeight.Bold) }, text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(backupText, { backupText = it }, Modifier.fillMaxWidth().height(150.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(onClick = { onCopyClipboard("TM Backup", backupText) }, Modifier.weight(1f)) { Text("Copiar", fontSize = 11.sp) }
+                        FilledTonalButton(onClick = { onPasteClipboard().takeIf { it.isNotBlank() }?.let { backupText = it } }, Modifier.weight(1f)) { Text("Colar", fontSize = 11.sp) }
+                        Button(onClick = {
+                            onImportBackupJson(backupText)?.let { b ->
+                                if (b.profiles.isNotEmpty()) { profiles.clear(); b.profiles.forEach { (k, v) -> profiles[k] = v.toMutableMap() }; switchProfile(b.activeProfile.ifBlank { profiles.keys.first() }) }
+                                if (b.scenes.isNotEmpty()) { scenes.clear(); scenes.putAll(b.scenes); applyScene(b.activeScene.ifBlank { scenes.keys.first() }) }
+                                saveAll(); dialog = null
+                            }
+                        }, Modifier.weight(1f)) { Text("Restaurar", fontSize = 11.sp) }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } })
         }
     }
 }
