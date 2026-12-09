@@ -309,7 +309,19 @@ class MainActivity : ComponentActivity() {
         private const val K_CONCURRENT = "concurrent_audio_mode"
         private const val K_AI_KEY = "gemini_api_key_v1"
         private const val K_ORIENT = "screen_orientation_mode"
+        private const val K_INV_SUSTAIN = "invert_sustain_polarity_v1"
         private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
+    }
+
+    fun isSustainInverted(): Boolean = invertSustainPolarity
+
+    fun setSustainInverted(invert: Boolean) {
+        invertSustainPolarity = invert
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(K_INV_SUSTAIN, invert)
+            .apply()
+        safeAllNotesOff()
     }
 
     fun safeNoteOn(key: Int, velocity: Float) {
@@ -614,6 +626,7 @@ class MainActivity : ComponentActivity() {
         val orient = prefs.getString(K_ORIENT, "auto") ?: "auto"
         applyOrientation(orient)
 
+        invertSustainPolarity = prefs.getBoolean(K_INV_SUSTAIN, false)
         val concurrent = prefs.getBoolean(K_CONCURRENT, true)
         currentBufferBursts = prefs.getInt(K_BUFFER_BURSTS, 2).coerceIn(1, 6)
         autoConnectMidiEnabled = prefs.getBoolean(K_AUTO_MIDI, true)
@@ -656,6 +669,8 @@ class MainActivity : ComponentActivity() {
                 initialConcurrentAudio = concurrent,
                 initialGeminiApiKey = prefs.getString(K_AI_KEY, "") ?: "",
                 initialOrientationMode = orient,
+                initialInvertSustain = invertSustainPolarity,
+                onToggleInvertSustain = ::setSustainInverted,
                 onPasteClipboard = ::clipboardRead,
                 onCopyClipboard = ::clipboardWrite,
                 onSelectOrientationMode = { m ->
@@ -1657,6 +1672,8 @@ fun TmTimbresApp(
     initialConcurrentAudio: Boolean,
     initialGeminiApiKey: String,
     initialOrientationMode: String,
+    initialInvertSustain: Boolean = false,
+    onToggleInvertSustain: (Boolean) -> Unit = {},
     onPasteClipboard: () -> String,
     onCopyClipboard: (String, String) -> Unit,
     onSelectOrientationMode: (String) -> Unit,
@@ -1702,6 +1719,7 @@ fun TmTimbresApp(
 
     var configSection by rememberSaveable { mutableStateOf("audio") }
     var orient by rememberSaveable { mutableStateOf(initialOrientationMode) }
+    var invertSustain by rememberSaveable { mutableStateOf(initialInvertSustain) }
     var sfItems by remember { mutableStateOf(onListSavedSfs()) }
     var octave by remember { mutableIntStateOf(initialOctave.coerceIn(1, 6)) }
     var sustain by remember { mutableStateOf(false) }
@@ -1882,9 +1900,10 @@ fun TmTimbresApp(
     }
 
     fun setSust(down: Boolean) {
-        sustain = down
+        val effectiveDown = if (invertSustain) !down else down
+        sustain = effectiveDown
         onSustain(down)
-        if (!down) {
+        if (!effectiveDown) {
             val releasedKeys = heldBySustain.toList()
             heldBySustain.clear()
             releasedKeys.forEach { k ->
@@ -2265,7 +2284,15 @@ fun TmTimbresApp(
                         dialog = null
                         learnId = null
                     } else if ((code == "CC:64" || code == "CC:66") && midiMap["sustain"] == null) {
-                        setSust(cc >= 64)
+                        val rawDown = cc >= 64
+                        sustain = if (invertSustain) !rawDown else rawDown
+                        if (!sustain) {
+                            val releasedKeys = heldBySustain.toList()
+                            heldBySustain.clear()
+                            releasedKeys.forEach { k ->
+                                if (!pressed.contains(k)) onNoteOff(k)
+                            }
+                        }
                     } else {
                         midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
                     }
@@ -2463,6 +2490,20 @@ fun TmTimbresApp(
                                                 Checkbox(autoMidi, {
                                                     autoMidi = it
                                                     onSelectAudioDevice(audioId, bufferBursts, it, concurrent)
+                                                })
+                                            }
+                                            Row(
+                                                Modifier.fillMaxWidth().clickable {
+                                                    invertSustain = !invertSustain
+                                                    onToggleInvertSustain(invertSustain)
+                                                },
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("Inverter polaridade do pedal Sustain", fontSize = 12.sp, color = Color(0xFFE2E8F0))
+                                                Checkbox(invertSustain, {
+                                                    invertSustain = it
+                                                    onToggleInvertSustain(it)
                                                 })
                                             }
                                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
