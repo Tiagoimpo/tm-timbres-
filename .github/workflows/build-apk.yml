@@ -28,6 +28,28 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Cache fixed keystore
+        id: cache-keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.tm_signing/tmtimbres.jks
+          key: tm-timbres-fixed-keystore-v1
+
+      - name: Ensure fixed keystore exists
+        env:
+          TM_KEY_PASS: ${{ secrets.TM_TIMBRES }}
+        run: |
+          mkdir -p ~/.tm_signing
+          if [ ! -f ~/.tm_signing/tmtimbres.jks ]; then
+            keytool -genkeypair -v \
+              -keystore ~/.tm_signing/tmtimbres.jks \
+              -alias tmtimbres \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$TM_KEY_PASS" \
+              -keypass "$TM_KEY_PASS" \
+              -dname "CN=TmTimbres, OU=App, O=TiagoMaia, L=BreuBranco, S=PA, C=BR"
+          fi
+
       - name: Accept Android SDK licenses
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -40,7 +62,10 @@ jobs:
             curl -fsSL "https://raw.githubusercontent.com/schellingb/TinySoundFont/master/tsf.h" -o app/src/main/cpp/tsf.h
           fi
 
-      - name: Build Debug APK
+      - name: Build Signed Debug APK
+        env:
+          TM_KEYSTORE_PATH: /home/runner/.tm_signing/tmtimbres.jks
+          TM_KEY_PASS: ${{ secrets.TM_TIMBRES }}
         run: gradle assembleDebug --stacktrace
 
       - name: Upload APK artifact
