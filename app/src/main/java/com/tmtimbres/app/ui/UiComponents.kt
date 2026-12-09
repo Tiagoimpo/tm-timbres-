@@ -1,10 +1,7 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.tmtimbres.app.ui
 
-import android.annotation.SuppressLint
-import android.net.Uri
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,8 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,12 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -46,150 +35,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import com.tmtimbres.app.model.LayerUiState
 
 private fun noteName(midi: Int): String {
     val n = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
     return "${n[(midi % 12).coerceIn(0, 11)]}${(midi / 12) - 1}"
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-fun TunedWebView(
-    url: String,
-    zoomPercent: Int,
-    desktopUserAgent: Boolean,
-    reloadKey: Int = 0,
-    modifier: Modifier = Modifier
-) {
-    val mobileUa = remember {
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-    }
-    val desktopUa = remember {
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-    }
-    val targetUa = if (desktopUserAgent) desktopUa else mobileUa
-
-    AndroidView(
-        factory = { context ->
-            WebView(context).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.useWideViewPort = true
-                settings.loadWithOverviewMode = true
-                settings.builtInZoomControls = true
-                settings.displayZoomControls = false
-                settings.setSupportZoom(true)
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                settings.userAgentString = targetUa
-                tag = reloadKey
-                setInitialScale(zoomPercent.coerceIn(45, 150))
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                        super.onPageFinished(view, loadedUrl)
-                        view?.setInitialScale(zoomPercent.coerceIn(45, 150))
-                    }
-                }
-                loadUrl(url)
-            }
-        },
-        update = { wv ->
-            val uaChanged = wv.settings.userAgentString != targetUa
-            if (uaChanged) {
-                wv.settings.userAgentString = targetUa
-            }
-            if (uaChanged || wv.url != url || wv.tag != reloadKey) {
-                wv.tag = reloadKey
-                wv.loadUrl(url)
-            }
-            wv.setInitialScale(zoomPercent.coerceIn(45, 150))
-        },
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .border(1.dp, Color(0xFF283244), RoundedCornerShape(10.dp))
-    )
-}
-
-@Composable
-fun WebBrowserPane(
-    inputValue: String,
-    onInputChange: (String) -> Unit,
-    inputLabel: String,
-    actionLabel: String,
-    onAction: () -> Unit,
-    url: String,
-    zoomPercent: Int,
-    onZoomChange: (Int) -> Unit,
-    desktopMode: Boolean,
-    onToggleDesktopMode: () -> Unit,
-    reloadKey: Int = 0,
-    onHomeClick: (() -> Unit)? = null,
-    shortcuts: List<Pair<String, () -> Unit>> = emptyList(),
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = { onZoomChange((zoomPercent - 10).coerceIn(45, 130)) },
-                modifier = Modifier.height(28.dp),
-                contentPadding = PaddingValues(horizontal = 7.dp)
-            ) { Text("Z-", fontSize = 10.sp) }
-            Text("$zoomPercent%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
-            OutlinedButton(
-                onClick = { onZoomChange((zoomPercent + 10).coerceIn(45, 130)) },
-                modifier = Modifier.height(28.dp),
-                contentPadding = PaddingValues(horizontal = 7.dp)
-            ) { Text("Z+", fontSize = 10.sp) }
-            FilterChip(
-                selected = desktopMode,
-                onClick = onToggleDesktopMode,
-                label = { Text(if (desktopMode) "PC" else "Mobile", fontSize = 10.sp) }
-            )
-            shortcuts.forEach { (lbl, act) ->
-                OutlinedButton(
-                    onClick = act,
-                    modifier = Modifier.height(28.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) { Text(lbl, fontSize = 10.sp) }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = inputValue,
-                onValueChange = onInputChange,
-                singleLine = true,
-                label = { Text(inputLabel) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onAction() }),
-                modifier = Modifier.weight(1f)
-            )
-            Button(onClick = onAction) { Text(actionLabel) }
-            if (onHomeClick != null) {
-                OutlinedButton(onClick = onHomeClick) { Text("Início") }
-            }
-        }
-
-        TunedWebView(
-            url = url,
-            zoomPercent = zoomPercent,
-            desktopUserAgent = desktopMode,
-            reloadKey = reloadKey,
-            modifier = Modifier.weight(1f)
-        )
-    }
 }
 
 @Composable
@@ -210,14 +64,19 @@ fun ChannelFader(
                 }
             }
             .combinedClickable(
-                onClick = { onChange(if (value > 0.05f) 0f else 1f); onDone() },
+                onClick = {
+                    onChange(if (value > 0.05f) 0f else 1f)
+                    onDone()
+                },
                 onLongClick = onLongPress
             ),
         contentAlignment = Alignment.Center
     ) {
         val travel = (maxHeight - 20.dp).coerceAtLeast(1.dp)
         Column(
-            Modifier.fillMaxHeight().align(Alignment.CenterStart),
+            Modifier
+                .fillMaxHeight()
+                .align(Alignment.CenterStart),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             listOf("100", "75", "50", "25", "0").forEach { mark ->
@@ -313,7 +172,11 @@ fun Mini61KeyVisualizer(
                                     detectTapGestures(
                                         onPress = {
                                             onPressNote(n, 0.78f)
-                                            try { tryAwaitRelease() } finally { onReleaseNote(n) }
+                                            try {
+                                                tryAwaitRelease()
+                                            } finally {
+                                                onReleaseNote(n)
+                                            }
                                         }
                                     )
                                 }
@@ -375,7 +238,11 @@ fun Mini61KeyVisualizer(
                                 detectTapGestures(
                                     onPress = {
                                         onPressNote(n, 0.82f)
-                                        try { tryAwaitRelease() } finally { onReleaseNote(n) }
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            onReleaseNote(n)
+                                        }
                                     }
                                 )
                             },
@@ -447,7 +314,7 @@ fun KontaktModuleCard(
     badge: String,
     accent: Color = Color(0xFFFFB300),
     modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
+    content: @Composable () -> Unit
 ) {
     Column(
         modifier = modifier
@@ -467,7 +334,14 @@ fun KontaktModuleCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
-                Text(title, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF3F6FA))
+                Text(
+                    title,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFFF3F6FA),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Box(
                 Modifier
@@ -476,7 +350,7 @@ fun KontaktModuleCard(
                     .border(1.dp, Color(0xFF2A3342), RoundedCornerShape(5.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
-                Text(badge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(badge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
             }
         }
         content()
