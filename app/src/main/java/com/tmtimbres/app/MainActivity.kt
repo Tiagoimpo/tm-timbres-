@@ -1697,7 +1697,8 @@ fun TmTimbresApp(
         mutableStateListOf<LayerUiState>().apply { addAll(ensureTwelveLayers(initialLayers)) }
     }
     var visibleFaders by rememberSaveable { mutableIntStateOf(4) }
-var faderSavedStates by remember { mutableStateOf>(emptyMap()) }   
+    var faderSavedStates by remember { mutableStateOf>(emptyMap()) }
+    var padOnlyMode by remember { mutableStateOf(false) }
     var padVolume01 by remember { mutableFloatStateOf(0.75f) }
     var padOctaveOffset by remember { mutableIntStateOf(0) }
     var padSongKey by rememberSaveable { mutableStateOf("C") }
