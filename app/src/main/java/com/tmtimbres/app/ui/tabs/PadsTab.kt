@@ -3,189 +3,246 @@ package com.tmtimbres.app.ui.tabs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tmtimbres.app.model.GospelRhythm
-import com.tmtimbres.app.model.PadPresetItem
+
+data class ChordPadItem(
+    val id: String,
+    val title: String,
+    val notesLabel: String,
+    val midiNotes: List<Int>,
+    val accent: Color
+)
+
+val defaultChordPads: List<ChordPadItem> = listOf(
+    ChordPadItem("C", "C Pad", "C2 · G2 · C3 · E3", listOf(36, 43, 48, 52), Color(0xFFFFB300)),
+    ChordPadItem("G", "G Pad", "G2 · D3 · G3 · B3", listOf(43, 50, 55, 59), Color(0xFF38BDF8)),
+    ChordPadItem("Am", "Am Pad", "A2 · E3 · A3 · C4", listOf(45, 52, 57, 60), Color(0xFF4CAF50)),
+    ChordPadItem("F", "F Pad", "F2 · C3 · F3 · A3", listOf(41, 48, 53, 57), Color(0xFFF472B6)),
+    ChordPadItem("Dm", "Dm Pad", "D2 · A2 · D3 · F3", listOf(38, 45, 50, 53), Color(0xFFA78BFA)),
+    ChordPadItem("Em", "Em Pad", "E2 · B2 · E3 · G3", listOf(40, 47, 52, 55), Color(0xFFFB7185)),
+    ChordPadItem("Bb", "Bb Pad", "Bb2 · F3 · Bb3 · D4", listOf(46, 53, 58, 62), Color(0xFF2DD4BF)),
+    ChordPadItem("D", "D Pad", "D2 · A2 · D3 · F#3", listOf(38, 45, 50, 54), Color(0xFFFBBF24))
+)
 
 @Composable
 fun PadsTab(
-    padOctave: Int,
-    onChangePadOctave: (Int) -> Unit,
-    padVolume01: Float,
-    onChangePadVolume: (Float) -> Unit,
-    rhythmRunning: Boolean,
-    selectedRhythm: GospelRhythm,
-    bpm: Int,
-    onSelectRhythm: (GospelRhythm) -> Unit,
-    onChangeBpm: (Int) -> Unit,
-    onToggleRhythm: () -> Unit,
-    onTriggerPadNotes: (List<Int>, Float) -> Unit,
-    onReleasePadNotes: (List<Int>) -> Unit,
-    onStopAllPads: () -> Unit,
+    padVolume: Float,
+    onPadVolumeChange: (Float) -> Unit,
+    holdEnabled: Boolean,
+    onToggleHold: () -> Unit,
+    activePadId: String?,
+    padTimbreName: String,
+    onCyclePadTimbre: () -> Unit,
+    onTriggerPad: (ChordPadItem) -> Unit,
+    onStopPad: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val base = (padOctave * 12).coerceIn(24, 72)
-    val pads = remember(base) {
-        listOf(
-            PadPresetItem("C Maj9", listOf(base, base + 4, base + 7, base + 11, base + 14), Color(0xFFFFB300)),
-            PadPresetItem("C/E", listOf(base - 8, base, base + 7, base + 12), Color(0xFF38BDF8)),
-            PadPresetItem("Dm9", listOf(base + 2, base + 5, base + 9, base + 12, base + 16), Color(0xFF4CAF50)),
-            PadPresetItem("Em7", listOf(base + 4, base + 7, base + 11, base + 14), Color(0xFFA78BFA)),
-            PadPresetItem("F Maj7#11", listOf(base + 5, base + 9, base + 12, base + 16, base + 23), Color(0xFFF472B6)),
-            PadPresetItem("F/G", listOf(base - 5, base + 5, base + 9, base + 12), Color(0xFFFB7185)),
-            PadPresetItem("G6/9", listOf(base + 7, base + 11, base + 14, base + 16, base + 21), Color(0xFF26A69A)),
-            PadPresetItem("Am9", listOf(base + 9, base + 12, base + 16, base + 19, base + 23), Color(0xFFFF7043)),
-            PadPresetItem("Bb Maj7", listOf(base + 10, base + 14, base + 17, base + 21), Color(0xFF29B6F6)),
-            PadPresetItem("C Sus2", listOf(base, base + 2, base + 7, base + 12), Color(0xFFD4E157)),
-            PadPresetItem("F#m7b5", listOf(base + 6, base + 9, base + 12, base + 16), Color(0xFF7E57C2)),
-            PadPresetItem("Drone Sol", listOf(base - 5, base + 7, base + 14), Color(0xFFEC407A))
-        )
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(10.dp),
+            .background(Color(0xFF0A0E15))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Barra superior compacta de controle do Pad
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF131923))
+                .border(1.dp, Color(0xFF242E40), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            OutlinedButton(onClick = { onChangePadOctave((padOctave - 1).coerceIn(2, 6)) }) { Text("-Oit") }
-            Text("Pad Oit $padOctave", fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
-            OutlinedButton(onClick = { onChangePadOctave((padOctave + 1).coerceIn(2, 6)) }) { Text("+Oit") }
-            Button(
-                onClick = onStopAllPads,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB71C1C))
-            ) { Text("SOLTAR PADS", fontWeight = FontWeight.Bold) }
-        }
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("PAD VOL ${(padVolume01 * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Slider(
-                value = padVolume01,
-                onValueChange = onChangePadVolume,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GospelRhythm.entries.forEach { rh ->
-                FilterChip(
-                    selected = rh == selectedRhythm,
-                    onClick = { onSelectRhythm(rh) },
-                    label = { Text(rh.title, fontSize = 10.sp) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "PAD ISOLADO",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFFFFB300)
                 )
+                OutlinedButton(
+                    onClick = onCyclePadTimbre,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = "Timbre: $padTimbreName",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFE2E8F0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = onToggleHold,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (holdEnabled) Color(0xFFFFB300) else Color(0xFF1E293B)
+                    ),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = if (holdEnabled) "HOLD ON" else "HOLD OFF",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (holdEnabled) Color(0xFF0A0E15) else Color(0xFFCBD5E1),
+                        maxLines = 1
+                    )
+                }
+
+                Button(
+                    onClick = onStopPad,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B)),
+                    modifier = Modifier.height(28.dp)
+                ) {
+                    Text(
+                        text = "PARAR",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
+        // Controle fino de volume do Pad
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF111620))
+                .border(1.dp, Color(0xFF1E2736), RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Button(
-                onClick = onToggleRhythm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (rhythmRunning) Color(0xFFD32F2F) else Color(0xFF2E7D32)
+            Text(
+                text = "Vol Pad: ${(padVolume * 100).toInt()}%",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF38BDF8),
+                maxLines = 1
+            )
+            Slider(
+                value = padVolume,
+                onValueChange = onPadVolumeChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(26.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color(0xFFFFB300),
+                    activeTrackColor = Color(0xFFFFB300),
+                    inactiveTrackColor = Color(0xFF283244)
                 )
-            ) { Text(if (rhythmRunning) "PARAR RITMO" else "INICIAR RITMO", fontWeight = FontWeight.Bold) }
-
-            OutlinedButton(onClick = { onChangeBpm((bpm - 2).coerceIn(45, 220)) }) { Text("-BPM") }
-            Text("$bpm BPM", fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
-            OutlinedButton(onClick = { onChangeBpm((bpm + 2).coerceIn(45, 220)) }) { Text("+BPM") }
+            )
         }
 
+        // Grade estilo Drum Pads (4 colunas no landscape / 2 no retrato)
         LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(2.dp),
+            columns = GridCells.Adaptive(minSize = 145.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         ) {
-            items(pads, key = { it.title }) { pad ->
+            items(defaultChordPads, key = { it.id }) { pad ->
+                val isPlaying = activePadId == pad.id
+                val bgBrush = if (isPlaying) {
+                    Brush.verticalGradient(
+                        listOf(pad.accent.copy(alpha = 0.45f), Color(0xFF1E293B))
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF18202E), Color(0xFF0F141E))
+                    )
+                }
+
                 Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1.25f)
+                    modifier = Modifier
+                        .height(92.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(pad.accent.copy(alpha = 0.28f), Color(0xFF121822))
-                            )
+                        .background(bgBrush)
+                        .border(
+                            width = if (isPlaying) 2.dp else 1.dp,
+                            color = if (isPlaying) pad.accent else Color(0xFF2A3548),
+                            shape = RoundedCornerShape(12.dp)
                         )
-                        .border(1.5.dp, pad.accent.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
-                        .clickable { onTriggerPadNotes(pad.notes, padVolume01) }
-                        .pointerInput(pad.title, padVolume01) {
-                            detectTapGestures(
-                                onPress = {
-                                    onTriggerPadNotes(pad.notes, padVolume01)
-                                    try { tryAwaitRelease() } finally { onReleasePadNotes(pad.notes) }
-                                }
-                            )
-                        }
-                        .padding(8.dp)
+                        .clickable { onTriggerPad(pad) }
+                        .padding(10.dp)
                 ) {
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    // LED superior direito tipo drum pad
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(if (isPlaying) pad.accent else Color(0xFF334155))
+                    )
+
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            pad.title,
-                            fontSize = 13.sp,
+                            text = pad.title,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
+                            color = if (isPlaying) Color.White else Color(0xFFF1F5F9),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            "${pad.notes.size} notas",
+                            text = pad.notesLabel,
                             fontSize = 10.sp,
-                            color = pad.accent,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Medium,
+                            color = if (isPlaying) pad.accent else Color(0xFF94A3B8),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
