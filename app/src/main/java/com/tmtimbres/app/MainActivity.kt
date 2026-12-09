@@ -1798,7 +1798,7 @@ fun TmTimbresApp(
         mutableStateListOf<LayerUiState>().apply { addAll(ensureTwelveLayers(initialLayers)) }
     }
     var visibleFaders by rememberSaveable { mutableIntStateOf(4) }
-    var faderSavedStates by remember { mutableStateOf>(emptyMap()) }
+    val faderSavedStates = remember { mutableStateMapOf<Int, Boolean>() }
     var padOnlyMode by remember { mutableStateOf(false) }
     var padVolume01 by remember { mutableFloatStateOf(0.75f) }
     var padOctaveOffset by remember { mutableIntStateOf(0) }
@@ -1823,15 +1823,14 @@ fun TmTimbresApp(
 
     fun togglePadOnlyMode(enablePadOnly: Boolean) {
         if (enablePadOnly) {
-            val saved = mutableMapOf<Int, Boolean>()
+            faderSavedStates.clear()
             for (i in 0 until FADER_SLOT_COUNT) {
                 val prevEnabled = layers[i].enabled
-                saved[i] = prevEnabled
+                faderSavedStates[i] = prevEnabled
                 if (prevEnabled) {
                     updateLayerAt(i) { it.copy(enabled = false) }
                 }
             }
-            faderSavedStates = saved.toMap()
             updateLayerAt(PAD_SLOT_INDEX) {
                 it.copy(
                     enabled = true,
@@ -1841,14 +1840,13 @@ fun TmTimbresApp(
             }
             padOnlyMode = true
         } else {
-            for (entry in faderSavedStates.entries) {
-                val idx = entry.key
-                val wasEnabled = entry.value
-                if (idx in 0 until FADER_SLOT_COUNT && layers[idx].enabled != wasEnabled) {
+            for (idx in 0 until FADER_SLOT_COUNT) {
+                val wasEnabled = faderSavedStates[idx]
+                if (wasEnabled != null && layers[idx].enabled != wasEnabled) {
                     updateLayerAt(idx) { it.copy(enabled = wasEnabled) }
                 }
             }
-            faderSavedStates = emptyMap()
+            faderSavedStates.clear()
             padOnlyMode = false
         }
     }
@@ -1929,12 +1927,19 @@ fun TmTimbresApp(
         profiles[activeProf] = currentMapSnapshot
 
         val profilesSnapshot = mutableMapOf<String, Map<String, String>>()
-        for (entry in profiles.entries) {
+        val profNames: List<String> = profiles.keys.toList()
+        for (profName in profNames) {
+            val srcInner: Map<String, String>? = profiles[profName]
             val innerCopy = mutableMapOf<String, String>()
-            for (subEntry in entry.value.entries) {
-                innerCopy[subEntry.key] = subEntry.value
+            if (srcInner != null) {
+                for (subKey in srcInner.keys) {
+                    val subVal: String? = srcInner[subKey]
+                    if (subVal != null) {
+                        innerCopy[subKey] = subVal
+                    }
+                }
             }
-            profilesSnapshot[entry.key] = innerCopy
+            profilesSnapshot[profName] = innerCopy
         }
 
         val scenesSnapshot = mutableMapOf<String, List<LayerUiState>>()
