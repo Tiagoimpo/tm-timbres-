@@ -2,20 +2,23 @@ package com.tmtimbres.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,18 +46,30 @@ fun TmTopBar(
         modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF141A24))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0E131B))
+            .border(1.dp, Color(0xFF232C3D), RoundedCornerShape(14.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(
-            "TM TIMBRES",
-            color = Color(0xFFFFB300),
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = 13.sp
-        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF241B08))
+                .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "TM TIMBRES",
+                color = Color(0xFFFFCA28),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 12.sp,
+                maxLines = 1
+            )
+        }
+
         listOf(
             0 to "Faders",
             3 to "Piano",
@@ -62,28 +77,62 @@ fun TmTopBar(
             1 to "DAW",
             2 to "Estudo / IA",
             7 to "Config"
-        ).forEach { (i, lbl) ->
-            FilterChip(
-                selected = currentTab == i,
-                onClick = { onSelectTab(i) },
-                label = { Text(lbl, fontSize = 11.sp) }
-            )
+        ).forEach { (tabIndex, label) ->
+            val selected = currentTab == tabIndex
+            Box(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) Color(0xFFFFB300) else Color(0xFF171E2B))
+                    .border(
+                        width = 1.dp,
+                        color = if (selected) Color(0xFFFFE082) else Color(0xFF283246),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable { onSelectTab(tabIndex) }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    color = if (selected) Color(0xFF0B0F17) else Color(0xFFE2E8F0),
+                    maxLines = 1
+                )
+            }
         }
-        FilledTonalButton(
+
+        Spacer(Modifier.width(2.dp))
+
+        Button(
             onClick = onSave,
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = Modifier.height(28.dp)
-        ) { Text("Salvar", fontSize = 11.sp) }
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF1E3A5F),
+                contentColor = Color(0xFFE0F2FE)
+            ),
+            modifier = Modifier.height(32.dp)
+        ) {
+            Text("Salvar", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+
         OutlinedButton(
             onClick = onPanic,
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = Modifier.height(28.dp)
+            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = Color(0xFF2B1114),
+                contentColor = Color(0xFFFF6B6B)
+            ),
+            modifier = Modifier.height(32.dp)
         ) {
             Text(
                 "PANIC",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFEF5350)
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
             )
         }
     }
