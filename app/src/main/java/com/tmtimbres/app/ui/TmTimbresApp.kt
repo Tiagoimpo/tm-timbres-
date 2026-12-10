@@ -21,7 +21,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -876,7 +875,9 @@ fun TmTimbresApp(
             visibleFaders = state.visibleFaders,
             onUpdateVisibleFaders = { state.visibleFaders = it },
             sfItems = sfItems,
+            savedSfList = sfItems,
             presetsCache = state.presetsCache,
+            presetCache = state.presetsCache,
             previewLayerBackup = state.previewLayerBackup,
             onClearPreviewBackup = { state.previewLayerBackup = null },
             selectedSfGroup = state.selectedSfGroup,
@@ -899,16 +900,40 @@ fun TmTimbresApp(
             onCopyClipboard = onCopyClipboard,
             onPasteClipboard = onPasteClipboard,
             onImportBackupJson = onImportBackupJson,
+            profiles = state.profiles.mapValues { it.value.toMap() },
+            activeProfile = state.activeProf,
+            onSelectProfile = { name ->
+                switchProfile(name, false)
+                saveAll()
+            },
+            onCreateProfile = { name ->
+                switchProfile(name, true)
+                saveAll()
+            },
             onSwitchProfile = { name, copy -> switchProfile(name, copy) },
             onReplaceProfiles = { newProfs ->
                 state.profiles.clear()
                 newProfs.forEach { (k, v) -> state.profiles[k] = v.toMutableMap() }
+            },
+            scenes = state.scenes.toMap(),
+            onSaveScene = { name ->
+                state.scenes[name] = state.layers.toList()
+                activeScene = name
+                saveAll()
             },
             onReplaceScenes = { newScenes ->
                 state.scenes.clear()
                 state.scenes.putAll(newScenes)
             },
             onApplyScene = ::applyScene,
+            masterMeter01 = if (state.muted) 0f else state.masterVol,
+            onChangeMasterVol = { v ->
+                state.masterVol = v
+                state.muted = v <= 0.01f
+                onMasterGain(if (state.muted) 0f else state.masterVol)
+            },
+            onSaveMasterVol = ::saveAll,
+            panicAllNotes = { execControl("panic") },
             onPickSfForLayer = { target ->
                 state.slotIdx = target
                 sfPicker.launch(arrayOf("*/*"))
