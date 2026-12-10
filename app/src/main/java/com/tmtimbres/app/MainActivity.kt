@@ -54,7 +54,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -141,6 +140,7 @@ import com.tmtimbres.app.ui.ChannelFader
 import com.tmtimbres.app.ui.KontaktLevelMeter
 import com.tmtimbres.app.ui.KontaktModuleCard
 import com.tmtimbres.app.ui.Mini61KeyVisualizer
+import com.tmtimbres.app.ui.TmAppDialogs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1473,7 +1473,7 @@ fun TmTimbresApp(
                                                     FilterChip(
                                                         selected = p == activeProf,
                                                         onClick = {
-                                                            switchProfile(p)
+                                                            switchProfile(p, false)
                                                             saveAll()
                                                         },
                                                         label = { Text(p, fontSize = 10.sp) }
@@ -1504,7 +1504,7 @@ fun TmTimbresApp(
                                                         .clickable {
                                                             onToggleMidiDevice(d, !on)
                                                             if (!on) {
-                                                                switchProfile(d.name)
+                                                                switchProfile(d.name, false)
                                                                 saveAll()
                                                             }
                                                         }
@@ -1516,7 +1516,7 @@ fun TmTimbresApp(
                                                     Checkbox(on, {
                                                         onToggleMidiDevice(d, it)
                                                         if (it) {
-                                                            switchProfile(d.name)
+                                                            switchProfile(d.name, false)
                                                             saveAll()
                                                         }
                                                     })
@@ -2866,7 +2866,7 @@ fun TmTimbresApp(
                     Button(onClick = {
                         disconnectMsg = null
                         onToggleMidiDevice(d, true)
-                        switchProfile(d.name)
+                        switchProfile(d.name, false)
                         saveAll()
                         pendingMidi = null
                     }) { Text("Conectar") }
@@ -2880,328 +2880,48 @@ fun TmTimbresApp(
             )
         }
 
-        when (dialog) {
-            "pick_sf" -> {
-                val l = layers[slotIdx]
-                val activeSfLabel = if (insideSfPresets) {
-                    selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
-                } else {
-                    null
-                }
-                val ps = presetsCache[slotIdx].orEmpty()
-
-                AlertDialog(
-                    onDismissRequest = {
-                        previewLayerBackup?.let { orig ->
-                            layers[slotIdx] = orig
-                            onLayerChanged(orig)
-                        }
-                        previewLayerBackup = null
-                        selectedSfGroup = null
-                        insideSfPresets = false
-                        dialog = null
-                    },
-                    containerColor = Color(0xFF10141C),
-                    title = {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                if (activeSfLabel != null) "Slot ${slotIdx + 1} · $activeSfLabel"
-                                else "Slot ${slotIdx + 1} · Timbres",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = Color(0xFFFFCA28),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (activeSfLabel != null) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            insideSfPresets = false
-                                            selectedSfGroup = null
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp),
-                                        modifier = Modifier.height(28.dp)
-                                    ) { Text("Voltar", fontSize = 10.sp) }
-                                }
-                                FilledTonalButton(
-                                    onClick = {
-                                        insideSfPresets = false
-                                        dialog = null
-                                        sfPicker.launch(arrayOf("*/*"))
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.height(28.dp)
-                                ) { Text("+ .sf2", fontSize = 10.sp) }
-                            }
-                        }
-                    },
-                    text = {
-                        LazyColumn(
-                            Modifier.heightIn(max = 360.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            if (activeSfLabel != null) {
-                                itemsIndexed(ps) { pi, pn ->
-                                    val selectedPreset = l.presetIndex == pi
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (selectedPreset) Color(0xFF243146) else Color(0xFF161C27))
-                                            .border(
-                                                1.dp,
-                                                if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042),
-                                                RoundedCornerShape(8.dp)
-                                            )
-                                            .clickable {
-                                                val updated = l.copy(presetIndex = pi, presetName = pn, enabled = true)
-                                                layers[slotIdx] = updated
-                                                onLayerChanged(updated)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            "${pi + 1}. $pn",
-                                            fontSize = 12.sp,
-                                            fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Normal,
-                                            color = Color(0xFFF8FAFC),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (selectedPreset) {
-                                            Text(
-                                                "ATIVO",
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFFFFCA28)
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                items(sfItems) { item ->
-                                    val lbl = "${item.category}/${item.name}"
-                                    val isSingleDirect = item.category.equals("timbres", ignoreCase = true) ||
-                                        item.category.equals("avulsos", ignoreCase = true) ||
-                                        item.category.equals("diretos", ignoreCase = true) ||
-                                        item.name.endsWith(".tmsf", ignoreCase = true) ||
-                                        item.name.endsWith(".inst", ignoreCase = true)
-                                    val isSelectedNow = l.sfPath == item.path && l.enabled
-
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSelectedNow) Color(0xFF243146) else Color(0xFF161C27))
-                                            .border(
-                                                1.dp,
-                                                if (isSelectedNow) Color(0xFFFFB300) else Color(0xFF263042),
-                                                RoundedCornerShape(8.dp)
-                                            )
-                                            .clickable {
-                                                if (isSingleDirect) {
-                                                    val cleanTitle = item.name.substringBeforeLast(".")
-                                                    val updated = l.copy(
-                                                        sfPath = item.path,
-                                                        sfLabel = lbl,
-                                                        presetIndex = 0,
-                                                        presetName = cleanTitle,
-                                                        enabled = true
-                                                    )
-                                                    layers[slotIdx] = updated
-                                                    onLayerChanged(updated)
-                                                    onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
-                                                        if (r.ok && r.presets.isNotEmpty()) {
-                                                            presetsCache[slotIdx] = r.presets
-                                                        }
-                                                    }
-                                                } else {
-                                                    selectedSfGroup = lbl
-                                                    insideSfPresets = true
-                                                    onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
-                                                        if (r.ok) {
-                                                            presetsCache[slotIdx] = r.presets
-                                                            val updated = l.copy(
-                                                                sfPath = r.path,
-                                                                sfLabel = r.label,
-                                                                presetIndex = 0,
-                                                                presetName = r.presets.firstOrNull() ?: "Timbre 1",
-                                                                enabled = true
-                                                            )
-                                                            layers[slotIdx] = updated
-                                                            onLayerChanged(updated)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            if (isSingleDirect) item.name.substringBeforeLast(".") else "[${item.category}] ${item.name}",
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSelectedNow) FontWeight.Bold else FontWeight.Normal,
-                                            color = Color(0xFFF8FAFC),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (isSingleDirect) {
-                                            Text(
-                                                if (isSelectedNow) "SELECIONADO" else "USAR",
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFF4CAF50)
-                                            )
-                                        } else {
-                                            Text(
-                                                "ABRIR >",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFFFCA28)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        Button(onClick = {
-                            saveAll()
-                            previewLayerBackup = null
-                            selectedSfGroup = null
-                            insideSfPresets = false
-                            dialog = null
-                            Toast.makeText(ctx, "Timbre confirmado!", Toast.LENGTH_SHORT).show()
-                        }) { Text("Concluir") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = {
-                            previewLayerBackup?.let { orig ->
-                                layers[slotIdx] = orig
-                                onLayerChanged(orig)
-                            }
-                            previewLayerBackup = null
-                            selectedSfGroup = null
-                            insideSfPresets = false
-                            dialog = null
-                        }) { Text("Cancelar") }
-                    }
-                )
-            }
-            "slot_config" -> {
-                val l = layers[slotIdx]
-                AlertDialog(
-                    onDismissRequest = { dialog = null },
-                    containerColor = Color(0xFF10141C),
-                    title = { Text("Fader ${slotIdx + 1}", fontWeight = FontWeight.Bold) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Volume: ${(l.volume01 * 100).toInt()}%")
-                            Slider(l.volume01, { layers[slotIdx] = l.copy(volume01 = it, enabled = true).also(onLayerChanged) }, onValueChangeFinished = ::saveAll)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val target = (0 until 11).firstOrNull { it != slotIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
-                                            ?: ((slotIdx + 1) % 11)
-                                        layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
-                                        if (target >= visibleFaders) visibleFaders = (target + 1).coerceAtMost(11)
-                                        saveAll()
-                                        dialog = null
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Duplicar", fontSize = 11.sp) }
-                                OutlinedButton(
-                                    onClick = {
-                                        layers[slotIdx] = LayerUiState(slotIdx, enabled = false, presetIndex = -1).also(onLayerChanged)
-                                        if (visibleFaders > 4 && slotIdx == visibleFaders - 1) visibleFaders -= 1
-                                        saveAll()
-                                        dialog = null
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Limpar", fontSize = 11.sp) }
-                            }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } }
-                )
-            }
-            "midi_learn" -> learnId?.let { id ->
-                AlertDialog(
-                    onDismissRequest = {
-                        dialog = null
-                        learnId = null
-                    },
-                    containerColor = Color(0xFF10141C),
-                    title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) },
-                    text = {
-                        KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
-                            Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                            OutlinedTextField(ccInput, { ccInput = it.filter(Char::isDigit) }, singleLine = true, label = { Text("CC (0-127)") })
-                        }
-                    },
-                    confirmButton = {
-                        Button(onClick = {
-                            ccInput.toIntOrNull()?.coerceIn(0, 127)?.let {
-                                midiMap[id] = "CC:$it"
-                                saveAll()
-                            }
-                            dialog = null
-                            learnId = null
-                        }) { Text("Salvar") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = {
-                            dialog = null
-                            learnId = null
-                        }) { Text("Cancelar") }
-                    }
-                )
-            }
-            "backup" -> AlertDialog(
-                onDismissRequest = { dialog = null },
-                containerColor = Color(0xFF10141C),
-                title = { Text("Backup JSON", fontWeight = FontWeight.Bold) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            backupText,
-                            { backupText = it },
-                            Modifier
-                                .fillMaxWidth()
-                                .height(150.dp)
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilledTonalButton(onClick = { onCopyClipboard("TM Backup", backupText) }, Modifier.weight(1f)) { Text("Copiar", fontSize = 11.sp) }
-                            FilledTonalButton(onClick = { onPasteClipboard().takeIf { it.isNotBlank() }?.let { backupText = it } }, Modifier.weight(1f)) { Text("Colar", fontSize = 11.sp) }
-                            Button(onClick = {
-                                onImportBackupJson(backupText)?.let { b ->
-                                    if (b.profiles.isNotEmpty()) {
-                                        profiles.clear()
-                                        b.profiles.forEach { (k, v) -> profiles[k] = v.toMutableMap() }
-                                        switchProfile(b.activeProfile.ifBlank { profiles.keys.first() })
-                                    }
-                                    if (b.scenes.isNotEmpty()) {
-                                        scenes.clear()
-                                        scenes.putAll(b.scenes)
-                                        applyScene(b.activeScene.ifBlank { scenes.keys.first() })
-                                    }
-                                    saveAll()
-                                    dialog = null
-                                }
-                            }, Modifier.weight(1f)) { Text("Restaurar", fontSize = 11.sp) }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { dialog = null }) { Text("Fechar") } }
-            )
-        }
+        TmAppDialogs(
+            ctx = ctx,
+            dialog = dialog,
+            slotIdx = slotIdx,
+            layers = layers,
+            visibleFaders = visibleFaders,
+            onUpdateVisibleFaders = { visibleFaders = it },
+            sfItems = sfItems,
+            presetsCache = presetsCache,
+            previewLayerBackup = previewLayerBackup,
+            onClearPreviewBackup = { previewLayerBackup = null },
+            selectedSfGroup = selectedSfGroup,
+            onSelectSfGroup = { selectedSfGroup = it },
+            insideSfPresets = insideSfPresets,
+            onSetInsideSfPresets = { insideSfPresets = it },
+            onLaunchSfPicker = { sfPicker.launch(arrayOf("*/*")) },
+            onLoadLayerSfPath = onLoadLayerSfPath,
+            onLayerChanged = onLayerChanged,
+            onSaveAll = ::saveAll,
+            learnId = learnId,
+            learnLabel = learnLabel,
+            lastMidiSignal = lastMidiSignal,
+            midiMap = midiMap,
+            ccInput = ccInput,
+            onCcInputChange = { ccInput = it },
+            onClearLearn = { learnId = null },
+            backupText = backupText,
+            onBackupTextChange = { backupText = it },
+            onCopyClipboard = onCopyClipboard,
+            onPasteClipboard = onPasteClipboard,
+            onImportBackupJson = onImportBackupJson,
+            onSwitchProfile = { name, copy -> switchProfile(name, copy) },
+            onReplaceProfiles = { newProfs ->
+                profiles.clear()
+                newProfs.forEach { (k, v) -> profiles[k] = v.toMutableMap() }
+            },
+            onReplaceScenes = { newScenes ->
+                scenes.clear()
+                scenes.putAll(newScenes)
+            },
+            onApplyScene = ::applyScene,
+            onCloseDialog = { dialog = null }
+        )
     }
 }
