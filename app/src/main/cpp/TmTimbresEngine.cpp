@@ -11,6 +11,8 @@ constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine() {
+    sustainDown_ = false;
+
     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
         layers_[ch].enabled = false;
         layers_[ch].presetIndex = 0;
@@ -22,6 +24,7 @@ TmTimbresEngine::TmTimbresEngine() {
 
         for (int n = 0; n < kMaxMidiNotes; ++n) {
             activeLayerNotes_[ch][n] = false;
+            sustainedLayerNotes_[ch][n] = false;
             lastLayerVelocity_[ch][n] = 0.0f;
         }
     }
@@ -305,6 +308,7 @@ void TmTimbresEngine::stopNotesOutsideRangeOnAudioThread(
             const int transposed = std::clamp(k + octaveOffset * 12, 0, 127);
             tsf_note_off(layers_[ch].sf, layers_[ch].presetIndex, transposed);
             activeLayerNotes_[ch][k] = false;
+            sustainedLayerNotes_[ch][k] = false;
         }
     }
 }
@@ -335,10 +339,11 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
 
         if (oldPreset != cfg.presetIndex) {
             for (int k = 0; k < kMaxMidiNotes; ++k) {
-                if (activeLayerNotes_[ch][k]) {
+                if (activeLayerNotes_[ch][k] || sustainedLayerNotes_[ch][k]) {
                     const int oldTransposed = std::clamp(k + oldOctave * 12, 0, 127);
                     tsf_note_off(cfg.sf, oldPreset, oldTransposed);
                     activeLayerNotes_[ch][k] = false;
+                    sustainedLayerNotes_[ch][k] = false;
                 }
             }
         }
@@ -363,6 +368,7 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                     const int transposed = std::clamp(cmd.key + cfg.octaveOffset * 12, 0, 127);
                     const float gain = std::clamp(cmd.velocity * cfg.volume01, 0.0f, 1.0f);
                     lastLayerVelocity_[ch][cmd.key] = cmd.velocity;
+                    sustainedLayerNotes_[ch][cmd.key] = false;
                     activeLayerNotes_[ch][cmd.key] = true;
                     tsf_note_on(cfg.sf, cfg.presetIndex, transposed, gain);
                 }
@@ -376,12 +382,16 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                     const LayerConfig& cfg = layers_[ch];
                     if (!cfg.sf) continue;
                     if (activeLayerNotes_[ch][cmd.key]) {
-                        const int transposed = std::clamp(cmd.key + cfg.octaveOffset * 12, 0, 127);
-                        tsf_note_off(cfg.sf, cfg.presetIndex, transposed);
                         activeLayerNotes_[ch][cmd.key] = false;
+                        if (sustainDown_) {
+                            sustainedLayerNotes_[ch][cmd.key] = true;
+                        } else {
+                            const int transposed = std::clamp(cmd.key + cfg.octaveOffset * 12, 0, 127);
+                            tsf_note_off(cfg.sf, cfg.presetIndex, transposed);
+                        }
                     }
                 }
-                if (audioThreadSf_) {
+                if (audioThreadSf_ && !sustainDown_) {
                     tsf_note_off(audioThreadSf_, 0, cmd.key);
                 }
                 break;
@@ -406,6 +416,7 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                     layers_[ch].sf = cmd.newSf;
                     for (int k = 0; k < kMaxMidiNotes; ++k) {
                         activeLayerNotes_[ch][k] = false;
+                        sustainedLayerNotes_[ch][k] = false;
                     }
                     if (layers_[ch].sf) {
                         const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
@@ -438,14 +449,24 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                 break;
             }
             case AudioCommandType::SetSustain: {
-                const int val = cmd.value != 0 ? 127 : 0;
-                for (int ch = 0; ch < kMaxLayersCount; ++ch) {
-                    if (layers_[ch].sf) {
-                        tsf_channel_midi_control(layers_[ch].sf, ch, 64, val);
+                const bool down = (cmd.value != 0);
+                sustainDown_ = down;
+                if (!down) {
+                    for (int ch = 0; ch < kMaxLayersCount; ++ch) {
+                        const LayerConfig& cfg = layers_[ch];
+                        for (int k = 0; k < kMaxMidiNotes; ++k) {
+                            if (sustainedLayerNotes_[ch][k]) {
+                                sustainedLayerNotes_[ch][k] = false;
+                                if (cfg.sf) {
+                                    const int transposed = std::clamp(k + cfg.octaveOffset * 12, 0, 127);
+                                    tsf_note_off(cfg.sf, cfg.presetIndex, transposed);
+                                }
+                            }
+                        }
                     }
-                }
-                if (audioThreadSf_) {
-                    tsf_channel_midi_control(audioThreadSf_, 0, 64, val);
+                    if (audioThreadSf_) {
+                        tsf_note_off_all(audioThreadSf_);
+                    }
                 }
                 break;
             }
@@ -454,12 +475,14 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                 break;
             }
             case AudioCommandType::AllNotesOff: {
+                sustainDown_ = false;
                 for (int ch = 0; ch < kMaxLayersCount; ++ch) {
                     if (layers_[ch].sf) {
                         tsf_note_off_all(layers_[ch].sf);
                     }
                     for (int k = 0; k < kMaxMidiNotes; ++k) {
                         activeLayerNotes_[ch][k] = false;
+                        sustainedLayerNotes_[ch][k] = false;
                     }
                 }
                 if (audioThreadSf_) {
