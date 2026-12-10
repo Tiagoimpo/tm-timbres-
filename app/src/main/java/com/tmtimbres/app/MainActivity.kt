@@ -256,8 +256,8 @@ class MainActivity : ComponentActivity() {
                 onStopMicCapture = {
                     runCatching { wavExporter.stopMicCapture() }.getOrDefault(ByteArray(0))
                 },
-                onExportWav = { title, tracks, cb ->
-                    wavExporter.exportWav(title, tracks, cb)
+                onExportWav = { _, _, cb ->
+                    cb(null)
                 }
             )
         }
