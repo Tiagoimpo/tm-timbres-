@@ -28,7 +28,21 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -40,7 +54,6 @@ import com.tmtimbres.app.model.LayerSfLoadResult
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.model.MidiDeviceEntry
 import com.tmtimbres.app.model.SavedSfItem
-import com.tmtimbres.app.ui.TmTimbresApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -100,7 +113,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         init {
-            System.loadLibrary("tmtimbres")
+            runCatching { System.loadLibrary("tmtimbres") }
         }
         private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
     }
@@ -155,99 +168,40 @@ class MainActivity : ComponentActivity() {
         )
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val orient = prefsRepo.getOrientation()
+        val orient = runCatching { prefsRepo.getOrientation() }.getOrDefault("auto")
         applyOrientation(orient)
 
-        val concurrent = prefsRepo.isConcurrentAudio()
-        currentBufferBursts = prefsRepo.getBufferBursts()
-        autoConnectMidiEnabled = prefsRepo.isAutoConnectMidi()
-
-        runCatching { requestAudioFocus(concurrent) }
-        runCatching { nativeStartAudio() }
-        runCatching { setupMidi() }
-        runCatching { refreshAudio(autoPreferPlate = true) }
         runCatching { CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() } }
 
-        val vol = prefsRepo.getMasterVolume()
-        val oct = prefsRepo.getBaseOctave()
-        val layers = prefsRepo.getLayers()
-        val legacyMap = prefsRepo.getLegacyMidiMap()
-        val profiles = prefsRepo.getProfiles(legacyMap)
-        val activeProf = prefsRepo.getActiveProfileName(profiles)
-        val scenes = prefsRepo.getScenes(layers)
-        val activeScene = prefsRepo.getActiveSceneName()
-
-        runCatching { nativeSetMasterGain(vol) }
-        runCatching { applyLayersNative(layers) }
-
         setContent {
-            TmTimbresApp(
-                initialChordsText = prefsRepo.getChordsText(),
-                initialMasterVolume = vol,
-                initialOctave = oct,
-                initialLayers = layers,
-                initialMidiMap = profiles[activeProf] ?: legacyMap,
-                initialMidiProfiles = profiles,
-                initialActiveProfileName = activeProf,
-                initialScenes = scenes,
-                initialActiveSceneName = activeScene,
-                initialSelectedAudioId = prefsRepo.getSelectedAudioId(),
-                initialBufferBursts = currentBufferBursts,
-                initialAutoConnectMidi = autoConnectMidiEnabled,
-                initialConcurrentAudio = concurrent,
-                initialGeminiApiKey = prefsRepo.getGeminiApiKey(),
-                initialOrientationMode = orient,
-                onPasteClipboard = ::clipboardRead,
-                onCopyClipboard = ::clipboardWrite,
-                onSelectOrientationMode = { m ->
-                    prefsRepo.setOrientation(m)
-                    applyOrientation(m)
-                },
-                onSaveGeminiApiKey = { k -> prefsRepo.saveGeminiApiKey(k) },
-                midiDevices = midiDevices,
-                activeMidiIds = activeMidiIds,
-                audioDevices = audioDevices,
-                onToggleMidiDevice = ::toggleMidi,
-                onRegisterMidiDetected = { onMidiAdded = it },
-                onRegisterMidiDisconnected = { onMidiRemoved = it },
-                onRegisterAutoAudioSelected = { onAutoAudioSelected = it },
-                onRefreshAudioDevices = { refreshAudio(autoPreferPlate = true) },
-                onGetLatencyMs = { runCatching { nativeGetEstimatedLatencyMs() }.getOrDefault(0f) },
-                onSelectAudioDevice = { id, bursts, autoMidi, conc ->
-                    currentBufferBursts = bursts.coerceIn(1, 6)
-                    autoConnectMidiEnabled = autoMidi
-                    prefsRepo.saveAudioSettings(id, currentBufferBursts, autoMidi, conc)
-                    applyAudio(id, currentBufferBursts, conc)
-                },
-                onListSavedSfs = ::listSavedSfs,
-                onLoadLayerSfPath = ::loadSfPath,
-                onRegisterMidiHandler = { onMidiCode = it },
-                onRefreshMidi = { refreshMidi(false) },
-                onPickSoundFontForLayer = ::importSf,
-                onLayerChanged = ::applySingleLayerNative,
-                onApplyFullLayers = ::applyLayersNative,
-                onSaveAllConfig = { lList, mVol, bOct, mMap, profs, aProf, scns, aScn ->
-                    prefsRepo.saveAll(lList, mVol, bOct, mMap, profs, aProf, scns, aScn)
-                },
-                onExportBackupJson = prefsRepo::buildBackup,
-                onImportBackupJson = prefsRepo::parseBackup,
-                onNoteOn = { k, v -> runCatching { nativeNoteOn(k, v) } },
-                onNoteOff = { k -> runCatching { nativeNoteOff(k) } },
-                onPitchBend = { pb -> runCatching { nativeSetPitchBend(pb) } },
-                onSustain = { down -> runCatching { nativeSetSustain(down) } },
-                onMasterGain = { g ->
-                    runCatching { nativeSetMasterGain(g) }
-                    prefsRepo.saveMasterVolume(g)
-                },
-                onAllNotesOff = {
-                    runCatching { nativeSetSustain(false) }
-                    runCatching { nativeAllNotesOff() }
-                },
-                onSaveChords = { txt -> prefsRepo.saveChordsText(txt) },
-                onStartMicCapture = wavExporter::startMicCapture,
-                onStopMicCapture = wavExporter::stopMicCapture,
-                onExportWav = wavExporter::renderAndExportWav
-            )
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Color(0xFFFFB300),
+                    background = Color(0xFF090C10),
+                    surface = Color(0xFF131821)
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF090C10))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "TM TIMBRES — TESTE DE ARRANQUE",
+                        color = Color(0xFFFFB300),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Se este ecrã abriu sem fechar, a UI e o MainActivity base estão ok e o fecho vem do motor nativo ou de um componente.",
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 13.sp
+                    )
+                }
+            }
         }
     }
 
