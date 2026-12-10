@@ -54,10 +54,20 @@ jobs:
         run: |
           set -e
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          yes | sdkmanager --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ] && command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager não encontrado em $SDK_DIR"
+            exit 1
+          fi
+
+          (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+
           for attempt in 1 2 3; do
             echo "Tentativa $attempt de instalar ndk;27.0.12077973..."
-            if sdkmanager --sdk_root="$SDK_DIR" --install "ndk;27.0.12077973"; then
+            if "$SDKMANAGER" --sdk_root="$SDK_DIR" --install "ndk;27.0.12077973"; then
               echo "NDK 27.0.12077973 instalado com sucesso."
               break
             fi
