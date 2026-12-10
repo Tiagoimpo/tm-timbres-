@@ -1,15 +1,13 @@
 package com.tmtimbres.app.ui.tabs
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -17,162 +15,344 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.LayerUiState
-import com.tmtimbres.app.ui.ChannelFader
-import com.tmtimbres.app.ui.KontaktModuleCard
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.roundToInt
 
-private val KnobTrackColor = Color(0xFF253042)
-private val KnobPointerColor = Color(0xFFF8FAFC)
-private val CardActiveBg = Color(0xFF1B2433)
-private val CardIdleBg = Color(0xFF0E131B)
-private val CardBorderIdle = Color(0xFF242E3E)
-private val AmberAccent = Color(0xFFFFB300)
-private val AmberBright = Color(0xFFFFCA28)
-private val SoloBlue = Color(0xFF29B6F6)
+private val FaderCanvas = Color(0xFF090D14)
+private val FaderCard = Color(0xFF121A26)
+private val FaderCardActive = Color(0xFF172233)
+private val FaderInner = Color(0xFF0D131D)
+private val FaderBorder = Color(0xFF243247)
+private val FaderAmber = Color(0xFFFFB300)
+private val FaderAmberSoft = Color(0xFFFFD54F)
+private val FaderCyan = Color(0xFF29B6F6)
+private val FaderGreen = Color(0xFF22C55E)
+private val FaderRed = Color(0xFFEF4444)
+private val FaderText = Color(0xFFF8FAFC)
+private val FaderMutedText = Color(0xFF94A3B8)
+private val FaderDarkInk = Color(0xFF090C10)
 
 @Composable
-private fun CompactChannelKnob(
-    label: String,
-    value01: Float,
-    accent: Color,
-    onChange: (Float) -> Unit,
-    onDone: () -> Unit,
+private fun VerticalChannelColumn(
+    layer: LayerUiState,
+    soloIndex: Int?,
+    midiCode: String?,
+    onToggleSolo: (Int) -> Unit,
+    onToggleEnabled: (LayerUiState) -> Unit,
+    onOpenTimbre: (Int) -> Unit,
+    onChangeOctave: (LayerUiState, Int) -> Unit,
+    onFullRange: (LayerUiState) -> Unit,
+    onOpenConfig: (Int) -> Unit,
+    onChangeVolume: (LayerUiState, Float) -> Unit,
+    onSaveVolume: () -> Unit,
+    onLearnMidi: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val clamped = value01.coerceIn(0f, 1f)
+    val isSolo = soloIndex == layer.index
+    val effectivelyActive = layer.enabled && (soloIndex == null || isSolo)
+    val volPct = (layer.volume01.coerceIn(0f, 1f) * 100f).roundToInt()
+    val octText = when {
+        layer.octaveOffset > 0 -> "+${layer.octaveOffset}"
+        else -> "${layer.octaveOffset}"
+    }
+    val timbreLabel = layer.presetName.ifBlank {
+        layer.sfLabel.ifBlank { "Selecionar Timbre" }
+    }
+    val volControlId = "slot_${layer.index + 1}_vol"
+
     Column(
         modifier = modifier
-            .pointerInput(label) {
-                detectVerticalDragGestures(
-                    onDragEnd = { onDone() },
-                    onDragCancel = { onDone() }
-                ) { change, dragAmount ->
-                    change.consume()
-                    onChange((clamped + (-dragAmount / 96f)).coerceIn(0f, 1f))
-                }
-            },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp)
+            .width(176.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (effectivelyActive) FaderCardActive else FaderCard)
+            .border(
+                width = if (effectivelyActive) 1.5.dp else 1.dp,
+                color = if (effectivelyActive) FaderAmber else FaderBorder,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = label,
-            fontSize = 7.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF94A3B8),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Box(
-            modifier = Modifier.size(24.dp),
-            contentAlignment = Alignment.Center
+        // 1. Cabeçalho vertical: Canal + único botão Liga/Desliga
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val strokeW = 2.6.dp.toPx()
-                val pad = strokeW / 2f + 1.dp.toPx()
-                val arcSize = Size(size.width - pad * 2f, size.height - pad * 2f)
-                val startAngle = 135f
-                val sweepMax = 270f
+            Text(
+                text = "C${layer.index + 1}",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (effectivelyActive) FaderAmberSoft else FaderText
+            )
 
-                drawArc(
-                    color = KnobTrackColor,
-                    startAngle = startAngle,
-                    sweepAngle = sweepMax,
-                    useCenter = false,
-                    topLeft = Offset(pad, pad),
-                    size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                )
-                drawArc(
-                    color = accent,
-                    startAngle = startAngle,
-                    sweepAngle = sweepMax * clamped,
-                    useCenter = false,
-                    topLeft = Offset(pad, pad),
-                    size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                )
-
-                val angleRad = ((startAngle + sweepMax * clamped) * PI / 180.0)
-                val r = (size.minDimension / 2f) - 3.5.dp.toPx()
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val tip = Offset(
-                    x = center.x + (r * cos(angleRad)).toFloat(),
-                    y = center.y + (r * sin(angleRad)).toFloat()
-                )
-                drawLine(
-                    color = KnobPointerColor,
-                    start = center,
-                    end = tip,
-                    strokeWidth = 1.8.dp.toPx(),
-                    cap = StrokeCap.Round
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (layer.enabled) FaderGreen.copy(alpha = 0.20f) else FaderRed.copy(alpha = 0.16f))
+                    .border(
+                        width = 1.dp,
+                        color = if (layer.enabled) FaderGreen else FaderRed.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(7.dp)
+                    )
+                    .clickable { onToggleEnabled(layer) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = if (layer.enabled) "ON" else "OFF",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (layer.enabled) FaderGreen else FaderRed
                 )
             }
         }
-        Text(
-            text = "${(clamped * 100).toInt()}%",
-            fontSize = 7.sp,
-            color = Color(0xFFCBD5E1),
-            maxLines = 1
-        )
-    }
-}
 
-@Composable
-private fun MiniChannelChip(
-    label: String,
-    active: Boolean = false,
-    activeColor: Color = AmberAccent,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (active) activeColor.copy(alpha = 0.22f) else Color(0xFF161E2C))
-            .border(
-                width = 1.dp,
-                color = if (active) activeColor else Color(0xFF28354B),
-                shape = RoundedCornerShape(4.dp)
+        // 2. Seletor de Timbre do canal
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(FaderInner)
+                .border(1.dp, FaderBorder, RoundedCornerShape(8.dp))
+                .clickable { onOpenTimbre(layer.index) }
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "TIMBRE",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = FaderCyan
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 7.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (active) activeColor else Color(0xFFE2E8F0),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+            Text(
+                text = timbreLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = FaderText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // 3. Linha vertical: SOLO
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (isSolo) FaderAmber else FaderInner)
+                .border(1.dp, if (isSolo) FaderAmberSoft else FaderBorder, RoundedCornerShape(8.dp))
+                .clickable { onToggleSolo(layer.index) },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (isSolo) "SOLO ATIVO" else "SOLO",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (isSolo) FaderDarkInk else FaderText
+            )
+        }
+
+        // 4. Linha vertical: Oitava (- / valor / +)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(FaderInner)
+                .border(1.dp, FaderBorder, RoundedCornerShape(8.dp))
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "OITAVA",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = FaderMutedText,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(FaderCard)
+                        .border(1.dp, FaderBorder, RoundedCornerShape(6.dp))
+                        .clickable { onChangeOctave(layer, (layer.octaveOffset - 1).coerceIn(-3, 3)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Oit -", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FaderText)
+                }
+
+                Text(
+                    text = octText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = FaderAmberSoft,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(28.dp)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(FaderCard)
+                        .border(1.dp, FaderBorder, RoundedCornerShape(6.dp))
+                        .clickable { onChangeOctave(layer, (layer.octaveOffset + 1).coerceIn(-3, 3)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Oit +", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FaderText)
+                }
+            }
+        }
+
+        // 5. Linha vertical: Alcance Full + Ajustes (Split / Faixa)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(FaderInner)
+                    .border(1.dp, FaderBorder, RoundedCornerShape(7.dp))
+                    .clickable { onFullRange(layer) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("FULL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = FaderText)
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(FaderInner)
+                    .border(1.dp, FaderCyan.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                    .clickable { onOpenConfig(layer.index) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("SPLIT / CFG", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = FaderCyan)
+            }
+        }
+
+        // 6. Bloco vertical de Volume do canal + barra visual + MIDI Learn
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(FaderInner)
+                .border(1.dp, FaderBorder, RoundedCornerShape(8.dp))
+                .padding(8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "VOLUME",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = FaderMutedText
+                )
+                Text(
+                    text = "$volPct%",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = FaderAmberSoft
+                )
+            }
+
+            // Medidor de nível vertical
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(FaderCard)
+                    .border(1.dp, FaderBorder, RoundedCornerShape(6.dp))
+                    .padding(3.dp),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(layer.volume01.coerceIn(0f, 1f))
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (effectivelyActive) FaderAmber else FaderMutedText.copy(alpha = 0.45f))
+                )
+            }
+
+            Slider(
+                value = layer.volume01.coerceIn(0f, 1f),
+                onValueChange = { newVol -> onChangeVolume(layer, newVol) },
+                onValueChangeFinished = onSaveVolume,
+                colors = SliderDefaults.colors(
+                    thumbColor = FaderAmberSoft,
+                    activeTrackColor = FaderAmber,
+                    inactiveTrackColor = FaderCard
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(FaderCard)
+                    .border(1.dp, FaderBorder, RoundedCornerShape(6.dp))
+                    .clickable { onLearnMidi(volControlId, "Volume C${layer.index + 1}") }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (!midiCode.isNullOrBlank()) midiCode else "MIDI: Sem vínculo",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (!midiCode.isNullOrBlank()) FaderCyan else FaderMutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -201,357 +381,162 @@ fun FadersTab(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedIdx by remember { mutableIntStateOf(0) }
-    var soloIdx by remember { mutableIntStateOf(-1) }
-    val reverbValues = remember { mutableStateMapOf<Int, Float>() }
-    val brightnessValues = remember { mutableStateMapOf<Int, Float>() }
+    var soloIndex by remember { mutableIntStateOf(-1) }
+    val activeSolo: Int? = soloIndex.takeIf { it in layers.indices }
+    val shownCount = visibleFaders.coerceIn(1, layers.size.coerceAtLeast(1))
+    val visibleList = remember(layers, shownCount) { layers.take(shownCount) }
+    val masterPct = if (muted) 0 else (masterVol.coerceIn(0f, 1f) * 100f).roundToInt()
 
-    val safeSelectedIdx = selectedIdx.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
-    val shownLayers = remember(layers, visibleFaders) {
-        layers.take(visibleFaders.coerceIn(1, layers.size.coerceAtLeast(1)))
-    }
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isLandscape = maxWidth >= maxHeight
-
-        if (!isLandscape) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF0A0E15))
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF131A26))
-                        .border(1.dp, Color(0xFF2B384E), RoundedCornerShape(12.dp))
-                        .padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "MODO HORIZONTAL",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = AmberBright
-                    )
-                    Text(
-                        text = "Gire o aparelho na horizontal para usar os faders da mesa.",
-                        fontSize = 12.sp,
-                        color = Color(0xFFCBD5E1)
-                    )
-                }
-            }
-            return@BoxWithConstraints
-        }
-
-        Column(
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(FaderCanvas)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Barra superior: quantidade de faders + Master + Mudo + Pânico
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(FaderCard)
+                .border(1.dp, FaderBorder, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            KontaktModuleCard(
-                title = "FADERS DE CAMADA (${shownLayers.size})",
-                badge = "C${safeSelectedIdx + 1}",
-                accent = Color(0xFF66BB6A),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    shownLayers.forEach { layer ->
-                        val idx = layer.index
-                        val isSelected = idx == safeSelectedIdx
-                        val isSolo = soloIdx == idx
-                        val ccBadge = midiMap["slot_${idx + 1}_vol"] ?: "CC"
-                        val revVal = reverbValues[idx] ?: 0.15f
-                        val briVal = brightnessValues[idx] ?: 0.50f
-                        val splitLabel = when {
-                            layer.minKey <= 0 && layer.maxKey >= 127 -> "Full"
-                            layer.maxKey <= 60 -> "Esq"
-                            layer.minKey >= 60 -> "Dir"
-                            else -> "Split"
-                        }
+            Text(
+                text = "CANAIS:",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = FaderAmberSoft
+            )
 
-                        Column(
-                            modifier = Modifier
-                                .width(114.dp)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) CardActiveBg else CardIdleBg)
-                                .border(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = when {
-                                        isSolo -> SoloBlue
-                                        isSelected -> AmberAccent
-                                        else -> CardBorderIdle
-                                    },
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .clickable { selectedIdx = idx }
-                                .padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            // Topo: Canal + ON/OFF
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "C${idx + 1}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (layer.enabled) AmberBright else Color(0xFF78909C)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(if (layer.enabled) Color(0xFF1B5E20) else Color(0xFF37474F))
-                                        .clickable {
-                                            selectedIdx = idx
-                                            if (soloIdx == idx) soloIdx = -1
-                                            val next = !layer.enabled
-                                            onLayerChanged(layer.copy(enabled = next))
-                                            onSaveAll()
-                                            if (!next) onExecControl("panic")
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = if (layer.enabled) "ON" else "OFF",
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-
-                            // Timbre
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(Color(0xFF182234))
-                                    .border(1.dp, Color(0xFF2E3D56), RoundedCornerShape(5.dp))
-                                    .clickable {
-                                        selectedIdx = idx
-                                        onOpenSfSelector(idx)
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 3.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (layer.presetName.isNotBlank()) layer.presetName else "+ Timbre",
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = AmberBright
-                                )
-                            }
-
-                            // Knobs internos (REV e BRILHO)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF121822))
-                                    .padding(horizontal = 3.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CompactChannelKnob(
-                                    label = "REV",
-                                    value01 = revVal,
-                                    accent = AmberAccent,
-                                    onChange = { v ->
-                                        selectedIdx = idx
-                                        reverbValues[idx] = v
-                                    },
-                                    onDone = onSaveAll
-                                )
-                                CompactChannelKnob(
-                                    label = "BRILHO",
-                                    value01 = briVal,
-                                    accent = SoloBlue,
-                                    onChange = { v ->
-                                        selectedIdx = idx
-                                        brightnessValues[idx] = v
-                                    },
-                                    onDone = onSaveAll
-                                )
-                            }
-
-                            // Controles diretos dentro do fader: SOLO e MUTE/ATIVAR
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                MiniChannelChip(
-                                    label = if (isSolo) "SOLO*" else "SOLO",
-                                    active = isSolo,
-                                    activeColor = SoloBlue,
-                                    onClick = {
-                                        selectedIdx = idx
-                                        if (isSolo) {
-                                            soloIdx = -1
-                                        } else {
-                                            soloIdx = idx
-                                            layers.forEachIndexed { i, item ->
-                                                val shouldEnable = i == idx
-                                                if (item.enabled != shouldEnable) {
-                                                    onLayerChanged(item.copy(enabled = shouldEnable))
-                                                }
-                                            }
-                                            onSaveAll()
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                MiniChannelChip(
-                                    label = if (layer.enabled) "MUTE" else "ATIVAR",
-                                    active = !layer.enabled,
-                                    activeColor = Color(0xFFEF5350),
-                                    onClick = {
-                                        selectedIdx = idx
-                                        soloIdx = -1
-                                        val next = !layer.enabled
-                                        onLayerChanged(layer.copy(enabled = next))
-                                        onSaveAll()
-                                        if (!next) onExecControl("panic")
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            // Oitava direta dentro do fader
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                MiniChannelChip(
-                                    label = "Oit-",
-                                    onClick = {
-                                        selectedIdx = idx
-                                        onLayerChanged(
-                                            layer.copy(octaveOffset = (layer.octaveOffset - 1).coerceIn(-3, 3))
-                                        )
-                                        onSaveAll()
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "${layer.octaveOffset}",
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE2E8F0)
-                                )
-                                MiniChannelChip(
-                                    label = "Oit+",
-                                    onClick = {
-                                        selectedIdx = idx
-                                        onLayerChanged(
-                                            layer.copy(octaveOffset = (layer.octaveOffset + 1).coerceIn(-3, 3))
-                                        )
-                                        onSaveAll()
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            // Split rápido e Mais opções
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                MiniChannelChip(
-                                    label = splitLabel,
-                                    active = splitLabel != "Full",
-                                    activeColor = Color(0xFF66BB6A),
-                                    onClick = {
-                                        selectedIdx = idx
-                                        val nextRange = when {
-                                            layer.minKey <= 0 && layer.maxKey >= 127 -> 24 to 60
-                                            layer.maxKey <= 60 -> 60 to 96
-                                            else -> 0 to 127
-                                        }
-                                        onLayerChanged(
-                                            layer.copy(
-                                                minKey = nextRange.first,
-                                                maxKey = nextRange.second,
-                                                enabled = true
-                                            )
-                                        )
-                                        onSaveAll()
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                MiniChannelChip(
-                                    label = "More",
-                                    onClick = {
-                                        selectedIdx = idx
-                                        onOpenSlotConfig(idx)
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            // Fader de volume (toque/arraste na tela + sincronizado com MIDI)
-                            ChannelFader(
-                                value = layer.volume01,
-                                active = layer.enabled && layer.presetIndex >= 0,
-                                onChange = { v ->
-                                    selectedIdx = idx
-                                    onLayerChanged(layer.copy(volume01 = v, enabled = true))
-                                },
-                                onDone = onSaveAll,
-                                onLongPress = {
-                                    selectedIdx = idx
-                                    onStartMidiLearn("slot_${idx + 1}_vol", "C${idx + 1} Volume")
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 1.dp)
-                            )
-
-                            // Rodapé: CC + %
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = ccBadge,
-                                    fontSize = 7.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = Color(0xFF90CAF9),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(2.dp))
-                                Text(
-                                    text = "${(layer.volume01 * 100).toInt()}%",
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF94A3B8)
-                                )
-                            }
-                        }
+            listOf(2, 4, 6, 8, 12).forEach { count ->
+                val maxAvailable = layers.size.coerceAtLeast(1)
+                if (count <= maxAvailable) {
+                    val selected = shownCount == count
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) FaderAmber else FaderInner)
+                            .border(1.dp, if (selected) FaderAmberSoft else FaderBorder, RoundedCornerShape(6.dp))
+                            .clickable { onUpdateVisibleFaders(count) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "$count",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) FaderDarkInk else FaderText
+                        )
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Text(
+                text = "MASTER $masterPct%",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (muted) FaderRed else FaderCyan
+            )
+
+            Slider(
+                value = if (muted) 0f else masterVol.coerceIn(0f, 1f),
+                onValueChange = onMasterVolChange,
+                onValueChangeFinished = onMasterVolDone,
+                colors = SliderDefaults.colors(
+                    thumbColor = FaderCyan,
+                    activeTrackColor = FaderCyan,
+                    inactiveTrackColor = FaderInner
+                ),
+                modifier = Modifier.width(120.dp)
+            )
+
+            OutlinedButton(
+                onClick = onToggleMute,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(30.dp)
+            ) {
+                Text(
+                    text = if (muted) "SEM SOM" else "MUDO",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (muted) FaderRed else FaderText
+                )
+            }
+
+            Button(
+                onClick = {
+                    soloIndex = -1
+                    onExecControl("panic")
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = FaderRed),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(30.dp)
+            ) {
+                Text(
+                    text = "LIMPAR",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = FaderText
+                )
+            }
+        }
+
+        // Lista horizontal das colunas verticais de cada canal
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            visibleList.forEach { layer ->
+                val volKey = "slot_${layer.index + 1}_vol"
+                VerticalChannelColumn(
+                    layer = layer,
+                    soloIndex = activeSolo,
+                    midiCode = midiMap[volKey],
+                    onToggleSolo = { idx ->
+                        soloIndex = if (soloIndex == idx) -1 else idx
+                    },
+                    onToggleEnabled = { current ->
+                        val nextEnabled = !current.enabled
+                        val updated = current.copy(enabled = nextEnabled)
+                        onLayerChanged(updated)
+                        onSaveAll()
+                    },
+                    onOpenTimbre = { idx ->
+                        onOpenSfSelector(idx)
+                    },
+                    onChangeOctave = { current, nextOct ->
+                        val updated = current.copy(octaveOffset = nextOct, enabled = true)
+                        onLayerChanged(updated)
+                        onSaveAll()
+                    },
+                    onFullRange = { current ->
+                        val updated = current.copy(minKey = 0, maxKey = 127, enabled = true)
+                        onLayerChanged(updated)
+                        onSaveAll()
+                    },
+                    onOpenConfig = { idx ->
+                        onOpenSlotConfig(idx)
+                    },
+                    onChangeVolume = { current, newVol ->
+                        val clamped = newVol.coerceIn(0f, 1f)
+                        val updated = current.copy(
+                            volume01 = clamped,
+                            enabled = if (clamped > 0.005f) true else current.enabled
+                        )
+                        onLayerChanged(updated)
+                    },
+                    onSaveVolume = onSaveAll,
+                    onLearnMidi = onStartMidiLearn
+                )
             }
         }
     }
