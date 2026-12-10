@@ -222,7 +222,7 @@ fun TmTimbresApp(
         state.layers.addAll(List(12) { idx -> l.getOrNull(idx) ?: LayerUiState(index = idx) })
         state.pressed.clear()
         state.pendingRelease.clear()
-        onAllNotesOff()
+        playback.panicNotes()
         onApplyFullLayers(state.layers.toList())
         saveAll()
     }
@@ -230,6 +230,7 @@ fun TmTimbresApp(
     fun setSust(down: Boolean) {
         state.sustain = down
         onSustain(down)
+        playback.setSustainPedal(down)
         if (!down) {
             val rel = state.pendingRelease.filter { !state.pressed.contains(it) }
             state.pendingRelease.clear()
@@ -239,28 +240,33 @@ fun TmTimbresApp(
 
     fun noteDown(k: Int, v: Float) {
         val vel = v.coerceIn(0.25f, 1f)
-        state.pendingRelease.remove(k)
-        if (!state.pressed.contains(k)) state.pressed.add(k)
-        onNoteOn(k, vel)
+        val note = k.coerceIn(0, 127)
+        state.pendingRelease.remove(note)
+        if (!state.pressed.contains(note)) state.pressed.add(note)
+        playback.noteOn(note, vel)
         if (state.recording) {
             val t = (System.currentTimeMillis() - state.recStart).coerceAtLeast(0L)
             state.tracks.indices.filter { state.tracks[it].armed && state.tracks[it].sourceType != "VOZ / MIC" }.forEach { i ->
-                state.tracks[i] = state.tracks[i].copy(events = state.tracks[i].events + RecordedEvent(t, true, k, vel))
+                state.tracks[i] = state.tracks[i].copy(events = state.tracks[i].events + RecordedEvent(t, true, note, vel))
             }
         }
     }
 
     fun noteUp(k: Int) {
-        state.pressed.remove(k)
+        val note = k.coerceIn(0, 127)
+        state.pressed.remove(note)
         if (state.sustain) {
-            state.pendingRelease.add(k)
+            if (!state.pendingRelease.contains(note)) state.pendingRelease.add(note)
+            playback.noteOff(note)
         } else {
-            onNoteOff(k)
+            state.pendingRelease.remove(note)
+            playback.noteOff(note)
+            onNoteOff(note)
         }
         if (state.recording) {
             val t = (System.currentTimeMillis() - state.recStart).coerceAtLeast(0L)
             state.tracks.indices.filter { state.tracks[it].armed && state.tracks[it].sourceType != "VOZ / MIC" }.forEach { i ->
-                state.tracks[i] = state.tracks[i].copy(events = state.tracks[i].events + RecordedEvent(t, false, k, 0f))
+                state.tracks[i] = state.tracks[i].copy(events = state.tracks[i].events + RecordedEvent(t, false, note, 0f))
             }
         }
     }
@@ -342,14 +348,14 @@ fun TmTimbresApp(
             "octave_down" -> if (ccVal >= 64) {
                 state.pressed.clear()
                 state.pendingRelease.clear()
-                onAllNotesOff()
+                playback.panicNotes()
                 state.octave = (state.octave - 1).coerceIn(1, 6)
                 saveAll()
             }
             "octave_up" -> if (ccVal >= 64) {
                 state.pressed.clear()
                 state.pendingRelease.clear()
-                onAllNotesOff()
+                playback.panicNotes()
                 state.octave = (state.octave + 1).coerceIn(1, 6)
                 saveAll()
             }
@@ -374,7 +380,7 @@ fun TmTimbresApp(
                 playback.stopDaw()
                 playback.stopRhythm()
                 setSust(false)
-                onAllNotesOff()
+                playback.panicNotes()
             }
         }
     }
@@ -396,6 +402,7 @@ fun TmTimbresApp(
                     val n = code.removePrefix("NOTE:").toIntOrNull()
                     if (n != null) {
                         state.lastMidiSignal = "${noteName(n)} ($cc)"
+                        state.pendingRelease.remove(n)
                         if (!state.pressed.contains(n)) state.pressed.add(n)
                     }
                     if (state.dialog == "midi_learn" && state.learnId != null) {
@@ -409,11 +416,19 @@ fun TmTimbresApp(
                 }
                 code.startsWith("NOTE_OFF:") -> {
                     val n = code.removePrefix("NOTE_OFF:").toIntOrNull()
-                    if (n != null) state.pressed.remove(n)
+                    if (n != null) {
+                        state.pressed.remove(n)
+                        if (state.sustain) {
+                            if (!state.pendingRelease.contains(n)) state.pendingRelease.add(n)
+                        } else {
+                            state.pendingRelease.remove(n)
+                        }
+                    }
                 }
                 code == "PANIC" -> {
                     state.pressed.clear()
                     state.pendingRelease.clear()
+                    playback.panicNotes()
                 }
                 else -> {
                     state.lastMidiSignal = "$code ($cc)"
@@ -422,8 +437,11 @@ fun TmTimbresApp(
                         saveAll()
                         state.dialog = null
                         state.learnId = null
-                    } else if (code == "CC:64" && state.midiMap["sustain"] == null) setSust(cc >= 64)
-                    else state.midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
+                    } else if (code == "CC:64" && state.midiMap["sustain"] == null) {
+                        setSust(cc >= 64)
+                    } else {
+                        state.midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
+                    }
                 }
             }
         }
