@@ -183,8 +183,6 @@ class MainActivity : ComponentActivity() {
         autoConnectMidiEnabled = autoMidiInit
         applyOrientation(orientInit)
 
-        runCatching { CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() } }
-
         setContent {
             TmTimbresApp(
                 initialChordsText = chordsInit,
@@ -261,12 +259,27 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        mainHandler.post {
+        // Inicializa o áudio e carrega apenas os SoundFonts ativos fora da thread principal
+        scope.launch(Dispatchers.IO) {
+            runCatching { CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() } }
             runCatching { nativeStartAudio() }
-            runCatching { applyLayersNative(layersInit) }
             runCatching { nativeSetMasterGain(if (volInit <= 0.01f) 0f else volInit) }
-            runCatching { refreshAudio(autoPreferPlate = true) }
-            runCatching { setupMidi() }
+
+            // Carrega primeiro as camadas ativas; deixa as inativas só com config pronta
+            layersInit.filter { it.enabled }.forEach { l ->
+                if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
+                    runCatching { nativeLoadLayerSoundFont(l.index, l.sfPath) }
+                }
+                applySingleLayerNative(l)
+            }
+            layersInit.filter { !it.enabled }.forEach { l ->
+                applySingleLayerNative(l)
+            }
+
+            withContext(Dispatchers.Main) {
+                runCatching { refreshAudio(autoPreferPlate = true) }
+                runCatching { setupMidi() }
+            }
         }
     }
 
@@ -285,11 +298,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyLayersNative(list: List<LayerUiState>) {
-        list.forEach { l ->
-            if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
-                runCatching { nativeLoadLayerSoundFont(l.index, l.sfPath) }
+        scope.launch(Dispatchers.IO) {
+            list.forEach { l ->
+                if (l.enabled && l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
+                    runCatching { nativeLoadLayerSoundFont(l.index, l.sfPath) }
+                }
+                applySingleLayerNative(l)
             }
-            applySingleLayerNative(l)
         }
     }
 
