@@ -14,15 +14,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -64,6 +60,20 @@ private fun timbreIconForItem(item: SavedSfItem): String {
         "organ" in text || "hammond" in text -> "🎹"
         else -> "🎵"
     }
+}
+
+private fun isFactoryTimbre(item: SavedSfItem): Boolean {
+    val text = "${item.category} ${item.name} ${item.path}".lowercase()
+    return "factory" in text ||
+        "fabrica" in text ||
+        "fábrica" in text ||
+        "builtin" in text ||
+        "built-in" in text ||
+        "default" in text ||
+        "padrão" in text ||
+        "padrao" in text ||
+        text.startsWith("assets/") ||
+        "/assets/" in text
 }
 
 @Composable
@@ -177,7 +187,10 @@ fun TmAppDialogs(
 ) {
     val activeSlot = if (selectedLayerIdx != slotIdx && selectedLayerIdx in layers.indices) selectedLayerIdx else slotIdx
     val safeIdx = activeSlot.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
-    val effectiveSfList = if (sfItems.isNotEmpty()) sfItems else savedSfList
+    val effectiveSfList = remember(sfItems, savedSfList) {
+        val raw = if (sfItems.isNotEmpty()) sfItems else savedSfList
+        raw.filterNot(::isFactoryTimbre)
+    }
 
     when (dialog) {
         "pick_sf" -> {
@@ -212,7 +225,8 @@ fun TmAppDialogs(
                     val text = "${item.category} ${item.name} ${item.path}".lowercase()
                     val isImported = "import" in text ||
                         item.path.startsWith("/storage") ||
-                        item.path.startsWith("content://")
+                        item.path.startsWith("content://") ||
+                        item.path.startsWith("/")
                     val keyId = item.path.ifBlank { item.name }
                     val isFav = favorites.contains(keyId)
 
@@ -225,7 +239,7 @@ fun TmAppDialogs(
                         "PADS" -> "pad" in text || "choir" in text || "ambient" in text
                         "SYNTHS" -> "synth" in text || "lead" in text || "brass" in text
                         "ÓRGÃOS / OUTROS" -> "organ" in text || "hammond" in text ||
-                            (!isImported && "piano" !in text && "string" !in text && "pad" !in text && "synth" !in text)
+                            ("piano" !in text && "string" !in text && "pad" !in text && "synth" !in text)
                         else -> true
                     }
 
@@ -272,7 +286,6 @@ fun TmAppDialogs(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Cabeçalho com símbolo, título, botão importar e busca
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -351,7 +364,6 @@ fun TmAppDialogs(
                         }
                     }
 
-                    // Filtros de categoria (quando na lista de arquivos/timbres)
                     if (activeSfLabel == null) {
                         Row(
                             modifier = Modifier
@@ -395,7 +407,6 @@ fun TmAppDialogs(
                         }
                     }
 
-                    // Grade de presets internos ou grade de SoundFonts / timbres
                     if (activeSfLabel != null) {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 175.dp),
@@ -540,7 +551,6 @@ fun TmAppDialogs(
                         }
                     }
 
-                    // Rodapé com timbre atual, contagem e botão Fechar e Usar
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
