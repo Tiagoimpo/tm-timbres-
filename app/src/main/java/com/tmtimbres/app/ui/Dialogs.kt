@@ -43,43 +43,57 @@ import com.tmtimbres.app.model.SavedSfItem
 fun TmAppDialogs(
     ctx: Context,
     dialog: String?,
-    slotIdx: Int,
+    slotIdx: Int = 0,
+    selectedLayerIdx: Int = slotIdx,
+    onSelectLayer: (Int) -> Unit = {},
     layers: MutableList<LayerUiState>,
-    visibleFaders: Int,
-    onUpdateVisibleFaders: (Int) -> Unit,
-    sfItems: List<SavedSfItem>,
-    presetsCache: MutableMap<Int, List<String>>,
-    previewLayerBackup: LayerUiState?,
-    onClearPreviewBackup: () -> Unit,
-    selectedSfGroup: String?,
-    onSelectSfGroup: (String?) -> Unit,
-    insideSfPresets: Boolean,
-    onSetInsideSfPresets: (Boolean) -> Unit,
-    onLaunchSfPicker: () -> Unit,
-    onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit,
-    onLayerChanged: (LayerUiState) -> Unit,
-    onSaveAll: () -> Unit,
-    learnId: String?,
-    learnLabel: String,
-    lastMidiSignal: String,
-    midiMap: MutableMap<String, String>,
-    ccInput: String,
-    onCcInputChange: (String) -> Unit,
-    onClearLearn: () -> Unit,
-    backupText: String,
-    onBackupTextChange: (String) -> Unit,
-    onCopyClipboard: (String, String) -> Unit,
-    onPasteClipboard: () -> String,
-    onImportBackupJson: (String) -> BackupBundle?,
-    onSwitchProfile: (String, Boolean) -> Unit,
-    onReplaceProfiles: (Map<String, Map<String, String>>) -> Unit,
-    onReplaceScenes: (Map<String, List<LayerUiState>>) -> Unit,
-    onApplyScene: (String) -> Unit,
+    visibleFaders: Int = 4,
+    onUpdateVisibleFaders: (Int) -> Unit = {},
+    sfItems: List<SavedSfItem> = emptyList(),
+    savedSfList: List<SavedSfItem> = sfItems,
+    presetsCache: MutableMap<Int, List<String>> = mutableMapOf(),
+    presetCache: Map<String, List<String>> = emptyMap(),
+    previewLayerBackup: LayerUiState? = null,
+    onClearPreviewBackup: () -> Unit = {},
+    selectedSfGroup: String? = null,
+    onSelectSfGroup: (String?) -> Unit = {},
+    insideSfPresets: Boolean = false,
+    onSetInsideSfPresets: (Boolean) -> Unit = {},
+    onLaunchSfPicker: () -> Unit = {},
+    onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit = { _, _, _, _ -> },
+    onLayerChanged: (LayerUiState) -> Unit = {},
+    onSaveAll: () -> Unit = {},
+    masterMeter01: Float = 0f,
+    onChangeMasterVol: (Float) -> Unit = {},
+    onSaveMasterVol: () -> Unit = onSaveAll,
+    panicAllNotes: () -> Unit = {},
+    scenes: Map<String, List<LayerUiState>> = emptyMap(),
+    onSaveScene: (String) -> Unit = {},
+    profiles: Map<String, Map<String, String>> = emptyMap(),
+    activeProfile: String = "",
+    onSelectProfile: (String) -> Unit = {},
+    onCreateProfile: (String) -> Unit = {},
+    learnId: String? = null,
+    learnLabel: String = "",
+    lastMidiSignal: String = "AGUARDANDO",
+    midiMap: MutableMap<String, String> = mutableMapOf(),
+    ccInput: String = "",
+    onCcInputChange: (String) -> Unit = {},
+    onClearLearn: () -> Unit = {},
+    backupText: String = "",
+    onBackupTextChange: (String) -> Unit = {},
+    onCopyClipboard: (String, String) -> Unit = { _, _ -> },
+    onPasteClipboard: () -> String = { "" },
+    onImportBackupJson: (String) -> BackupBundle? = { null },
+    onSwitchProfile: (String, Boolean) -> Unit = { _, _ -> },
+    onReplaceProfiles: (Map<String, Map<String, String>>) -> Unit = {},
+    onReplaceScenes: (Map<String, List<LayerUiState>>) -> Unit = {},
+    onApplyScene: (String) -> Unit = {},
     onPickSfForLayer: (Int) -> Unit = { onLaunchSfPicker() },
     onSelectSfItemForLayer: (Int, SavedSfItem) -> Unit = { idx, item ->
         val lbl = "${item.category}/${item.name}"
         onLoadLayerSfPath(idx, item.path, lbl) { r ->
-            if (r.ok) {
+            if (r.ok && idx in layers.indices) {
                 presetsCache[idx] = r.presets
                 val updated = layers[idx].copy(
                     sfPath = r.path,
@@ -94,47 +108,62 @@ fun TmAppDialogs(
         }
     },
     onSelectPresetForLayer: (Int, Int, String) -> Unit = { idx, pi, pn ->
-        val updated = layers[idx].copy(presetIndex = pi, presetName = pn, enabled = true)
-        layers[idx] = updated
-        onLayerChanged(updated)
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(presetIndex = pi, presetName = pn, enabled = true)
+            layers[idx] = updated
+            onLayerChanged(updated)
+        }
     },
     onToggleLayer: (Int, Boolean) -> Unit = { idx, enabled ->
-        val updated = layers[idx].copy(enabled = enabled)
-        layers[idx] = updated
-        onLayerChanged(updated)
-        onSaveAll()
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(enabled = enabled)
+            layers[idx] = updated
+            onLayerChanged(updated)
+            onSaveAll()
+        }
     },
     onUpdateLayerRange: (Int, Int, Int) -> Unit = { idx, minK, maxK ->
-        val updated = layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true)
-        layers[idx] = updated
-        onLayerChanged(updated)
-        onSaveAll()
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true)
+            layers[idx] = updated
+            onLayerChanged(updated)
+            onSaveAll()
+        }
     },
     onUpdateLayerOctave: (Int, Int) -> Unit = { idx, octOffset ->
-        val updated = layers[idx].copy(octaveOffset = octOffset, enabled = true)
-        layers[idx] = updated
-        onLayerChanged(updated)
-        onSaveAll()
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(octaveOffset = octOffset, enabled = true)
+            layers[idx] = updated
+            onLayerChanged(updated)
+            onSaveAll()
+        }
     },
     onChangeLayerVol: (Int, Float) -> Unit = { idx, vol ->
-        val updated = layers[idx].copy(volume01 = vol, enabled = true)
-        layers[idx] = updated
-        onLayerChanged(updated)
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(volume01 = vol, enabled = true)
+            layers[idx] = updated
+            onLayerChanged(updated)
+        }
     },
     onSaveLayerVol: () -> Unit = onSaveAll,
-    onCloseDialog: () -> Unit
+    onCloseDialog: () -> Unit = {}
 ) {
-    val safeIdx = slotIdx.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+    val activeSlot = if (selectedLayerIdx != slotIdx && selectedLayerIdx in layers.indices) selectedLayerIdx else slotIdx
+    val safeIdx = activeSlot.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+    val effectiveSfList = if (sfItems.isNotEmpty()) sfItems else savedSfList
 
     when (dialog) {
         "pick_sf" -> {
+            if (layers.isEmpty()) return
             val l = layers[safeIdx]
             val activeSfLabel = if (insideSfPresets) {
                 selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
             } else {
                 null
             }
-            val ps = presetsCache[safeIdx].orEmpty()
+            val ps = presetsCache[safeIdx].orEmpty().ifEmpty {
+                presetCache[l.sfPath].orEmpty()
+            }
 
             AlertDialog(
                 onDismissRequest = {
@@ -228,7 +257,7 @@ fun TmAppDialogs(
                                 }
                             }
                         } else {
-                            items(sfItems) { item ->
+                            items(effectiveSfList) { item ->
                                 val lbl = "${item.category}/${item.name}"
                                 val isSingleDirect = item.category.equals("timbres", ignoreCase = true) ||
                                     item.category.equals("avulsos", ignoreCase = true) ||
@@ -311,6 +340,7 @@ fun TmAppDialogs(
         }
 
         "slot_config" -> {
+            if (layers.isEmpty()) return
             val l = layers[safeIdx]
             AlertDialog(
                 onDismissRequest = onCloseDialog,
@@ -339,10 +369,13 @@ fun TmAppDialogs(
                             OutlinedButton(
                                 onClick = {
                                     onUpdateLayerRange(safeIdx, 0, 127)
-                                    val target = (0 until 11).firstOrNull { it != safeIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
-                                        ?: ((safeIdx + 1) % 11)
-                                    layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
-                                    if (target >= visibleFaders) onUpdateVisibleFaders((target + 1).coerceAtMost(11))
+                                    val maxSlot = layers.size.coerceAtMost(11)
+                                    if (maxSlot > 0) {
+                                        val target = (0 until maxSlot).firstOrNull { it != safeIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
+                                            ?: ((safeIdx + 1) % maxSlot)
+                                        layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
+                                        if (target >= visibleFaders) onUpdateVisibleFaders((target + 1).coerceAtMost(maxSlot))
+                                    }
                                     onSaveAll()
                                     onCloseDialog()
                                 },
