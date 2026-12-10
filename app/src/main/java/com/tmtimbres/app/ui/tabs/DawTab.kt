@@ -83,7 +83,7 @@ private fun TrackWaveformLane(
     val isSoloedOut = soloTrackIdx != null && soloTrackIdx != trackIndex
     val events = track.events
     val maxEventTime = remember(events) {
-        events.maxOfOrNull { it.timestampMs } ?: 0L
+        events.maxOfOrNull { it.timeMs } ?: 0L
     }
     val timelineSpanMs = max(12000L, max(liveElapsedMs + 2000L, maxEventTime + 2000L))
     val waveColor = when {
@@ -123,17 +123,17 @@ private fun TrackWaveformLane(
             )
 
             events.forEachIndexed { idx, ev ->
-                val xStart = ((ev.timestampMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w - 4f)
+                val xStart = ((ev.timeMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w - 4f)
                 val nextEv = events.getOrNull(idx + 1)
                 val endMs = if (ev.isNoteOn) {
-                    nextEv?.timestampMs?.coerceAtLeast(ev.timestampMs + 240L) ?: (ev.timestampMs + 420L)
+                    nextEv?.timeMs?.coerceAtLeast(ev.timeMs + 240L) ?: (ev.timeMs + 420L)
                 } else {
-                    ev.timestampMs + 120L
+                    ev.timeMs + 120L
                 }
                 val xEnd = ((endMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(xStart + 6f, w)
                 val segWidth = max(6f, xEnd - xStart)
                 val ampNorm = (ev.velocity.takeIf { it > 0f } ?: 0.65f).coerceIn(0.2f, 1f)
-                val pitchFactor = ((ev.note - 36).coerceIn(0, 60) / 60f) * 0.35f + 0.65f
+                val pitchFactor = ((ev.key - 36).coerceIn(0, 60) / 60f) * 0.35f + 0.65f
                 val barHeight = (h * 0.72f) * ampNorm * pitchFactor
 
                 drawRoundRect(
@@ -149,7 +149,7 @@ private fun TrackWaveformLane(
                     val frac = s.toFloat() / samples.toFloat()
                     val sx = xStart + frac * segWidth
                     val env = sin(frac * Math.PI).toFloat().coerceIn(0.25f, 1f)
-                    val osc = sin((sx * 0.28f) + ev.note * 0.7f).toFloat()
+                    val osc = sin((sx * 0.28f) + ev.key * 0.7f).toFloat()
                     val sy = midY + osc * (barHeight * 0.42f) * env
                     if (s == 0) wavePath.moveTo(sx, sy) else wavePath.lineTo(sx, sy)
                 }
@@ -380,7 +380,7 @@ fun DawTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = track.title.ifBlank { "Pista ${idx + 1}" },
+                                text = track.name.ifBlank { "Pista ${idx + 1}" },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = DawText,
@@ -514,7 +514,7 @@ fun DawTab(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = take.title,
+                                    text = take.name,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = DawText,
@@ -522,7 +522,7 @@ fun DawTab(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (take.filePath.isNotBlank()) take.filePath else "${take.events.size} eventos gravados",
+                                    text = if (take.wavPath.isNotBlank()) take.wavPath else "${take.events.size} eventos gravados",
                                     fontSize = 10.sp,
                                     color = DawMuted,
                                     maxLines = 1,
