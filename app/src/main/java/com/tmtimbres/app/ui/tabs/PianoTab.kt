@@ -2,7 +2,6 @@ package com.tmtimbres.app.ui.tabs
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,13 +22,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.tmtimbres.app.model.GospelRhythm
 import com.tmtimbres.app.model.LayerUiState
 
 private fun noteName(midi: Int): String {
@@ -50,23 +46,28 @@ private fun noteName(midi: Int): String {
 
 @Composable
 fun PianoTab(
-    baseOctave: Int,
-    onChangeOctave: (Int) -> Unit,
-    sustainHeld: Boolean,
-    onToggleSustain: () -> Unit,
+    layers: List<LayerUiState>,
+    visibleFaders: Int,
+    octave: Int,
+    sustain: Boolean,
+    rhythm: GospelRhythm,
+    rhythmOn: Boolean,
+    bpm: Int,
     pressedNotes: List<Int>,
+    onSelectRhythm: (GospelRhythm) -> Unit,
+    onToggleRhythm: () -> Unit,
+    onExecControl: (String) -> Unit,
+    onToggleLayerEnabled: (Int) -> Unit,
+    onOpenSfSelector: (Int) -> Unit,
     onPressNote: (Int, Float) -> Unit,
     onReleaseNote: (Int) -> Unit,
-    panicAllNotes: () -> Unit,
-    activeLayers: List<LayerUiState>,
-    chordsText: String,
-    onSaveChordsText: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var localChords by remember(chordsText) { mutableStateOf(chordsText) }
-    var showChordsPad by remember { mutableStateOf(false) }
+    val activeLayers = remember(layers, visibleFaders) {
+        layers.take(visibleFaders.coerceIn(1, layers.size.coerceAtLeast(1))).filter { it.enabled && it.presetIndex >= 0 }
+    }
 
-    val startMidi = (baseOctave * 12).coerceIn(12, 84)
+    val startMidi = (octave * 12).coerceIn(12, 84)
     val endMidi = (startMidi + 36).coerceIn(startMidi + 12, 120)
     val whiteNotes = remember(startMidi, endMidi) {
         (startMidi..endMidi).filter { (it % 12) in setOf(0, 2, 4, 5, 7, 9, 11) }
@@ -85,31 +86,75 @@ fun PianoTab(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(onClick = { onChangeOctave((baseOctave - 1).coerceIn(1, 6)) }) {
+            OutlinedButton(onClick = { onExecControl("octave_down") }) {
                 Text("-Oit")
             }
-            Text("Oitava $baseOctave", fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
-            OutlinedButton(onClick = { onChangeOctave((baseOctave + 1).coerceIn(1, 6)) }) {
+            Text("Oitava $octave", fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
+            OutlinedButton(onClick = { onExecControl("octave_up") }) {
                 Text("+Oit")
             }
             FilterChip(
-                selected = sustainHeld,
-                onClick = onToggleSustain,
-                label = { Text(if (sustainHeld) "SUSTAIN ON" else "SUSTAIN OFF", fontWeight = FontWeight.Bold) }
+                selected = sustain,
+                onClick = { onExecControl("sustain_toggle") },
+                label = { Text(if (sustain) "SUSTAIN ON" else "SUSTAIN OFF", fontWeight = FontWeight.Bold) }
             )
             FilterChip(
-                selected = showChordsPad,
-                onClick = { showChordsPad = !showChordsPad },
-                label = { Text("Cifras", fontWeight = FontWeight.Bold) }
+                selected = rhythmOn,
+                onClick = onToggleRhythm,
+                label = { Text(if (rhythmOn) "RITMO: ${rhythm.label} ($bpm)" else "RITMO: ${rhythm.label}", fontSize = 10.sp) }
             )
             Button(
-                onClick = panicAllNotes,
+                onClick = { onExecControl("panic") },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB71C1C))
             ) { Text("PANIC", fontWeight = FontWeight.Bold) }
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GospelRhythm.entries.forEach { r ->
+                FilterChip(
+                    selected = rhythm == r,
+                    onClick = { onSelectRhythm(r) },
+                    label = { Text(r.label, fontSize = 10.sp) }
+                )
+            }
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            layers.take(visibleFaders.coerceIn(1, layers.size.coerceAtLeast(1))).forEach { l ->
+                FilterChip(
+                    selected = l.enabled,
+                    onClick = { onToggleLayerEnabled(l.index) },
+                    label = {
+                        Text(
+                            "C${l.index + 1}: ${l.presetName.ifBlank { "Timbre" }}",
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                OutlinedButton(onClick = { onOpenSfSelector(l.index) }) {
+                    Text("SF C${l.index + 1}", fontSize = 10.sp)
+                }
+            }
         }
 
         Text(
@@ -119,28 +164,6 @@ fun PianoTab(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-
-        if (showChordsPad) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF121721))
-                    .border(1.dp, Color(0xFF283244), RoundedCornerShape(10.dp))
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                OutlinedTextField(
-                    value = localChords,
-                    onValueChange = { localChords = it },
-                    label = { Text("Cifras / Sequência da música") },
-                    modifier = Modifier.fillMaxWidth().height(90.dp)
-                )
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    Button(onClick = { onSaveChordsText(localChords) }) { Text("Salvar Cifras") }
-                }
-            }
-        }
 
         BoxWithConstraints(
             modifier = Modifier
