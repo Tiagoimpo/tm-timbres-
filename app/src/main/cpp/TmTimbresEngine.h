@@ -100,7 +100,9 @@ private:
 
     LayerConfig layers_[kMaxLayers]{};
     bool activeLayerNotes_[kMaxLayers][128]{};
+    bool sustainedLayerNotes_[kMaxLayers][128]{};
     float lastLayerVelocity_[kMaxLayers][128]{};
+    bool sustainDown_ = false;
     float masterGain_ = 1.0f;
     int sampleRate_ = 48000;
     int32_t targetDeviceId_ = 0;
