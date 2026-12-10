@@ -11,6 +11,40 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class AppUpdateInfo(
+    val versionCode: Int,
+    val versionName: String = "",
+    val apkUrl: String = "",
+    val notes: String = ""
+)
+
+suspend fun checkRemoteUpdate(manifestUrl: String): AppUpdateInfo? = withContext(Dispatchers.IO) {
+    if (manifestUrl.isBlank()) return@withContext null
+    runCatching {
+        val url = URL(manifestUrl.trim())
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 12000
+            readTimeout = 15000
+        }
+        val code = conn.responseCode
+        val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use {
+            BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText()
+        }.orEmpty()
+        conn.disconnect()
+        if (code !in 200..299 || raw.isBlank()) return@withContext null
+        val obj = JSONObject(raw)
+        val vCode = obj.optInt("versionCode", -1)
+        if (vCode <= 0) return@withContext null
+        AppUpdateInfo(
+            versionCode = vCode,
+            versionName = obj.optString("versionName", ""),
+            apkUrl = obj.optString("apkUrl", ""),
+            notes = obj.optString("notes", "")
+        )
+    }.getOrNull()
+}
+
 suspend fun askGemini(apiKey: String, prompt: String, chords: String): String = withContext(Dispatchers.IO) {
     if (apiKey.isBlank()) return@withContext "Cole sua chave da API Gemini para usar o assistente."
     runCatching {
