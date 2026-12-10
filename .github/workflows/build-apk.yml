@@ -50,10 +50,23 @@ jobs:
               -dname "CN=TmTimbres, OU=App, O=TiagoMaia, L=BreuBranco, S=PA, C=BR"
           fi
 
-      - name: Accept Android SDK licenses
+      - name: Accept Android SDK licenses and install NDK
         run: |
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          set -e
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           yes | sdkmanager --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          for attempt in 1 2 3; do
+            echo "Tentativa $attempt de instalar ndk;27.0.12077973..."
+            if sdkmanager --sdk_root="$SDK_DIR" --install "ndk;27.0.12077973"; then
+              echo "NDK 27.0.12077973 instalado com sucesso."
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            rm -rf "$SDK_DIR/ndk/27.0.12077973" "$SDK_DIR/.temp" "$HOME/.android/cache"
+            sleep 5
+          done
 
       - name: Download TinySoundFont header if missing
         run: |
