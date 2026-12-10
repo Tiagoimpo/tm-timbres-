@@ -1,991 +1,469 @@
 package com.tmtimbres.app.ui
 
-import android.annotation.SuppressLint
-import android.content.Intent
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.net.Uri
-import android.provider.OpenableColumns
+import android.content.Context
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.tmtimbres.app.audio.TmPlaybackController
-import com.tmtimbres.app.model.AiChatMessage
-import com.tmtimbres.app.model.AudioDeviceEntry
+import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.BackupBundle
-import com.tmtimbres.app.model.DawTrackState
 import com.tmtimbres.app.model.LayerSfLoadResult
 import com.tmtimbres.app.model.LayerUiState
-import com.tmtimbres.app.model.MidiDeviceEntry
-import com.tmtimbres.app.model.RecordedEvent
-import com.tmtimbres.app.model.SavedDawTake
 import com.tmtimbres.app.model.SavedSfItem
-import com.tmtimbres.app.network.AppUpdateInfo
-import com.tmtimbres.app.network.askGemini
-import com.tmtimbres.app.network.checkRemoteUpdate
-import com.tmtimbres.app.network.currentVersionCode
-import com.tmtimbres.app.ui.tabs.ConfigTab
-import com.tmtimbres.app.ui.tabs.DawTab
-import com.tmtimbres.app.ui.tabs.FadersTab
-import com.tmtimbres.app.ui.tabs.PadsTab
-import com.tmtimbres.app.ui.tabs.PianoTab
-import com.tmtimbres.app.ui.tabs.StudyAiTab
-import kotlinx.coroutines.launch
 
-private fun noteName(midi: Int): String {
-    val n = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-    return "${n[(midi % 12).coerceIn(0, 11)]}${(midi / 12) - 1}"
-}
-
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun TmTimbresApp(
-    initialChordsText: String,
-    initialMasterVolume: Float,
-    initialOctave: Int,
-    initialLayers: List<LayerUiState>,
-    initialMidiMap: Map<String, String>,
-    initialMidiProfiles: Map<String, Map<String, String>>,
-    initialActiveProfileName: String,
-    initialScenes: Map<String, List<LayerUiState>>,
-    initialActiveSceneName: String,
-    initialSelectedAudioId: Int,
-    initialBufferBursts: Int,
-    initialAutoConnectMidi: Boolean,
-    initialConcurrentAudio: Boolean,
-    initialGeminiApiKey: String,
-    initialOrientationMode: String,
-    onPasteClipboard: () -> String,
-    onCopyClipboard: (String, String) -> Unit,
-    onSelectOrientationMode: (String) -> Unit,
-    onSaveGeminiApiKey: (String) -> Unit,
-    midiDevices: List<MidiDeviceEntry>,
-    activeMidiIds: List<Int>,
-    audioDevices: List<AudioDeviceEntry>,
-    onToggleMidiDevice: (MidiDeviceEntry, Boolean) -> Unit,
-    onRegisterMidiDetected: (((MidiDeviceEntry) -> Unit)?) -> Unit,
-    onRegisterMidiDisconnected: (((String) -> Unit)?) -> Unit,
-    onRegisterAutoAudioSelected: (((Int, String) -> Unit)?) -> Unit,
-    onRefreshAudioDevices: () -> Unit,
-    onGetLatencyMs: () -> Float,
-    onSelectAudioDevice: (Int, Int, Boolean, Boolean) -> Unit,
-    onListSavedSfs: () -> List<SavedSfItem>,
-    onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit,
-    onRegisterMidiHandler: (((String, Int) -> Unit)?) -> Unit,
-    onRefreshMidi: () -> Unit,
-    onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
-    onLayerChanged: (LayerUiState) -> Unit,
-    onApplyFullLayers: (List<LayerUiState>) -> Unit,
-    onSaveAllConfig: (List<LayerUiState>, Float, Int, Map<String, String>, Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> Unit,
-    onExportBackupJson: (Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> String,
-    onImportBackupJson: (String) -> BackupBundle?,
-    onNoteOn: (Int, Float) -> Unit,
-    onNoteOff: (Int) -> Unit,
-    onPitchBend: (Int) -> Unit,
-    onSustain: (Boolean) -> Unit,
-    onMasterGain: (Float) -> Unit,
-    onAllNotesOff: () -> Unit,
-    onSaveChords: (String) -> Unit,
-    onStartMicCapture: () -> Unit = {},
-    onStopMicCapture: () -> ByteArray = { ByteArray(0) },
-    onExportWav: (String, List<DawTrackState>, (String?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
+fun TmAppDialogs(
+    ctx: Context,
+    dialog: String?,
+    slotIdx: Int = 0,
+    selectedLayerIdx: Int = slotIdx,
+    onSelectLayer: (Int) -> Unit = {},
+    layers: MutableList<LayerUiState>,
+    visibleFaders: Int = 4,
+    onUpdateVisibleFaders: (Int) -> Unit = {},
+    sfItems: List<SavedSfItem> = emptyList(),
+    savedSfList: List<SavedSfItem> = sfItems,
+    presetsCache: MutableMap<Int, List<String>> = mutableMapOf(),
+    presetCache: Map<String, List<String>> = emptyMap(),
+    previewLayerBackup: LayerUiState? = null,
+    onClearPreviewBackup: () -> Unit = {},
+    selectedSfGroup: String? = null,
+    onSelectSfGroup: (String?) -> Unit = {},
+    insideSfPresets: Boolean = false,
+    onSetInsideSfPresets: (Boolean) -> Unit = {},
+    onLaunchSfPicker: () -> Unit = {},
+    onLoadLayerSfPath: (Int, String, String, (LayerSfLoadResult) -> Unit) -> Unit = { _, _, _, _ -> },
+    onLayerChanged: (LayerUiState) -> Unit = {},
+    onSaveAll: () -> Unit = {},
+    masterMeter01: Float = 0f,
+    onChangeMasterVol: (Float) -> Unit = {},
+    onSaveMasterVol: () -> Unit = onSaveAll,
+    panicAllNotes: () -> Unit = {},
+    scenes: Map<String, List<LayerUiState>> = emptyMap(),
+    onSaveScene: (String) -> Unit = {},
+    profiles: Map<String, Map<String, String>> = emptyMap(),
+    activeProfile: String = "",
+    onSelectProfile: (String) -> Unit = {},
+    onCreateProfile: (String) -> Unit = {},
+    learnId: String? = null,
+    learnLabel: String = "",
+    lastMidiSignal: String = "AGUARDANDO",
+    midiMap: MutableMap<String, String> = mutableMapOf(),
+    ccInput: String = "",
+    onCcInputChange: (String) -> Unit = {},
+    onClearLearn: () -> Unit = {},
+    backupText: String = "",
+    onBackupTextChange: (String) -> Unit = {},
+    onCopyClipboard: (String, String) -> Unit = { _, _ -> },
+    onPasteClipboard: () -> String = { "" },
+    onImportBackupJson: (String) -> BackupBundle? = { null },
+    onSwitchProfile: (String, Boolean) -> Unit = { _, _ -> },
+    onReplaceProfiles: (Map<String, Map<String, String>>) -> Unit = {},
+    onReplaceScenes: (Map<String, List<LayerUiState>>) -> Unit = {},
+    onApplyScene: (String) -> Unit = {},
+    onPickSfForLayer: (Int) -> Unit = { onLaunchSfPicker() },
+    onSelectSfItemForLayer: (Int, SavedSfItem) -> Unit = { idx, item ->
+        val lbl = "${item.category}/${item.name}"
+        onLoadLayerSfPath(idx, item.path, lbl) { r ->
+            if (r.ok && idx in layers.indices) {
+                presetsCache[idx] = r.presets
+                val updated = layers[idx].copy(
+                    sfPath = r.path,
+                    sfLabel = r.label,
+                    presetIndex = 0,
+                    presetName = r.presets.firstOrNull() ?: item.name.substringBeforeLast("."),
+                    enabled = true
+                )
+                layers[idx] = updated
+                onLayerChanged(updated)
+            }
+        }
+    },
+    onSelectPresetForLayer: (Int, Int, String) -> Unit = { idx, pi, pn ->
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(presetIndex = pi, presetName = pn, enabled = true)
+            layers[idx] = updated
+            onLayerChanged(updated)
+        }
+    },
+    onToggleLayer: (Int, Boolean) -> Unit = { idx, enabled ->
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(enabled = enabled)
+            layers[idx] = updated
+            onLayerChanged(updated)
+            onSaveAll()
+        }
+    },
+    onUpdateLayerRange: (Int, Int, Int) -> Unit = { idx, minK, maxK ->
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true)
+            layers[idx] = updated
+            onLayerChanged(updated)
+            onSaveAll()
+        }
+    },
+    onUpdateLayerOctave: (Int, Int) -> Unit = { idx, octOffset ->
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(octaveOffset = octOffset, enabled = true)
+            layers[idx] = updated
+            onLayerChanged(updated)
+            onSaveAll()
+        }
+    },
+    onChangeLayerVol: (Int, Float) -> Unit = { idx, vol ->
+        if (idx in layers.indices) {
+            val updated = layers[idx].copy(volume01 = vol, enabled = true)
+            layers[idx] = updated
+            onLayerChanged(updated)
+        }
+    },
+    onSaveLayerVol: () -> Unit = onSaveAll,
+    onCloseDialog: () -> Unit = {}
 ) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val localVersionCode = remember(ctx) { currentVersionCode(ctx) }
-    var remoteUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var updateDismissed by rememberSaveable { mutableStateOf(false) }
+    val activeSlot = if (selectedLayerIdx != slotIdx && selectedLayerIdx in layers.indices) selectedLayerIdx else slotIdx
+    val safeIdx = activeSlot.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+    val effectiveSfList = if (sfItems.isNotEmpty()) sfItems else savedSfList
 
-    LaunchedEffect(Unit) {
-        val info = checkRemoteUpdate()
-        if (info != null && info.versionCode > localVersionCode) {
-            remoteUpdate = info
-        }
-    }
-
-    val state = remember {
-        TmTimbresState(
-            initialChordsText = initialChordsText,
-            initialMasterVolume = initialMasterVolume,
-            initialOctave = initialOctave,
-            initialLayers = initialLayers,
-            initialActiveProfileName = initialActiveProfileName,
-            initialSelectedAudioId = initialSelectedAudioId,
-            initialOrientationMode = initialOrientationMode
-        ).apply {
-            bufferBursts = initialBufferBursts.coerceIn(1, 6)
-            autoMidi = initialAutoConnectMidi
-            concurrent = initialConcurrentAudio
-            latencyMs = onGetLatencyMs()
-            apiKey = initialGeminiApiKey
-            initialMidiProfiles.forEach { (k, v) -> profiles[k] = v.toMutableMap() }
-            midiMap.putAll(profiles[initialActiveProfileName] ?: initialMidiMap)
-            scenes.putAll(initialScenes)
-            if (scenes.isEmpty()) scenes["Cena Padrão"] = initialLayers.take(12)
-        }
-    }
-
-    var activeScene by rememberSaveable { mutableStateOf(initialActiveSceneName) }
-    var pendingEffectTarget by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
-    val players = remember { mutableMapOf<Int, MediaPlayer>() }
-    var pickStemIdx by remember { mutableIntStateOf(0) }
-    var sfItems by remember { mutableStateOf(onListSavedSfs()) }
-
-    val playback = remember(ctx) {
-        TmPlaybackController(
-            context = ctx,
-            onNoteOn = onNoteOn,
-            onNoteOff = onNoteOff,
-            onAllNotesOff = onAllNotesOff
-        )
-    }
-
-    fun openUpdateUrl(url: String) {
-        runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(intent)
-        }.onFailure {
-            Toast.makeText(ctx, "Não foi possível abrir o link de atualização.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun saveAll() {
-        state.profiles[state.activeProf] = state.midiMap.toMutableMap()
-        onSaveAllConfig(
-            state.layers.toList(),
-            state.masterVol,
-            state.octave,
-            state.midiMap.toMap(),
-            state.profiles.mapValues { it.value.toMap() },
-            state.activeProf,
-            state.scenes.toMap(),
-            activeScene
-        )
-    }
-
-    fun openSettings(section: String = "audio") {
-        if (section == "audio") {
-            onRefreshAudioDevices()
-            state.latencyMs = onGetLatencyMs()
-        } else if (section == "midi") {
-            onRefreshMidi()
-        }
-        state.configSection = section
-        state.tab = 7
-    }
-
-    fun switchProfile(name: String, copy: Boolean = false) {
-        val clean = name.trim().ifBlank { "Controlador Padrão" }
-        state.profiles[state.activeProf] = state.midiMap.toMutableMap()
-        if (!state.profiles.containsKey(clean)) {
-            state.profiles[clean] = if (copy) state.midiMap.toMutableMap() else mutableMapOf()
-        }
-        state.activeProf = clean
-        state.midiMap.clear()
-        state.midiMap.putAll(state.profiles[clean].orEmpty())
-    }
-
-    fun applyScene(name: String) {
-        val l = state.scenes[name] ?: return
-        activeScene = name
-        state.layers.clear()
-        state.layers.addAll(l.take(12))
-        state.pressed.clear()
-        state.pendingRelease.clear()
-        onAllNotesOff()
-        onApplyFullLayers(state.layers.toList())
-        saveAll()
-    }
-
-    fun setSust(down: Boolean) {
-        state.sustain = down
-        onSustain(down)
-        if (!down) {
-            val rel = state.pendingRelease.filter { !state.pressed.contains(it) }
-            state.pendingRelease.clear()
-            rel.forEach(onNoteOff)
-        }
-    }
-
-    fun noteDown(k: Int, v: Float) {
-        val vel = v.coerceIn(0.25f, 1f)
-        state.pendingRelease.remove(k)
-        if (!state.pressed.contains(k)) state.pressed.add(k)
-        onNoteOn(k, vel)
-        if (state.recording) {
-            val t = (System.currentTimeMillis() - state.recStart).coerceAtLeast(0L)
-            state.tracks.indices.filter { state.tracks[it].armed && state.tracks[it].sourceType != "VOZ / MIC" }.forEach { i ->
-                state.tracks[i] = state.tracks[i].copy(events = state.tracks[i].events + RecordedEvent(t, true, k, vel))
+    when (dialog) {
+        "pick_sf" -> {
+            if (layers.isEmpty()) return
+            val l = layers[safeIdx]
+            val activeSfLabel = if (insideSfPresets) {
+                selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
+            } else {
+                null
             }
-        }
-    }
+            val ps = presetsCache[safeIdx].orEmpty().ifEmpty {
+                presetCache[l.sfPath].orEmpty()
+            }
 
-    fun noteUp(k: Int) {
-        state.pressed.remove(k)
-        if (state.sustain) {
-            state.pendingRelease.add(k)
-        } else {
-            onNoteOff(k)
-        }
-        if (state.recording) {
-            val t = (System.currentTimeMillis() - state.recStart).coerceAtLeast(0L)
-            state.tracks.indices.filter { state.tracks[it].armed && state.tracks[it].sourceType != "VOZ / MIC" }.forEach { i ->
-                state.tracks[i] = state.tracks[i].copy(events = state.tracks[i].events + RecordedEvent(t, false, k, 0f))
-            }
-        }
-    }
-
-    val effectAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val target = pendingEffectTarget
-        pendingEffectTarget = null
-        if (uri != null && target != null) {
-            val (effectId, _, _) = target
-            state.customEffectUris[effectId] = uri.toString()
-            Toast.makeText(ctx, "Áudio selecionado para o efeito!", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val stemPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val name = ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (i >= 0 && c.moveToFirst()) c.getString(i) else null
-            } ?: "faixa"
-            players[pickStemIdx]?.release()
-            runCatching {
-                players[pickStemIdx] = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    setDataSource(ctx, uri)
-                    isLooping = true
-                    prepare()
-                }
-                state.stems[pickStemIdx] = state.stems[pickStemIdx].copy(fileName = name, uriString = uri.toString(), muted = false)
-                playback.syncStems(state.stems, players)
-            }
-        }
-    }
-
-    fun openSfSelectorFor(targetSlot: Int) {
-        sfItems = onListSavedSfs()
-        state.slotIdx = targetSlot
-        state.previewLayerBackup = state.layers[targetSlot]
-        state.selectedSfGroup = null
-        state.insideSfPresets = false
-        if (state.layers[targetSlot].sfPath.isNotBlank() && state.presetsCache[targetSlot] == null) {
-            onLoadLayerSfPath(targetSlot, state.layers[targetSlot].sfPath, state.layers[targetSlot].sfLabel) { r ->
-                if (r.ok) state.presetsCache[targetSlot] = r.presets
-            }
-        }
-        state.dialog = "pick_sf"
-    }
-
-    fun execControl(id: String, ccVal: Int = 127) {
-        if (id.startsWith("slot_") && id.endsWith("_vol")) {
-            val i = id.removePrefix("slot_").removeSuffix("_vol").toIntOrNull()?.minus(1)
-            if (i != null && i in 0 until 12) {
-                val v = ccVal.coerceIn(0, 127) / 127f
-                state.layers[i] = state.layers[i].copy(
-                    volume01 = v,
-                    enabled = if (v > 0.01f) true else state.layers[i].enabled
-                ).also(onLayerChanged)
-            }
-            return
-        }
-        if (id.startsWith("slot_") && id.endsWith("_toggle")) {
-            val i = id.removePrefix("slot_").removeSuffix("_toggle").toIntOrNull()?.minus(1)
-            if (i != null && i in 0 until 12 && ccVal >= 64) {
-                val next = !state.layers[i].enabled
-                state.layers[i] = state.layers[i].copy(enabled = next).also(onLayerChanged)
-                saveAll()
-                if (!next) onAllNotesOff()
-            }
-            return
-        }
-        when (id) {
-            "octave_down" -> if (ccVal >= 64) {
-                state.pressed.clear()
-                state.pendingRelease.clear()
-                onAllNotesOff()
-                state.octave = (state.octave - 1).coerceIn(1, 6)
-                saveAll()
-            }
-            "octave_up" -> if (ccVal >= 64) {
-                state.pressed.clear()
-                state.pendingRelease.clear()
-                onAllNotesOff()
-                state.octave = (state.octave + 1).coerceIn(1, 6)
-                saveAll()
-            }
-            "sustain" -> setSust(ccVal >= 64)
-            "sustain_toggle" -> if (ccVal >= 64) setSust(!state.sustain)
-            "gospel_toggle" -> if (ccVal >= 64) {
-                if (playback.rhythmOn) playback.stopRhythm()
-                else playback.startRhythm(state.rhythm, state.bpm, state.rhythmVol, state.muted)
-            }
-            "mute" -> if (ccVal >= 64) {
-                state.muted = !state.muted
-                onMasterGain(if (state.muted) 0f else state.masterVol)
-                if (state.muted) {
-                    playback.stopRhythm()
-                    onAllNotesOff()
-                }
-            }
-            "panic" -> if (ccVal >= 64) {
-                state.pressed.clear()
-                state.pendingRelease.clear()
-                playback.releaseActivePads()
-                playback.stopDaw()
-                playback.stopRhythm()
-                setSust(false)
-                onAllNotesOff()
-            }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onRegisterAutoAudioSelected { id, label ->
-            state.audioId = id
-            state.latencyMs = onGetLatencyMs()
-            Toast.makeText(ctx, "Áudio: $label", Toast.LENGTH_SHORT).show()
-        }
-        onRegisterMidiDetected {
-            state.disconnectMsg = null
-            if (!state.autoMidi) state.pendingMidi = it
-        }
-        onRegisterMidiDisconnected { state.disconnectMsg = "MIDI desconectado: $it" }
-        onRegisterMidiHandler { code, cc ->
-            when {
-                code.startsWith("NOTE:") -> {
-                    val n = code.removePrefix("NOTE:").toIntOrNull()
-                    if (n != null) {
-                        state.lastMidiSignal = "${noteName(n)} ($cc)"
-                        if (!state.pressed.contains(n)) state.pressed.add(n)
+            AlertDialog(
+                onDismissRequest = {
+                    previewLayerBackup?.let { orig ->
+                        layers[safeIdx] = orig
+                        onLayerChanged(orig)
                     }
-                    if (state.dialog == "midi_learn" && state.learnId != null) {
-                        state.midiMap[state.learnId!!] = code
-                        saveAll()
-                        state.dialog = null
-                        state.learnId = null
-                    } else {
-                        state.midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
-                    }
-                }
-                code.startsWith("NOTE_OFF:") -> {
-                    val n = code.removePrefix("NOTE_OFF:").toIntOrNull()
-                    if (n != null) state.pressed.remove(n)
-                }
-                code == "PANIC" -> {
-                    state.pressed.clear()
-                    state.pendingRelease.clear()
-                }
-                else -> {
-                    state.lastMidiSignal = "$code ($cc)"
-                    if (state.dialog == "midi_learn" && state.learnId != null) {
-                        state.midiMap[state.learnId!!] = code
-                        saveAll()
-                        state.dialog = null
-                        state.learnId = null
-                    } else if (code == "CC:64" && state.midiMap["sustain"] == null) setSust(cc >= 64)
-                    else state.midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
-                }
-            }
-        }
-        onDispose {
-            onRegisterAutoAudioSelected(null)
-            onRegisterMidiDetected(null)
-            onRegisterMidiDisconnected(null)
-            onRegisterMidiHandler(null)
-            playback.releaseAll(players)
-            onAllNotesOff()
-        }
-    }
-
-    val sfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val target = state.slotIdx
-            onPickSoundFontForLayer(target, uri) { res ->
-                if (res.ok) {
-                    sfItems = onListSavedSfs()
-                    state.presetsCache[target] = res.presets
-                    state.layers[target] = state.layers[target].copy(
-                        sfPath = res.path,
-                        sfLabel = res.label,
-                        presetIndex = 0,
-                        presetName = res.presets.firstOrNull() ?: "Timbre 1",
-                        enabled = true
-                    ).also(onLayerChanged)
-                    state.selectedSfGroup = res.label
-                    state.insideSfPresets = true
-                    state.dialog = "pick_sf"
-                }
-            }
-        } else {
-            state.dialog = "pick_sf"
-        }
-    }
-
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Color(0xFFFFB300),
-            background = Color(0xFF090C10),
-            surface = Color(0xFF131821)
-        )
-    ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(Color(0xFF090C10))
-                .padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            TmTopBar(
-                currentTab = state.tab,
-                onSelectTab = { i -> if (i == 7) openSettings(state.configSection) else state.tab = i },
-                onSave = {
-                    saveAll()
-                    Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show()
+                    onClearPreviewBackup()
+                    onSelectSfGroup(null)
+                    onSetInsideSfPresets(false)
+                    onCloseDialog()
                 },
-                onPanic = { execControl("panic") }
-            )
-
-            val pendingUpdate = remoteUpdate
-            if (pendingUpdate != null && pendingUpdate.versionCode > localVersionCode && !updateDismissed) {
-                TmUpdateBanner(
-                    update = pendingUpdate,
-                    onUpdateClick = ::openUpdateUrl,
-                    onDismiss = { updateDismissed = true }
-                )
-            }
-
-            state.disconnectMsg?.let { msg ->
-                TmDisconnectBanner(
-                    message = msg,
-                    onDismiss = { state.disconnectMsg = null }
-                )
-            }
-
-            when (state.tab) {
-                7 -> {
-                    ConfigTab(
-                        configSection = state.configSection,
-                        onOpenSection = ::openSettings,
-                        activeProf = state.activeProf,
-                        lastMidiSignal = state.lastMidiSignal,
-                        autoMidi = state.autoMidi,
-                        onToggleAutoMidi = { enabled ->
-                            state.autoMidi = enabled
-                            onSelectAudioDevice(state.audioId, state.bufferBursts, state.autoMidi, state.concurrent)
-                        },
-                        profileNames = state.profiles.keys.sorted(),
-                        onSwitchProfile = { name ->
-                            switchProfile(name, false)
-                            saveAll()
-                        },
-                        newName = state.newName,
-                        onNewNameChange = { state.newName = it },
-                        onCreateProfile = { name ->
-                            switchProfile(name, true)
-                            state.newName = ""
-                            saveAll()
-                        },
-                        midiDevices = midiDevices,
-                        activeMidiIds = activeMidiIds,
-                        onToggleMidiDevice = onToggleMidiDevice,
-                        onRefreshMidi = { onRefreshMidi() },
-                        onOpenBackup = {
-                            state.backupText = onExportBackupJson(
-                                state.profiles.mapValues { it.value.toMap() },
-                                state.activeProf,
-                                state.scenes.toMap(),
-                                activeScene
-                            )
-                            state.dialog = "backup"
-                        },
-                        activeScene = activeScene,
-                        orient = state.orient,
-                        onSelectOrientation = { mode ->
-                            state.orient = mode
-                            onSelectOrientationMode(mode)
-                        },
-                        onSaveScene = { name ->
-                            state.scenes[name] = state.layers.toList()
-                            activeScene = name
-                            state.newName = ""
-                            saveAll()
-                        },
-                        sceneNames = state.scenes.keys.toList().sorted(),
-                        onApplySceneAndReturn = { s ->
-                            applyScene(s)
-                            state.tab = 0
-                        },
-                        chords = state.chords,
-                        onChordsChange = { state.chords = it },
-                        onSaveChords = {
-                            onSaveChords(state.chords)
-                            Toast.makeText(ctx, "Cifras salvas!", Toast.LENGTH_SHORT).show()
-                        },
-                        ytQuery = state.ytQuery,
-                        onYtQueryChange = { state.ytQuery = it },
-                        onSearchWeb = { query ->
-                            state.webQuery = query
-                            state.searchUrl = "https://www.google.com/search?q=${Uri.encode(query.ifBlank { "cifra teclado" })}"
-                            state.studyTab = 2
-                            state.tab = 2
-                        },
-                        onSearchYouTube = { query ->
-                            state.ytUrl = "https://m.youtube.com/results?search_query=${Uri.encode(query.ifBlank { "tutorial teclado" })}"
-                            state.studyTab = 0
-                            state.tab = 2
-                        },
-                        latencyMs = state.latencyMs,
-                        bufferBursts = state.bufferBursts,
-                        onSelectBufferBursts = { bursts ->
-                            state.bufferBursts = bursts
-                            onSelectAudioDevice(state.audioId, bursts, state.autoMidi, state.concurrent)
-                            state.latencyMs = onGetLatencyMs()
-                        },
-                        masterVol = state.masterVol,
-                        muted = state.muted,
-                        onMasterVolChange = { v ->
-                            state.masterVol = v
-                            state.muted = v <= 0.01f
-                            onMasterGain(if (state.muted) 0f else state.masterVol)
-                        },
-                        onMasterVolDone = ::saveAll,
-                        concurrent = state.concurrent,
-                        onToggleConcurrent = { conc ->
-                            state.concurrent = conc
-                            onSelectAudioDevice(state.audioId, state.bufferBursts, state.autoMidi, state.concurrent)
-                        },
-                        audioDevices = audioDevices,
-                        audioId = state.audioId,
-                        onSelectAudioId = { id ->
-                            state.audioId = id
-                            onSelectAudioDevice(id, state.bufferBursts, state.autoMidi, state.concurrent)
-                            state.latencyMs = onGetLatencyMs()
-                        },
-                        onRefreshAudio = {
-                            onRefreshAudioDevices()
-                            state.latencyMs = onGetLatencyMs()
-                        },
-                        remoteUpdate = remoteUpdate,
-                        localVersionCode = localVersionCode,
-                        onOpenUpdateUrl = ::openUpdateUrl,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                3 -> {
-                    PianoTab(
-                        layers = state.layers,
-                        visibleFaders = state.visibleFaders,
-                        octave = state.octave,
-                        sustain = state.sustain,
-                        rhythm = state.rhythm,
-                        rhythmOn = playback.rhythmOn,
-                        bpm = state.bpm,
-                        pressedNotes = state.pressed,
-                        onSelectRhythm = { r ->
-                            state.rhythm = r
-                            state.bpm = r.defaultBpm
-                            if (playback.rhythmOn) playback.startRhythm(state.rhythm, state.bpm, state.rhythmVol, state.muted)
-                        },
-                        onToggleRhythm = {
-                            if (playback.rhythmOn) playback.stopRhythm()
-                            else playback.startRhythm(state.rhythm, state.bpm, state.rhythmVol, state.muted)
-                        },
-                        onExecControl = { execControl(it) },
-                        onToggleLayerEnabled = { idx ->
-                            val next = !state.layers[idx].enabled
-                            state.layers[idx] = state.layers[idx].copy(enabled = next).also(onLayerChanged)
-                            saveAll()
-                            if (!next) onAllNotesOff()
-                        },
-                        onOpenSfSelector = ::openSfSelectorFor,
-                        onPressNote = ::noteDown,
-                        onReleaseNote = ::noteUp,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                6 -> {
-                    PadsTab(
-                        padLayer = state.layers[state.padSlotIndex],
-                        padVolume01 = state.padVolume01,
-                        sustain = state.sustain,
-                        activePadKey = playback.activePadKey,
-                        onOpenPadSfSelector = { openSfSelectorFor(state.padSlotIndex) },
-                        onToggleHold = { setSust(!state.sustain) },
-                        onStopPads = playback::releaseActivePads,
-                        onPadVolumeChange = { v ->
-                            state.padVolume01 = v
-                            state.layers[state.padSlotIndex] = state.layers[state.padSlotIndex].copy(volume01 = v, enabled = true).also(onLayerChanged)
-                        },
-                        onTriggerChromaticNote = { notes, lbl, vel ->
-                            playback.triggerChromaticNotes(notes, lbl, vel)
-                        },
-                        onReleaseChromaticNote = playback::releaseActivePads,
-                        onTriggerDrumEffect = { fx, vol ->
-                            playback.triggerDrumEffectPad(fx, vol, state.customEffectUris)
-                        },
-                        onRequestPickEffectAudio = { effectId, isNew, suggestedTitle ->
-                            pendingEffectTarget = Triple(effectId, isNew, suggestedTitle)
-                            effectAudioPicker.launch(arrayOf("audio/*"))
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                1 -> {
-                    DawTab(
-                        tracks = state.tracks,
-                        savedTakes = state.savedTakes,
-                        projectTitle = state.projectTitle,
-                        onProjectTitleChange = { state.projectTitle = it },
-                        recording = state.recording,
-                        playingDaw = playback.playingDaw,
-                        onToggleRecord = {
-                            if (!state.recording) {
-                                playback.stopDaw()
-                                state.recStart = System.currentTimeMillis()
-                                state.recording = true
-                                if (state.tracks.any { it.armed && it.sourceType == "VOZ / MIC" }) {
-                                    onStartMicCapture()
-                                }
-                            } else {
-                                state.recording = false
-                                val capturedPcm = onStopMicCapture()
-                                if (capturedPcm.isNotEmpty()) {
-                                    state.tracks.indices.filter { state.tracks[it].armed && state.tracks[it].sourceType == "VOZ / MIC" }.forEach { i ->
-                                        state.tracks[i] = state.tracks[i].copy(pcmBytes = capturedPcm)
-                                    }
-                                }
-                                onAllNotesOff()
-                            }
-                        },
-                        onTogglePlay = {
-                            if (playback.playingDaw) playback.stopDaw() else {
-                                state.recording = false
-                                playback.startDaw(state.tracks)
-                            }
-                        },
-                        onStopAll = {
-                            playback.stopDaw()
-                            if (state.recording) {
-                                state.recording = false
-                                val capturedPcm = onStopMicCapture()
-                                if (capturedPcm.isNotEmpty()) {
-                                    state.tracks.indices.filter { state.tracks[it].armed && state.tracks[it].sourceType == "VOZ / MIC" }.forEach { i ->
-                                        state.tracks[i] = state.tracks[i].copy(pcmBytes = capturedPcm)
-                                    }
-                                }
-                            }
-                        },
-                        onSaveExportWav = {
-                            val titleClean = state.projectTitle.trim().ifBlank { "Musica_${state.savedTakes.size + 1}" }
-                            onExportWav(titleClean, state.tracks.toList()) { exportedLocation ->
-                                val allEvents = state.tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.flatMap { it.events }
-                                state.savedTakes.add(0, SavedDawTake(titleClean, exportedLocation ?: "", allEvents))
-                                Toast.makeText(
-                                    ctx,
-                                    if (exportedLocation != null) "WAV salvo em: $exportedLocation" else "Gravação salva na sessão: $titleClean",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        },
-                        onToggleTrackSource = { idx ->
-                            val tr = state.tracks[idx]
-                            val nextType = if (tr.sourceType == "MIDI / TECLADO") "VOZ / MIC" else "MIDI / TECLADO"
-                            state.tracks[idx] = tr.copy(sourceType = nextType)
-                        },
-                        onToggleTrackArmed = { idx ->
-                            state.tracks[idx] = state.tracks[idx].copy(armed = !state.tracks[idx].armed)
-                        },
-                        onToggleTrackMuted = { idx ->
-                            state.tracks[idx] = state.tracks[idx].copy(muted = !state.tracks[idx].muted)
-                        },
-                        onPlayTake = { take -> playback.playTake(take.events) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                2 -> {
-                    StudyAiTab(
-                        studyTab = state.studyTab,
-                        onSelectStudyTab = { state.studyTab = it },
-                        webZoom = state.webZoom,
-                        onWebZoomChange = { state.webZoom = it },
-                        desktopMode = state.desktopMode,
-                        onToggleDesktopMode = { state.desktopMode = !state.desktopMode },
-                        ytUrl = state.ytUrl,
-                        webUrl = state.webUrl,
-                        onWebUrlChange = { state.webUrl = it },
-                        searchUrl = state.searchUrl,
-                        apiKey = state.apiKey,
-                        onApiKeyChange = {
-                            state.apiKey = it
-                            onSaveGeminiApiKey(it)
-                        },
-                        onPasteClipboard = onPasteClipboard,
-                        aiMsgs = state.aiMsgs,
-                        aiLoading = state.aiLoading,
-                        aiInput = state.aiInput,
-                        onAiInputChange = { state.aiInput = it },
-                        onSendAiMessage = { q ->
-                            state.aiInput = ""
-                            state.aiMsgs.add(AiChatMessage("user", q))
-                            state.aiLoading = true
-                            scope.launch {
-                                state.aiMsgs.add(AiChatMessage("assistant", askGemini(state.apiKey, q, state.chords)))
-                                state.aiLoading = false
-                            }
-                        },
-                        playingStems = state.playingStems,
-                        onTogglePlayStems = {
-                            if (state.playingStems) {
-                                state.playingStems = false
-                                players.values.forEach {
-                                    runCatching {
-                                        it.pause()
-                                        it.seekTo(0)
-                                    }
-                                }
-                            } else {
-                                playback.syncStems(state.stems, players)
-                                state.playingStems = players.values.any { runCatching { it.start() }.isSuccess }
-                            }
-                        },
-                        stems = state.stems,
-                        onPickStemAudio = { idx ->
-                            pickStemIdx = idx
-                            stemPicker.launch(arrayOf("audio/*"))
-                        },
-                        onStemVolumeChange = { idx, v ->
-                            state.stems[idx] = state.stems[idx].copy(volume01 = v)
-                            playback.syncStems(state.stems, players)
-                        },
-                        onToggleStemMute = { idx ->
-                            state.stems[idx] = state.stems[idx].copy(muted = !state.stems[idx].muted)
-                            playback.syncStems(state.stems, players)
-                        },
-                        onToggleStemSolo = { idx ->
-                            state.stems[idx] = state.stems[idx].copy(solo = !state.stems[idx].solo)
-                            playback.syncStems(state.stems, players)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                else -> {
-                    FadersTab(
-                        layers = state.layers,
-                        visibleFaders = state.visibleFaders,
-                        onUpdateVisibleFaders = { state.visibleFaders = it },
-                        sceneNames = state.scenes.keys.toList(),
-                        activeScene = activeScene,
-                        onApplyScene = ::applyScene,
-                        masterVol = state.masterVol,
-                        muted = state.muted,
-                        onMasterVolChange = { v ->
-                            state.masterVol = v
-                            state.muted = v <= 0.01f
-                            onMasterGain(if (state.muted) 0f else state.masterVol)
-                        },
-                        onMasterVolDone = ::saveAll,
-                        onToggleMute = {
-                            state.muted = !state.muted
-                            onMasterGain(if (state.muted) 0f else state.masterVol)
-                            if (state.muted) {
-                                playback.stopRhythm()
-                                onAllNotesOff()
-                            }
-                        },
-                        midiMap = state.midiMap,
-                        pressedNotes = state.pressed,
-                        onExecControl = { execControl(it) },
-                        onOpenSlotConfig = { idx ->
-                            state.slotIdx = idx
-                            state.dialog = "slot_config"
-                        },
-                        onOpenSfSelector = ::openSfSelectorFor,
-                        onStartMidiLearn = { id, lbl ->
-                            state.learnId = id
-                            state.learnLabel = lbl
-                            state.dialog = "midi_learn"
-                        },
-                        onLayerChanged = onLayerChanged,
-                        onSaveAll = ::saveAll,
-                        onPressNote = ::noteDown,
-                        onReleaseNote = ::noteUp,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        state.pendingMidi?.let { d ->
-            TmPendingMidiDialog(
-                device = d,
-                onDismiss = { state.pendingMidi = null },
-                onConnect = { dev ->
-                    state.disconnectMsg = null
-                    onToggleMidiDevice(dev, true)
-                    switchProfile(dev.name, false)
-                    saveAll()
-                    state.pendingMidi = null
-                },
-                onIgnore = { dev ->
-                    onToggleMidiDevice(dev, false)
-                    state.pendingMidi = null
-                }
-            )
-        }
-
-        TmAppDialogs(
-            ctx = ctx,
-            dialog = state.dialog,
-            slotIdx = state.slotIdx,
-            layers = state.layers,
-            visibleFaders = state.visibleFaders,
-            onUpdateVisibleFaders = { state.visibleFaders = it },
-            sfItems = sfItems,
-            savedSfList = sfItems,
-            presetsCache = state.presetsCache,
-            presetCache = state.presetsCache.mapKeys { it.key.toString() }.toMap(),
-            previewLayerBackup = state.previewLayerBackup,
-            onClearPreviewBackup = { state.previewLayerBackup = null },
-            selectedSfGroup = state.selectedSfGroup,
-            onSelectSfGroup = { state.selectedSfGroup = it },
-            insideSfPresets = state.insideSfPresets,
-            onSetInsideSfPresets = { state.insideSfPresets = it },
-            onLaunchSfPicker = { sfPicker.launch(arrayOf("*/*")) },
-            onLoadLayerSfPath = onLoadLayerSfPath,
-            onLayerChanged = onLayerChanged,
-            onSaveAll = ::saveAll,
-            masterMeter01 = if (state.muted) 0f else state.masterVol,
-            onChangeMasterVol = { v ->
-                state.masterVol = v
-                state.muted = v <= 0.01f
-                onMasterGain(if (state.muted) 0f else state.masterVol)
-            },
-            onSaveMasterVol = ::saveAll,
-            panicAllNotes = { execControl("panic") },
-            scenes = state.scenes.toMap(),
-            onSaveScene = { name ->
-                state.scenes[name] = state.layers.toList()
-                activeScene = name
-                saveAll()
-            },
-            profiles = state.profiles.mapValues { it.value.toMap() },
-            activeProfile = state.activeProf,
-            onSelectProfile = { name ->
-                switchProfile(name, false)
-                saveAll()
-            },
-            onCreateProfile = { name ->
-                switchProfile(name, true)
-                saveAll()
-            },
-            learnId = state.learnId,
-            learnLabel = state.learnLabel,
-            lastMidiSignal = state.lastMidiSignal,
-            midiMap = state.midiMap,
-            ccInput = state.ccInput,
-            onCcInputChange = { state.ccInput = it },
-            onClearLearn = { state.learnId = null },
-            backupText = state.backupText,
-            onBackupTextChange = { state.backupText = it },
-            onCopyClipboard = onCopyClipboard,
-            onPasteClipboard = onPasteClipboard,
-            onImportBackupJson = onImportBackupJson,
-            onSwitchProfile = { name, copy -> switchProfile(name, copy) },
-            onReplaceProfiles = { newProfs ->
-                state.profiles.clear()
-                newProfs.forEach { (k, v) -> state.profiles[k] = v.toMutableMap() }
-            },
-            onReplaceScenes = { newScenes ->
-                state.scenes.clear()
-                state.scenes.putAll(newScenes)
-            },
-            onApplyScene = ::applyScene,
-            onPickSfForLayer = { target ->
-                state.slotIdx = target
-                sfPicker.launch(arrayOf("*/*"))
-            },
-            onSelectSfItemForLayer = { idx, item ->
-                val lbl = "${item.category}/${item.name}"
-                onLoadLayerSfPath(idx, item.path, lbl) { r ->
-                    if (r.ok) {
-                        state.presetsCache[idx] = r.presets
-                        val updated = state.layers[idx].copy(
-                            sfPath = r.path,
-                            sfLabel = r.label,
-                            presetIndex = 0,
-                            presetName = r.presets.firstOrNull() ?: item.name.substringBeforeLast("."),
-                            enabled = true
+                containerColor = Color(0xFF10141C),
+                title = {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (activeSfLabel != null) "Slot ${safeIdx + 1} · $activeSfLabel"
+                            else "Slot ${safeIdx + 1} · Timbres",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFFFFCA28),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        state.layers[idx] = updated
-                        onLayerChanged(updated)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (activeSfLabel != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onSetInsideSfPresets(false)
+                                        onSelectSfGroup(null)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) { Text("Voltar", fontSize = 10.sp) }
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    onSetInsideSfPresets(false)
+                                    onCloseDialog()
+                                    onPickSfForLayer(safeIdx)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) { Text("+ .sf2", fontSize = 10.sp) }
+                        }
+                    }
+                },
+                text = {
+                    LazyColumn(
+                        Modifier.heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (activeSfLabel != null) {
+                            itemsIndexed(ps) { pi, pn ->
+                                val selectedPreset = l.presetIndex == pi
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selectedPreset) Color(0xFF243146) else Color(0xFF161C27))
+                                        .border(
+                                            1.dp,
+                                            if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042),
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { onSelectPresetForLayer(safeIdx, pi, pn) }
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "${pi + 1}. $pn",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Normal,
+                                        color = Color(0xFFF8FAFC),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (selectedPreset) {
+                                        Text(
+                                            "ATIVO",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFFFFCA28)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(effectiveSfList) { item ->
+                                val lbl = "${item.category}/${item.name}"
+                                val isSingleDirect = item.category.equals("timbres", ignoreCase = true) ||
+                                    item.category.equals("avulsos", ignoreCase = true) ||
+                                    item.category.equals("diretos", ignoreCase = true) ||
+                                    item.name.endsWith(".tmsf", ignoreCase = true) ||
+                                    item.name.endsWith(".inst", ignoreCase = true)
+                                val isSelectedNow = l.sfPath == item.path && l.enabled
+
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelectedNow) Color(0xFF243146) else Color(0xFF161C27))
+                                        .border(
+                                            1.dp,
+                                            if (isSelectedNow) Color(0xFFFFB300) else Color(0xFF263042),
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            if (!isSingleDirect) {
+                                                onSelectSfGroup(lbl)
+                                                onSetInsideSfPresets(true)
+                                            }
+                                            onSelectSfItemForLayer(safeIdx, item)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        if (isSingleDirect) item.name.substringBeforeLast(".") else "[${item.category}] ${item.name}",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelectedNow) FontWeight.Bold else FontWeight.Normal,
+                                        color = Color(0xFFF8FAFC),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isSingleDirect) {
+                                        Text(
+                                            if (isSelectedNow) "SELECIONADO" else "USAR",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF4CAF50)
+                                        )
+                                    } else {
+                                        Text(
+                                            "ABRIR >",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFFFCA28)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        onSaveAll()
+                        onClearPreviewBackup()
+                        onSelectSfGroup(null)
+                        onSetInsideSfPresets(false)
+                        onCloseDialog()
+                        Toast.makeText(ctx, "Timbre confirmado!", Toast.LENGTH_SHORT).show()
+                    }) { Text("Concluir") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        previewLayerBackup?.let { orig ->
+                            layers[safeIdx] = orig
+                            onLayerChanged(orig)
+                        }
+                        onClearPreviewBackup()
+                        onSelectSfGroup(null)
+                        onSetInsideSfPresets(false)
+                        onCloseDialog()
+                    }) { Text("Cancelar") }
+                }
+            )
+        }
+
+        "slot_config" -> {
+            if (layers.isEmpty()) return
+            val l = layers[safeIdx]
+            AlertDialog(
+                onDismissRequest = onCloseDialog,
+                containerColor = Color(0xFF10141C),
+                title = { Text("Fader ${safeIdx + 1}", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Volume: ${(l.volume01 * 100).toInt()}%")
+                        Slider(
+                            value = l.volume01,
+                            onValueChange = { onChangeLayerVol(safeIdx, it) },
+                            onValueChangeFinished = onSaveLayerVol
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = { onToggleLayer(safeIdx, !l.enabled) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(if (l.enabled) "Desativar" else "Ativar", fontSize = 11.sp) }
+
+                            OutlinedButton(
+                                onClick = { onUpdateLayerOctave(safeIdx, ((l.octaveOffset + 1).coerceIn(-2, 2))) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Oit (${l.octaveOffset})", fontSize = 11.sp) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    onUpdateLayerRange(safeIdx, 0, 127)
+                                    val maxSlot = layers.size.coerceAtMost(11)
+                                    if (maxSlot > 0) {
+                                        val target = (0 until maxSlot).firstOrNull { it != safeIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
+                                            ?: ((safeIdx + 1) % maxSlot)
+                                        layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
+                                        if (target >= visibleFaders) onUpdateVisibleFaders((target + 1).coerceAtMost(maxSlot))
+                                    }
+                                    onSaveAll()
+                                    onCloseDialog()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Duplicar", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    layers[safeIdx] = LayerUiState(safeIdx, enabled = false, presetIndex = -1).also(onLayerChanged)
+                                    if (visibleFaders > 4 && safeIdx == visibleFaders - 1) onUpdateVisibleFaders(visibleFaders - 1)
+                                    onSaveAll()
+                                    onCloseDialog()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Limpar", fontSize = 11.sp) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = onCloseDialog) { Text("OK") } }
+            )
+        }
+
+        "midi_learn" -> learnId?.let { id ->
+            AlertDialog(
+                onDismissRequest = {
+                    onCloseDialog()
+                    onClearLearn()
+                },
+                containerColor = Color(0xFF10141C),
+                title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) },
+                text = {
+                    KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
+                        Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                        OutlinedTextField(ccInput, { onCcInputChange(it.filter(Char::isDigit)) }, singleLine = true, label = { Text("CC (0-127)") })
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        ccInput.toIntOrNull()?.coerceIn(0, 127)?.let {
+                            midiMap[id] = "CC:$it"
+                            onSaveAll()
+                        }
+                        onCloseDialog()
+                        onClearLearn()
+                    }) { Text("Salvar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        onCloseDialog()
+                        onClearLearn()
+                    }) { Text("Cancelar") }
+                }
+            )
+        }
+
+        "backup" -> AlertDialog(
+            onDismissRequest = onCloseDialog,
+            containerColor = Color(0xFF10141C),
+            title = { Text("Backup JSON", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        backupText,
+                        onBackupTextChange,
+                        Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(onClick = { onCopyClipboard("TM Backup", backupText) }, Modifier.weight(1f)) { Text("Copiar", fontSize = 11.sp) }
+                        FilledTonalButton(onClick = { onPasteClipboard().takeIf { p -> p.isNotBlank() }?.let(onBackupTextChange) }, Modifier.weight(1f)) { Text("Colar", fontSize = 11.sp) }
+                        Button(onClick = {
+                            onImportBackupJson(backupText)?.let { b ->
+                                if (b.profiles.isNotEmpty()) {
+                                    onReplaceProfiles(b.profiles)
+                                    onSwitchProfile(b.activeProfile.ifBlank { b.profiles.keys.first() }, false)
+                                }
+                                if (b.scenes.isNotEmpty()) {
+                                    onReplaceScenes(b.scenes)
+                                    onApplyScene(b.activeScene.ifBlank { b.scenes.keys.first() })
+                                }
+                                onSaveAll()
+                                onCloseDialog()
+                            }
+                        }, Modifier.weight(1f)) { Text("Restaurar", fontSize = 11.sp) }
                     }
                 }
             },
-            onSelectPresetForLayer = { idx, pi, pn ->
-                val updated = state.layers[idx].copy(presetIndex = pi, presetName = pn, enabled = true)
-                state.layers[idx] = updated
-                onLayerChanged(updated)
-            },
-            onToggleLayer = { idx, enabled ->
-                val updated = state.layers[idx].copy(enabled = enabled)
-                state.layers[idx] = updated
-                onLayerChanged(updated)
-                saveAll()
-                if (!enabled) onAllNotesOff()
-            },
-            onUpdateLayerRange = { idx, minK, maxK ->
-                val updated = state.layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true)
-                state.layers[idx] = updated
-                onLayerChanged(updated)
-                saveAll()
-            },
-            onUpdateLayerOctave = { idx, octOffset ->
-                val updated = state.layers[idx].copy(octaveOffset = octOffset, enabled = true)
-                state.layers[idx] = updated
-                onLayerChanged(updated)
-                saveAll()
-            },
-            onChangeLayerVol = { idx, vol ->
-                val updated = state.layers[idx].copy(volume01 = vol, enabled = true)
-                state.layers[idx] = updated
-                onLayerChanged(updated)
-            },
-            onSaveLayerVol = ::saveAll,
-            onCloseDialog = { state.dialog = null }
+            confirmButton = { TextButton(onClick = onCloseDialog) { Text("Fechar") } }
         )
     }
 }
