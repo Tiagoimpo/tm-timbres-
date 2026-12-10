@@ -1744,22 +1744,6 @@ fun TmTimbresApp(
                 scenes.putAll(newScenes)
             },
             onApplyScene = ::applyScene,
-            onToggleLayer = { idx, enabled ->
-                layers[idx] = layers[idx].copy(enabled = enabled).also(onLayerChanged)
-                saveAll()
-            },
-            onUpdateLayerRange = { idx, minK, maxK ->
-                layers[idx] = layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true).also(onLayerChanged)
-                saveAll()
-            },
-            onUpdateLayerOctave = { idx, octOffset ->
-                layers[idx] = layers[idx].copy(octaveOffset = octOffset, enabled = true).also(onLayerChanged)
-                saveAll()
-            },
-            onChangeLayerVol = { idx, vol ->
-                layers[idx] = layers[idx].copy(volume01 = vol, enabled = true).also(onLayerChanged)
-            },
-            onSaveLayerVol = ::saveAll,
             onCloseDialog = { dialog = null }
         )
     }
