@@ -113,15 +113,21 @@ fun TmTimbresApp(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val localVersionCode = remember(ctx) { currentVersionCode(ctx) }
+    val localVersionCode = remember(ctx) { runCatching { currentVersionCode(ctx) }.getOrDefault(0) }
     var remoteUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var updateDismissed by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        val info = checkRemoteUpdate()
-        if (info != null && info.versionCode > localVersionCode) {
-            remoteUpdate = info
+        runCatching {
+            val info = checkRemoteUpdate()
+            if (info != null && info.versionCode > localVersionCode) {
+                remoteUpdate = info
+            }
         }
+    }
+
+    val safeInitialLayers = remember(initialLayers) {
+        List(12) { idx -> initialLayers.getOrNull(idx) ?: LayerUiState(index = idx) }
     }
 
     val state = remember {
@@ -129,20 +135,23 @@ fun TmTimbresApp(
             initialChordsText = initialChordsText,
             initialMasterVolume = initialMasterVolume,
             initialOctave = initialOctave,
-            initialLayers = initialLayers,
+            initialLayers = safeInitialLayers,
             initialActiveProfileName = initialActiveProfileName,
             initialSelectedAudioId = initialSelectedAudioId,
             initialOrientationMode = initialOrientationMode
         ).apply {
+            while (layers.size < 12) {
+                layers.add(LayerUiState(index = layers.size))
+            }
             bufferBursts = initialBufferBursts.coerceIn(1, 6)
             autoMidi = initialAutoConnectMidi
             concurrent = initialConcurrentAudio
-            latencyMs = onGetLatencyMs()
+            latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
             apiKey = initialGeminiApiKey
             initialMidiProfiles.forEach { (k, v) -> profiles[k] = v.toMutableMap() }
             midiMap.putAll(profiles[initialActiveProfileName] ?: initialMidiMap)
             scenes.putAll(initialScenes)
-            if (scenes.isEmpty()) scenes["Cena Padrão"] = initialLayers.take(12)
+            if (scenes.isEmpty()) scenes["Cena Padrão"] = layers.toList()
         }
     }
 
@@ -150,7 +159,7 @@ fun TmTimbresApp(
     var pendingEffectTarget by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
     val players = remember { mutableMapOf<Int, MediaPlayer>() }
     var pickStemIdx by remember { mutableIntStateOf(0) }
-    var sfItems by remember { mutableStateOf(onListSavedSfs()) }
+    var sfItems by remember { mutableStateOf(runCatching { onListSavedSfs() }.getOrDefault(emptyList())) }
 
     val playback = remember(ctx) {
         TmPlaybackController(
@@ -186,10 +195,10 @@ fun TmTimbresApp(
 
     fun openSettings(section: String = "audio") {
         if (section == "audio") {
-            onRefreshAudioDevices()
-            state.latencyMs = onGetLatencyMs()
+            runCatching { onRefreshAudioDevices() }
+            state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
         } else if (section == "midi") {
-            onRefreshMidi()
+            runCatching { onRefreshMidi() }
         }
         state.configSection = section
         state.tab = 7
@@ -210,7 +219,7 @@ fun TmTimbresApp(
         val l = state.scenes[name] ?: return
         activeScene = name
         state.layers.clear()
-        state.layers.addAll(l.take(12))
+        state.layers.addAll(List(12) { idx -> l.getOrNull(idx) ?: LayerUiState(index = idx) })
         state.pressed.clear()
         state.pendingRelease.clear()
         onAllNotesOff()
@@ -292,14 +301,16 @@ fun TmTimbresApp(
     }
 
     fun openSfSelectorFor(targetSlot: Int) {
-        sfItems = onListSavedSfs()
-        state.slotIdx = targetSlot
-        state.previewLayerBackup = state.layers[targetSlot]
+        val safeSlot = targetSlot.coerceIn(0, state.layers.lastIndex)
+        sfItems = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
+        state.slotIdx = safeSlot
+        state.previewLayerBackup = state.layers[safeSlot]
         state.selectedSfGroup = null
         state.insideSfPresets = false
-        if (state.layers[targetSlot].sfPath.isNotBlank() && state.presetsCache[targetSlot] == null) {
-            onLoadLayerSfPath(targetSlot, state.layers[targetSlot].sfPath, state.layers[targetSlot].sfLabel) { r ->
-                if (r.ok) state.presetsCache[targetSlot] = r.presets
+        val layer = state.layers[safeSlot]
+        if (layer.sfPath.isNotBlank() && state.presetsCache[safeSlot] == null) {
+            onLoadLayerSfPath(safeSlot, layer.sfPath, layer.sfLabel) { r ->
+                if (r.ok) state.presetsCache[safeSlot] = r.presets
             }
         }
         state.dialog = "pick_sf"
@@ -308,7 +319,7 @@ fun TmTimbresApp(
     fun execControl(id: String, ccVal: Int = 127) {
         if (id.startsWith("slot_") && id.endsWith("_vol")) {
             val i = id.removePrefix("slot_").removeSuffix("_vol").toIntOrNull()?.minus(1)
-            if (i != null && i in 0 until 12) {
+            if (i != null && i in state.layers.indices) {
                 val v = ccVal.coerceIn(0, 127) / 127f
                 state.layers[i] = state.layers[i].copy(
                     volume01 = v,
@@ -319,7 +330,7 @@ fun TmTimbresApp(
         }
         if (id.startsWith("slot_") && id.endsWith("_toggle")) {
             val i = id.removePrefix("slot_").removeSuffix("_toggle").toIntOrNull()?.minus(1)
-            if (i != null && i in 0 until 12 && ccVal >= 64) {
+            if (i != null && i in state.layers.indices && ccVal >= 64) {
                 val next = !state.layers[i].enabled
                 state.layers[i] = state.layers[i].copy(enabled = next).also(onLayerChanged)
                 saveAll()
@@ -371,7 +382,7 @@ fun TmTimbresApp(
     DisposableEffect(Unit) {
         onRegisterAutoAudioSelected { id, label ->
             state.audioId = id
-            state.latencyMs = onGetLatencyMs()
+            state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
             Toast.makeText(ctx, "Áudio: $label", Toast.LENGTH_SHORT).show()
         }
         onRegisterMidiDetected {
@@ -428,10 +439,10 @@ fun TmTimbresApp(
 
     val sfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val target = state.slotIdx
+            val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
             onPickSoundFontForLayer(target, uri) { res ->
-                if (res.ok) {
-                    sfItems = onListSavedSfs()
+                if (res.ok && target in state.layers.indices) {
+                    sfItems = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
                     state.presetsCache[target] = res.presets
                     state.layers[target] = state.layers[target].copy(
                         sfPath = res.path,
@@ -568,7 +579,7 @@ fun TmTimbresApp(
                         onSelectBufferBursts = { bursts ->
                             state.bufferBursts = bursts
                             onSelectAudioDevice(state.audioId, bursts, state.autoMidi, state.concurrent)
-                            state.latencyMs = onGetLatencyMs()
+                            state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
                         },
                         masterVol = state.masterVol,
                         muted = state.muted,
@@ -588,11 +599,11 @@ fun TmTimbresApp(
                         onSelectAudioId = { id ->
                             state.audioId = id
                             onSelectAudioDevice(id, state.bufferBursts, state.autoMidi, state.concurrent)
-                            state.latencyMs = onGetLatencyMs()
+                            state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
                         },
                         onRefreshAudio = {
                             onRefreshAudioDevices()
-                            state.latencyMs = onGetLatencyMs()
+                            state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
                         },
                         remoteUpdate = remoteUpdate,
                         localVersionCode = localVersionCode,
@@ -622,10 +633,12 @@ fun TmTimbresApp(
                         },
                         onExecControl = { execControl(it) },
                         onToggleLayerEnabled = { idx ->
-                            val next = !state.layers[idx].enabled
-                            state.layers[idx] = state.layers[idx].copy(enabled = next).also(onLayerChanged)
-                            saveAll()
-                            if (!next) onAllNotesOff()
+                            if (idx in state.layers.indices) {
+                                val next = !state.layers[idx].enabled
+                                state.layers[idx] = state.layers[idx].copy(enabled = next).also(onLayerChanged)
+                                saveAll()
+                                if (!next) onAllNotesOff()
+                            }
                         },
                         onOpenSfSelector = ::openSfSelectorFor,
                         onPressNote = ::noteDown,
@@ -635,17 +648,18 @@ fun TmTimbresApp(
                 }
 
                 6 -> {
+                    val safePadIdx = state.padSlotIndex.coerceIn(0, state.layers.lastIndex)
                     PadsTab(
-                        padLayer = state.layers[state.padSlotIndex],
+                        padLayer = state.layers[safePadIdx],
                         padVolume01 = state.padVolume01,
                         sustain = state.sustain,
                         activePadKey = playback.activePadKey,
-                        onOpenPadSfSelector = { openSfSelectorFor(state.padSlotIndex) },
+                        onOpenPadSfSelector = { openSfSelectorFor(safePadIdx) },
                         onToggleHold = { setSust(!state.sustain) },
                         onStopPads = playback::releaseActivePads,
                         onPadVolumeChange = { v ->
                             state.padVolume01 = v
-                            state.layers[state.padSlotIndex] = state.layers[state.padSlotIndex].copy(volume01 = v, enabled = true).also(onLayerChanged)
+                            state.layers[safePadIdx] = state.layers[safePadIdx].copy(volume01 = v, enabled = true).also(onLayerChanged)
                         },
                         onTriggerChromaticNote = { notes, lbl, vel ->
                             playback.triggerChromaticNotes(notes, lbl, vel)
