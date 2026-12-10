@@ -437,14 +437,14 @@ fun StudyAiTab(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    CompactPillButton("Áudio") { onPickStemAudio(stem.index) }
-                                    CompactPillButton("M", highlighted = stem.muted) { onToggleStemMute(stem.index) }
-                                    CompactPillButton("S", highlighted = stem.solo) { onToggleStemSolo(stem.index) }
+                                    CompactPillButton("Áudio") { onPickStemAudio(stem.id) }
+                                    CompactPillButton("M", highlighted = stem.muted) { onToggleStemMute(stem.id) }
+                                    CompactPillButton("S", highlighted = stem.solo) { onToggleStemSolo(stem.id) }
                                 }
                             }
                             Slider(
                                 value = stem.volume01,
-                                onValueChange = { onStemVolumeChange(stem.index, it) },
+                                onValueChange = { onStemVolumeChange(stem.id, it) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
