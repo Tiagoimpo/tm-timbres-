@@ -22,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,22 +75,71 @@ fun TmAppDialogs(
     onReplaceProfiles: (Map<String, Map<String, String>>) -> Unit,
     onReplaceScenes: (Map<String, List<LayerUiState>>) -> Unit,
     onApplyScene: (String) -> Unit,
+    onPickSfForLayer: (Int) -> Unit = { onLaunchSfPicker() },
+    onSelectSfItemForLayer: (Int, SavedSfItem) -> Unit = { idx, item ->
+        val lbl = "${item.category}/${item.name}"
+        onLoadLayerSfPath(idx, item.path, lbl) { r ->
+            if (r.ok) {
+                presetsCache[idx] = r.presets
+                val updated = layers[idx].copy(
+                    sfPath = r.path,
+                    sfLabel = r.label,
+                    presetIndex = 0,
+                    presetName = r.presets.firstOrNull() ?: item.name.substringBeforeLast("."),
+                    enabled = true
+                )
+                layers[idx] = updated
+                onLayerChanged(updated)
+            }
+        }
+    },
+    onSelectPresetForLayer: (Int, Int, String) -> Unit = { idx, pi, pn ->
+        val updated = layers[idx].copy(presetIndex = pi, presetName = pn, enabled = true)
+        layers[idx] = updated
+        onLayerChanged(updated)
+    },
+    onToggleLayer: (Int, Boolean) -> Unit = { idx, enabled ->
+        val updated = layers[idx].copy(enabled = enabled)
+        layers[idx] = updated
+        onLayerChanged(updated)
+        onSaveAll()
+    },
+    onUpdateLayerRange: (Int, Int, Int) -> Unit = { idx, minK, maxK ->
+        val updated = layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true)
+        layers[idx] = updated
+        onLayerChanged(updated)
+        onSaveAll()
+    },
+    onUpdateLayerOctave: (Int, Int) -> Unit = { idx, octOffset ->
+        val updated = layers[idx].copy(octaveOffset = octOffset, enabled = true)
+        layers[idx] = updated
+        onLayerChanged(updated)
+        onSaveAll()
+    },
+    onChangeLayerVol: (Int, Float) -> Unit = { idx, vol ->
+        val updated = layers[idx].copy(volume01 = vol, enabled = true)
+        layers[idx] = updated
+        onLayerChanged(updated)
+    },
+    onSaveLayerVol: () -> Unit = onSaveAll,
     onCloseDialog: () -> Unit
 ) {
+    val safeIdx = slotIdx.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+
     when (dialog) {
         "pick_sf" -> {
-            val l = layers[slotIdx]
+            val l = layers[safeIdx]
             val activeSfLabel = if (insideSfPresets) {
                 selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
             } else {
                 null
             }
-            val ps = presetsCache[slotIdx].orEmpty()
+            val ps = presetsCache[safeIdx].orEmpty()
 
             AlertDialog(
                 onDismissRequest = {
                     previewLayerBackup?.let { orig ->
-                        layers[slotIdx] = orig
+                        layers[safeIdx] = orig
                         onLayerChanged(orig)
                     }
                     onClearPreviewBackup()
@@ -105,8 +155,8 @@ fun TmAppDialogs(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            if (activeSfLabel != null) "Slot ${slotIdx + 1} · $activeSfLabel"
-                            else "Slot ${slotIdx + 1} · Timbres",
+                            if (activeSfLabel != null) "Slot ${safeIdx + 1} · $activeSfLabel"
+                            else "Slot ${safeIdx + 1} · Timbres",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             color = Color(0xFFFFCA28),
@@ -129,7 +179,7 @@ fun TmAppDialogs(
                                 onClick = {
                                     onSetInsideSfPresets(false)
                                     onCloseDialog()
-                                    onLaunchSfPicker()
+                                    onPickSfForLayer(safeIdx)
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier.height(28.dp)
@@ -155,11 +205,7 @@ fun TmAppDialogs(
                                             if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042),
                                             RoundedCornerShape(8.dp)
                                         )
-                                        .clickable {
-                                            val updated = l.copy(presetIndex = pi, presetName = pn, enabled = true)
-                                            layers[slotIdx] = updated
-                                            onLayerChanged(updated)
-                                        }
+                                        .clickable { onSelectPresetForLayer(safeIdx, pi, pn) }
                                         .padding(horizontal = 10.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
@@ -202,40 +248,11 @@ fun TmAppDialogs(
                                             RoundedCornerShape(8.dp)
                                         )
                                         .clickable {
-                                            if (isSingleDirect) {
-                                                val cleanTitle = item.name.substringBeforeLast(".")
-                                                val updated = l.copy(
-                                                    sfPath = item.path,
-                                                    sfLabel = lbl,
-                                                    presetIndex = 0,
-                                                    presetName = cleanTitle,
-                                                    enabled = true
-                                                )
-                                                layers[slotIdx] = updated
-                                                onLayerChanged(updated)
-                                                onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
-                                                    if (r.ok && r.presets.isNotEmpty()) {
-                                                        presetsCache[slotIdx] = r.presets
-                                                    }
-                                                }
-                                            } else {
+                                            if (!isSingleDirect) {
                                                 onSelectSfGroup(lbl)
                                                 onSetInsideSfPresets(true)
-                                                onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
-                                                    if (r.ok) {
-                                                        presetsCache[slotIdx] = r.presets
-                                                        val updated = l.copy(
-                                                            sfPath = r.path,
-                                                            sfLabel = r.label,
-                                                            presetIndex = 0,
-                                                            presetName = r.presets.firstOrNull() ?: "Timbre 1",
-                                                            enabled = true
-                                                        )
-                                                        layers[slotIdx] = updated
-                                                        onLayerChanged(updated)
-                                                    }
-                                                }
                                             }
+                                            onSelectSfItemForLayer(safeIdx, item)
                                         }
                                         .padding(horizontal = 10.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -281,7 +298,7 @@ fun TmAppDialogs(
                 dismissButton = {
                     TextButton(onClick = {
                         previewLayerBackup?.let { orig ->
-                            layers[slotIdx] = orig
+                            layers[safeIdx] = orig
                             onLayerChanged(orig)
                         }
                         onClearPreviewBackup()
@@ -294,24 +311,36 @@ fun TmAppDialogs(
         }
 
         "slot_config" -> {
-            val l = layers[slotIdx]
+            val l = layers[safeIdx]
             AlertDialog(
                 onDismissRequest = onCloseDialog,
                 containerColor = Color(0xFF10141C),
-                title = { Text("Fader ${slotIdx + 1}", fontWeight = FontWeight.Bold) },
+                title = { Text("Fader ${safeIdx + 1}", fontWeight = FontWeight.Bold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Volume: ${(l.volume01 * 100).toInt()}%")
-                        androidx.compose.material3.Slider(
-                            l.volume01,
-                            { layers[slotIdx] = l.copy(volume01 = it, enabled = true).also(onLayerChanged) },
-                            onValueChangeFinished = onSaveAll
+                        Slider(
+                            value = l.volume01,
+                            onValueChange = { onChangeLayerVol(safeIdx, it) },
+                            onValueChangeFinished = onSaveLayerVol
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
+                                onClick = { onToggleLayer(safeIdx, !l.enabled) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(if (l.enabled) "Desativar" else "Ativar", fontSize = 11.sp) }
+
+                            OutlinedButton(
+                                onClick = { onUpdateLayerOctave(safeIdx, ((l.octaveOffset + 1).coerceIn(-2, 2))) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Oit (${l.octaveOffset})", fontSize = 11.sp) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
                                 onClick = {
-                                    val target = (0 until 11).firstOrNull { it != slotIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
-                                        ?: ((slotIdx + 1) % 11)
+                                    onUpdateLayerRange(safeIdx, 0, 127)
+                                    val target = (0 until 11).firstOrNull { it != safeIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
+                                        ?: ((safeIdx + 1) % 11)
                                     layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
                                     if (target >= visibleFaders) onUpdateVisibleFaders((target + 1).coerceAtMost(11))
                                     onSaveAll()
@@ -321,8 +350,8 @@ fun TmAppDialogs(
                             ) { Text("Duplicar", fontSize = 11.sp) }
                             OutlinedButton(
                                 onClick = {
-                                    layers[slotIdx] = LayerUiState(slotIdx, enabled = false, presetIndex = -1).also(onLayerChanged)
-                                    if (visibleFaders > 4 && slotIdx == visibleFaders - 1) onUpdateVisibleFaders(visibleFaders - 1)
+                                    layers[safeIdx] = LayerUiState(safeIdx, enabled = false, presetIndex = -1).also(onLayerChanged)
+                                    if (visibleFaders > 4 && safeIdx == visibleFaders - 1) onUpdateVisibleFaders(visibleFaders - 1)
                                     onSaveAll()
                                     onCloseDialog()
                                 },
