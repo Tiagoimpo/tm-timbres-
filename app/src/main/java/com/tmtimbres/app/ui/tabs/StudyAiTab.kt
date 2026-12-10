@@ -27,11 +27,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,12 +44,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.tmtimbres.app.model.AiChatMessage
+import com.tmtimbres.app.model.StemTrackUi
 
-private enum class StudySubTab(val label: String) {
-    YOUTUBE("YouTube"),
-    CHORDS("Cifras & Sites"),
-    AI("IA"),
-    STEMS("Stems")
+private enum class StudySubTab(val index: Int, val label: String) {
+    YOUTUBE(0, "YouTube"),
+    CHORDS(2, "Cifras & Sites"),
+    AI(1, "IA"),
+    STEMS(3, "Stems")
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -128,21 +130,35 @@ private fun normalizeWebUrl(raw: String): String {
 
 @Composable
 fun StudyAiTab(
-    chordsText: String,
-    onChordsChange: (String) -> Unit,
-    aiPrompt: String,
-    onAiPromptChange: (String) -> Unit,
-    aiResponse: String,
+    studyTab: Int,
+    onSelectStudyTab: (Int) -> Unit,
+    webZoom: Int,
+    onWebZoomChange: (Int) -> Unit,
+    desktopMode: Boolean,
+    onToggleDesktopMode: () -> Unit,
+    ytUrl: String,
+    webUrl: String,
+    onWebUrlChange: (String) -> Unit,
+    searchUrl: String,
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
+    onPasteClipboard: () -> String,
+    aiMsgs: List<AiChatMessage>,
     aiLoading: Boolean,
-    onAskAi: () -> Unit,
-    onClearAi: () -> Unit,
-    browserUrl: String,
-    onBrowserUrlChange: (String) -> Unit,
+    aiInput: String,
+    onAiInputChange: (String) -> Unit,
+    onSendAiMessage: (String) -> Unit,
+    playingStems: Boolean,
+    onTogglePlayStems: () -> Unit,
+    stems: List<StemTrackUi>,
+    onPickStemAudio: (Int) -> Unit,
+    onStemVolumeChange: (Int, Float) -> Unit,
+    onToggleStemMute: (Int) -> Unit,
+    onToggleStemSolo: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeSubTab by remember { mutableStateOf(StudySubTab.YOUTUBE) }
-    var zoomPercent by remember { mutableIntStateOf(85) }
-    var desktopMode by remember { mutableStateOf(false) }
+    val activeSubTab = StudySubTab.entries.firstOrNull { it.index == studyTab } ?: StudySubTab.YOUTUBE
+    var currentYtUrl by remember(ytUrl) { mutableStateOf(ytUrl.ifBlank { "https://m.youtube.com" }) }
 
     Column(
         modifier = modifier
@@ -151,7 +167,6 @@ fun StudyAiTab(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Barra única, compacta e limpa
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -162,7 +177,6 @@ fun StudyAiTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Abas principais à esquerda
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -182,9 +196,9 @@ fun StudyAiTab(
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .clickable {
-                                activeSubTab = tab
-                                if (tab == StudySubTab.YOUTUBE && !browserUrl.contains("youtube.com")) {
-                                    onBrowserUrlChange("https://m.youtube.com")
+                                onSelectStudyTab(tab.index)
+                                if (tab == StudySubTab.YOUTUBE && !currentYtUrl.contains("youtube.com")) {
+                                    currentYtUrl = "https://m.youtube.com"
                                 }
                             }
                             .padding(horizontal = 12.dp, vertical = 5.dp)
@@ -200,42 +214,39 @@ fun StudyAiTab(
                 }
             }
 
-            // Controles compactos de Zoom e Modo de Tela à direita (apenas quando o navegador está visível)
-            if (activeSubTab == StudySubTab.YOUTUBE || activeSubTab == StudySubTab.STEMS) {
+            if (activeSubTab == StudySubTab.YOUTUBE || activeSubTab == StudySubTab.CHORDS) {
                 Spacer(Modifier.width(6.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CompactPillButton(text = "Z-") {
-                        zoomPercent = (zoomPercent - 10).coerceIn(40, 150)
+                        onWebZoomChange((webZoom - 10).coerceIn(40, 150))
                     }
                     Text(
-                        text = "$zoomPercent%",
+                        text = "$webZoom%",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFFB300)
                     )
                     CompactPillButton(text = "Z+") {
-                        zoomPercent = (zoomPercent + 10).coerceIn(40, 150)
+                        onWebZoomChange((webZoom + 10).coerceIn(40, 150))
                     }
                     CompactPillButton(
                         text = if (desktopMode) "PC" else "Mobile",
-                        highlighted = desktopMode
-                    ) {
-                        desktopMode = !desktopMode
-                    }
+                        highlighted = desktopMode,
+                        onClick = onToggleDesktopMode
+                    )
                 }
             }
         }
 
-        // Área principal ocupando todo o restante da tela
         when (activeSubTab) {
             StudySubTab.YOUTUBE -> {
                 WebBrowserPane(
-                    url = browserUrl.ifBlank { "https://m.youtube.com" },
-                    onUrlChange = onBrowserUrlChange,
-                    zoomPercent = zoomPercent,
+                    url = currentYtUrl,
+                    onUrlChange = { currentYtUrl = it },
+                    zoomPercent = webZoom,
                     desktopMode = desktopMode,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -247,11 +258,9 @@ fun StudyAiTab(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Atalhos rápidos de sites musicais
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -261,40 +270,23 @@ fun StudyAiTab(
                         listOf(
                             "Cifra Club" to "https://www.cifraclub.com.br",
                             "Letras.mus" to "https://www.letras.mus.br",
-                            "Ultimate Guitar" to "https://www.ultimate-guitar.com"
+                            "Busca" to searchUrl.ifBlank { "https://www.google.com/" }
                         ).forEach { (label, siteUrl) ->
                             CompactPillButton(text = label) {
-                                onBrowserUrlChange(siteUrl)
-                                activeSubTab = StudySubTab.YOUTUBE
+                                onWebUrlChange(siteUrl)
                             }
                         }
                     }
 
-                    // Bloco de notas de cifras
-                    Column(
+                    WebBrowserPane(
+                        url = webUrl.ifBlank { searchUrl.ifBlank { "https://www.cifraclub.com.br/" } },
+                        onUrlChange = onWebUrlChange,
+                        zoomPercent = webZoom,
+                        desktopMode = desktopMode,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF131923))
-                            .border(1.dp, Color(0xFF232D3F), RoundedCornerShape(10.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "BLOCO DE CIFRAS & PROGRESSÕES",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFFFFB300)
-                        )
-                        OutlinedTextField(
-                            value = chordsText,
-                            onValueChange = onChordsChange,
-                            minLines = 6,
-                            maxLines = 14,
-                            placeholder = { Text("Cole ou escreva suas cifras aqui...", fontSize = 11.sp) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                            .weight(1f)
+                    )
                 }
             }
 
@@ -316,52 +308,70 @@ fun StudyAiTab(
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFF38BDF8)
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = onApiKeyChange,
+                            singleLine = true,
+                            label = { Text("Gemini API Key", fontSize = 10.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val pasted = onPasteClipboard()
+                                if (pasted.isNotBlank()) onApiKeyChange(pasted)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text("Colar", fontSize = 10.sp)
+                        }
+                    }
+
                     OutlinedTextField(
-                        value = aiPrompt,
-                        onValueChange = onAiPromptChange,
+                        value = aiInput,
+                        onValueChange = onAiInputChange,
                         minLines = 2,
                         maxLines = 4,
                         placeholder = { Text("Ex: Sugira acordes de passagem para C - Am - F - G", fontSize = 11.sp) },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+                    Button(
+                        onClick = {
+                            if (aiInput.isNotBlank()) onSendAiMessage(aiInput.trim())
+                        },
+                        enabled = !aiLoading,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Button(
-                            onClick = onAskAi,
-                            enabled = !aiLoading,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = if (aiLoading) "Gerando..." else "Perguntar à IA",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onClearAi,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text("Limpar", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                        }
+                        Text(
+                            text = if (aiLoading) "Gerando..." else "Perguntar à IA",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    if (aiResponse.isNotBlank()) {
+
+                    aiMsgs.forEach { msg ->
+                        val isUser = msg.role == "user"
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF0A0E15))
+                                .background(if (isUser) Color(0xFF1E293B) else Color(0xFF0A0E15))
                                 .border(1.dp, Color(0xFF232C3B), RoundedCornerShape(8.dp))
                                 .padding(10.dp)
                         ) {
                             Text(
-                                text = aiResponse,
+                                text = msg.text,
                                 fontSize = 12.sp,
                                 color = Color(0xFFE2E8F0)
                             )
@@ -371,15 +381,75 @@ fun StudyAiTab(
             }
 
             StudySubTab.STEMS -> {
-                WebBrowserPane(
-                    url = "https://vocalremover.org/pt/",
-                    onUrlChange = onBrowserUrlChange,
-                    zoomPercent = zoomPercent,
-                    desktopMode = desktopMode,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                )
+                        .verticalScroll(rememberScrollState())
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF131923))
+                        .border(1.dp, Color(0xFF232D3F), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "STEMS / MULTITRACK",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFFFB300)
+                        )
+                        Button(
+                            onClick = onTogglePlayStems,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text(if (playingStems) "Parar Stems" else "Tocar Stems", fontSize = 10.sp)
+                        }
+                    }
+
+                    stems.forEach { stem ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0E141E))
+                                .border(1.dp, Color(0xFF232D3F), RoundedCornerShape(8.dp))
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${stem.label} · ${stem.fileName.ifBlank { "Sem áudio" }}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF8FAFC),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    CompactPillButton("Áudio") { onPickStemAudio(stem.index) }
+                                    CompactPillButton("M", highlighted = stem.muted) { onToggleStemMute(stem.index) }
+                                    CompactPillButton("S", highlighted = stem.solo) { onToggleStemSolo(stem.index) }
+                                }
+                            }
+                            Slider(
+                                value = stem.volume01,
+                                onValueChange = { onStemVolumeChange(stem.index, it) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
             }
         }
     }
