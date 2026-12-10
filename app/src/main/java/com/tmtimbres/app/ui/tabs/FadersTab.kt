@@ -31,7 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -126,13 +126,10 @@ private fun VerticalConsoleFader(
     }
 
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .weight(1f),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Escala de dB à esquerda do fader
         Column(
             modifier = Modifier.fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween,
@@ -146,7 +143,6 @@ private fun VerticalConsoleFader(
             Text("-inf", fontSize = 8.sp, color = FaderMutedText)
         }
 
-        // Trilho deslizante vertical do fader
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -208,7 +204,6 @@ private fun VerticalConsoleFader(
             }
         }
 
-        // Medidor de nível vertical ao lado direito do fader
         Box(
             modifier = Modifier
                 .width(12.dp)
@@ -290,7 +285,6 @@ private fun CompleteMidiChannelColumn(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Cabeçalho: Canal + ON/OFF + Tag CC
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -329,7 +323,6 @@ private fun CompleteMidiChannelColumn(
             )
         }
 
-        // Bloco de Timbre + PC + < / LISTA / >
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -417,7 +410,6 @@ private fun CompleteMidiChannelColumn(
             }
         }
 
-        // SOLO + Tag CC
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -442,7 +434,6 @@ private fun CompleteMidiChannelColumn(
             )
         }
 
-        // OITAVA + Tag CC
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -510,7 +501,6 @@ private fun CompleteMidiChannelColumn(
             }
         }
 
-        // FAIXA: FULL / SPLIT + Tag CC
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -572,7 +562,6 @@ private fun CompleteMidiChannelColumn(
             }
         }
 
-        // VOLUME VERTICAL + dB + % + Tag CC
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -613,7 +602,8 @@ private fun CompleteMidiChannelColumn(
                 value01 = layer.volume01,
                 active = effectivelyActive,
                 onValueChange = { newVol -> onChangeVolume(layer, newVol) },
-                onValueChangeFinished = onSaveVolume
+                onValueChangeFinished = onSaveVolume,
+                modifier = Modifier.weight(1f)
             )
 
             Box(
@@ -665,7 +655,7 @@ fun FadersTab(
     modifier: Modifier = Modifier
 ) {
     var soloIndex by remember { mutableIntStateOf(-1) }
-    var savedVolumesBeforeSolo by remember { mutableStateOf>(emptyMap()) }
+    val savedVolumesBeforeSolo = remember { mutableStateMapOf<Int, Float>() }
     val activeSolo: Int? = soloIndex.takeIf { it in layers.indices }
     val shownCount = visibleFaders.coerceIn(1, layers.size.coerceAtLeast(1))
     val visibleList = remember(layers, shownCount) { layers.take(shownCount) }
@@ -679,7 +669,6 @@ fun FadersTab(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Barra superior: Canais + Master + Mudo + Limpar + MIDI Map
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -759,7 +748,7 @@ fun FadersTab(
                             val prev = savedVolumesBeforeSolo[l.index]
                             if (prev != null) onLayerChanged(l.copy(volume01 = prev))
                         }
-                        savedVolumesBeforeSolo = emptyMap()
+                        savedVolumesBeforeSolo.clear()
                     }
                     soloIndex = -1
                     onExecControl("panic")
@@ -790,7 +779,6 @@ fun FadersTab(
             }
         }
 
-        // Barra de cenas salvas
         if (sceneNames.isNotEmpty()) {
             Row(
                 modifier = Modifier
@@ -818,7 +806,7 @@ fun FadersTab(
                             )
                             .clickable {
                                 soloIndex = -1
-                                savedVolumesBeforeSolo = emptyMap()
+                                savedVolumesBeforeSolo.clear()
                                 onApplyScene(sceneName)
                             }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -834,7 +822,6 @@ fun FadersTab(
             }
         }
 
-        // Colunas verticais por canal
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -854,19 +841,17 @@ fun FadersTab(
                                 val prev = savedVolumesBeforeSolo[l.index]
                                 if (prev != null) onLayerChanged(l.copy(volume01 = prev))
                             }
-                            savedVolumesBeforeSolo = emptyMap()
+                            savedVolumesBeforeSolo.clear()
                             soloIndex = -1
                         } else {
-                            val backup = if (soloIndex == -1) {
-                                layers.associate { it.index to it.volume01 }
-                            } else {
-                                savedVolumesBeforeSolo
+                            if (soloIndex == -1) {
+                                savedVolumesBeforeSolo.clear()
+                                layers.forEach { savedVolumesBeforeSolo[it.index] = it.volume01 }
                             }
-                            savedVolumesBeforeSolo = backup
                             soloIndex = idx
                             layers.forEach { l ->
                                 val targetVol = if (l.index == idx) {
-                                    (backup[l.index] ?: l.volume01).coerceAtLeast(0.85f)
+                                    (savedVolumesBeforeSolo[l.index] ?: l.volume01).coerceAtLeast(0.85f)
                                 } else {
                                     0f
                                 }
@@ -924,7 +909,6 @@ fun FadersTab(
             }
         }
 
-        // Barra inferior de estado MIDI / notas ativas
         Row(
             modifier = Modifier
                 .fillMaxWidth()
