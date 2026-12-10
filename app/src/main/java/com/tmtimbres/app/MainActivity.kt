@@ -1744,6 +1744,57 @@ fun TmTimbresApp(
                 scenes.putAll(newScenes)
             },
             onApplyScene = ::applyScene,
+            onPickSfForLayer = { target ->
+                slotIdx = target
+                sfPicker.launch(arrayOf("*/*"))
+            },
+            onSelectSfItemForLayer = { idx, item ->
+                val lbl = "${item.category}/${item.name}"
+                onLoadLayerSfPath(idx, item.path, lbl) { r ->
+                    if (r.ok) {
+                        presetsCache[idx] = r.presets
+                        val updated = layers[idx].copy(
+                            sfPath = r.path,
+                            sfLabel = r.label,
+                            presetIndex = 0,
+                            presetName = r.presets.firstOrNull() ?: item.name.substringBeforeLast("."),
+                            enabled = true
+                        )
+                        layers[idx] = updated
+                        onLayerChanged(updated)
+                    }
+                }
+            },
+            onSelectPresetForLayer = { idx, pi, pn ->
+                val updated = layers[idx].copy(presetIndex = pi, presetName = pn, enabled = true)
+                layers[idx] = updated
+                onLayerChanged(updated)
+            },
+            onToggleLayer = { idx, enabled ->
+                val updated = layers[idx].copy(enabled = enabled)
+                layers[idx] = updated
+                onLayerChanged(updated)
+                saveAll()
+                if (!enabled) onAllNotesOff()
+            },
+            onUpdateLayerRange = { idx, minK, maxK ->
+                val updated = layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true)
+                layers[idx] = updated
+                onLayerChanged(updated)
+                saveAll()
+            },
+            onUpdateLayerOctave = { idx, octOffset ->
+                val updated = layers[idx].copy(octaveOffset = octOffset, enabled = true)
+                layers[idx] = updated
+                onLayerChanged(updated)
+                saveAll()
+            },
+            onChangeLayerVol = { idx, vol ->
+                val updated = layers[idx].copy(volume01 = vol, enabled = true)
+                layers[idx] = updated
+                onLayerChanged(updated)
+            },
+            onSaveLayerVol = ::saveAll,
             onCloseDialog = { dialog = null }
         )
     }
