@@ -2999,43 +2999,50 @@ fun TmTimbresApp(
                     },
                     containerColor = Color(0xFF10141C),
                     title = {
-                        Text(
-                            if (activeSfLabel != null) "Slot ${slotIdx + 1} · $activeSfLabel" else "Slot ${slotIdx + 1} · Pastas / SF2",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = Color(0xFFFFCA28)
-                        )
-                    },
-                    text = {
-                        LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            item {
-                                Button(
-                                    onClick = {
-                                        insideSfPresets = false
-                                        dialog = null
-                                        sfPicker.launch(arrayOf("*/*"))
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("Importar .sf2") }
-                            }
-                            if (activeSfLabel != null) {
-                                item {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (activeSfLabel != null) "Slot ${slotIdx + 1} · $activeSfLabel"
+                                else "Slot ${slotIdx + 1} · Timbres",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color(0xFFFFCA28),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (activeSfLabel != null) {
                                     OutlinedButton(
                                         onClick = {
                                             insideSfPresets = false
                                             selectedSfGroup = null
                                         },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text("← Voltar para arquivos / subpastas", fontSize = 11.sp) }
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.height(28.dp)
+                                    ) { Text("Voltar", fontSize = 10.sp) }
                                 }
-                                item {
-                                    Text(
-                                        "Toque no teclado/MIDI para testar e escolha o instrumento:",
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF94A3B8),
-                                        modifier = Modifier.padding(vertical = 4.dp)
-                                    )
-                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        insideSfPresets = false
+                                        dialog = null
+                                        sfPicker.launch(arrayOf("*/*"))
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) { Text("+ .sf2", fontSize = 10.sp) }
+                            }
+                        }
+                    },
+                    text = {
+                        LazyColumn(
+                            Modifier.heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (activeSfLabel != null) {
                                 itemsIndexed(ps) { pi, pn ->
                                     val selectedPreset = l.presetIndex == pi
                                     Row(
@@ -3043,54 +3050,119 @@ fun TmTimbresApp(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (selectedPreset) Color(0xFF243146) else Color(0xFF161C27))
-                                            .border(1.dp, if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042), RoundedCornerShape(8.dp))
+                                            .border(
+                                                1.dp,
+                                                if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042),
+                                                RoundedCornerShape(8.dp)
+                                            )
                                             .clickable {
                                                 val updated = l.copy(presetIndex = pi, presetName = pn, enabled = true)
                                                 layers[slotIdx] = updated
                                                 onLayerChanged(updated)
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("${pi + 1}. $pn", fontSize = 12.sp, fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Normal, color = Color(0xFFF8FAFC))
+                                        Text(
+                                            "${pi + 1}. $pn",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Normal,
+                                            color = Color(0xFFF8FAFC),
+                                            modifier = Modifier.weight(1f)
+                                        )
                                         if (selectedPreset) {
-                                            Text("TESTANDO", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFCA28))
+                                            Text(
+                                                "ATIVO",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFFFFCA28)
+                                            )
                                         }
                                     }
                                 }
                             } else {
                                 items(sfItems) { item ->
                                     val lbl = "${item.category}/${item.name}"
+                                    val isSingleDirect = item.category.equals("timbres", ignoreCase = true) ||
+                                        item.category.equals("avulsos", ignoreCase = true) ||
+                                        item.category.equals("diretos", ignoreCase = true) ||
+                                        item.name.endsWith(".tmsf", ignoreCase = true) ||
+                                        item.name.endsWith(".inst", ignoreCase = true)
+                                    val isSelectedNow = l.sfPath == item.path && l.enabled
+
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF161C27))
+                                            .background(if (isSelectedNow) Color(0xFF243146) else Color(0xFF161C27))
+                                            .border(
+                                                1.dp,
+                                                if (isSelectedNow) Color(0xFFFFB300) else Color(0xFF263042),
+                                                RoundedCornerShape(8.dp)
+                                            )
                                             .clickable {
-                                                selectedSfGroup = lbl
-                                                insideSfPresets = true
-                                                onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
-                                                    if (r.ok) {
-                                                        presetsCache[slotIdx] = r.presets
-                                                        val updated = l.copy(
-                                                            sfPath = r.path,
-                                                            sfLabel = r.label,
-                                                            presetIndex = 0,
-                                                            presetName = r.presets.firstOrNull() ?: "Timbre 1",
-                                                            enabled = true
-                                                        )
-                                                        layers[slotIdx] = updated
-                                                        onLayerChanged(updated)
+                                                if (isSingleDirect) {
+                                                    val cleanTitle = item.name.substringBeforeLast(".")
+                                                    val updated = l.copy(
+                                                        sfPath = item.path,
+                                                        sfLabel = lbl,
+                                                        presetIndex = 0,
+                                                        presetName = cleanTitle,
+                                                        enabled = true
+                                                    )
+                                                    layers[slotIdx] = updated
+                                                    onLayerChanged(updated)
+                                                    onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
+                                                        if (r.ok && r.presets.isNotEmpty()) {
+                                                            presetsCache[slotIdx] = r.presets
+                                                        }
+                                                    }
+                                                } else {
+                                                    selectedSfGroup = lbl
+                                                    insideSfPresets = true
+                                                    onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
+                                                        if (r.ok) {
+                                                            presetsCache[slotIdx] = r.presets
+                                                            val updated = l.copy(
+                                                                sfPath = r.path,
+                                                                sfLabel = r.label,
+                                                                presetIndex = 0,
+                                                                presetName = r.presets.firstOrNull() ?: "Timbre 1",
+                                                                enabled = true
+                                                            )
+                                                            layers[slotIdx] = updated
+                                                            onLayerChanged(updated)
+                                                        }
                                                     }
                                                 }
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("[${item.category}] ${item.name}", fontSize = 12.sp, color = Color(0xFFF8FAFC), modifier = Modifier.weight(1f))
-                                        Text("ABRIR >", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
+                                        Text(
+                                            if (isSingleDirect) item.name.substringBeforeLast(".") else "[${item.category}] ${item.name}",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelectedNow) FontWeight.Bold else FontWeight.Normal,
+                                            color = Color(0xFFF8FAFC),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSingleDirect) {
+                                            Text(
+                                                if (isSelectedNow) "SELECIONADO" else "USAR",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF4CAF50)
+                                            )
+                                        } else {
+                                            Text(
+                                                "ABRIR >",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFFFCA28)
+                                            )
+                                        }
                                     }
                                 }
                             }
