@@ -28,6 +28,12 @@ class TmPlaybackController(
     private var effectPlayer: MediaPlayer? = null
     private var micPlayer: MediaPlayer? = null
 
+    private val heldKeys = mutableSetOf<Int>()
+    private val sustainedNotes = mutableSetOf<Int>()
+
+    var sustainActive: Boolean = false
+        private set
+
     val activePadNotes = mutableListOf<Int>()
     var activePadKey: String? = null
         private set
@@ -39,8 +45,49 @@ class TmPlaybackController(
     var playingDaw: Boolean = false
         private set
 
+    fun noteOn(note: Int, velocity: Float) {
+        val clamped = note.coerceIn(0, 127)
+        sustainedNotes.remove(clamped)
+        heldKeys.add(clamped)
+        onNoteOn(clamped, velocity)
+    }
+
+    fun noteOff(note: Int) {
+        val clamped = note.coerceIn(0, 127)
+        heldKeys.remove(clamped)
+        if (sustainActive) {
+            sustainedNotes.add(clamped)
+        } else {
+            sustainedNotes.remove(clamped)
+            onNoteOff(clamped)
+        }
+    }
+
+    fun setSustainPedal(pressed: Boolean) {
+        if (sustainActive == pressed) return
+        sustainActive = pressed
+        if (!pressed) {
+            val toRelease = sustainedNotes.filter { it !in heldKeys }
+            sustainedNotes.clear()
+            toRelease.forEach { n -> onNoteOff(n) }
+        }
+    }
+
+    fun handleControlChange(cc: Int, value: Int) {
+        if (cc == 64) {
+            setSustainPedal(value.coerceIn(0, 127) >= 64)
+        }
+    }
+
+    fun panicNotes() {
+        heldKeys.clear()
+        sustainedNotes.clear()
+        sustainActive = false
+        onAllNotesOff()
+    }
+
     fun releaseActivePads() {
-        activePadNotes.toList().forEach { n -> onNoteOff(n) }
+        activePadNotes.toList().forEach { n -> noteOff(n) }
         activePadNotes.clear()
         activePadKey = null
         runCatching {
@@ -57,7 +104,7 @@ class TmPlaybackController(
         pad.notes.forEach { n ->
             val clamped = n.coerceIn(0, 127)
             activePadNotes.add(clamped)
-            onNoteOn(clamped, effectiveVel)
+            noteOn(clamped, effectiveVel)
         }
     }
 
@@ -68,7 +115,7 @@ class TmPlaybackController(
         notes.forEach { n ->
             val clamped = n.coerceIn(0, 127)
             activePadNotes.add(clamped)
-            onNoteOn(clamped, effectiveVel)
+            noteOn(clamped, effectiveVel)
         }
     }
 
@@ -163,7 +210,7 @@ class TmPlaybackController(
             micPlayer?.release()
         }
         micPlayer = null
-        onAllNotesOff()
+        panicNotes()
     }
 
     fun startDaw(tracks: List<DawTrackState>) {
@@ -175,7 +222,7 @@ class TmPlaybackController(
                 if (ev.timeMs > maxT) maxT = ev.timeMs
                 dawHandler.postDelayed({
                     if (playingDaw) {
-                        if (ev.isNoteOn) onNoteOn(ev.key, ev.velocity) else onNoteOff(ev.key)
+                        if (ev.isNoteOn) noteOn(ev.key, ev.velocity) else noteOff(ev.key)
                     }
                 }, ev.timeMs)
             }
@@ -227,7 +274,7 @@ class TmPlaybackController(
             if (ev.timeMs > maxT) maxT = ev.timeMs
             dawHandler.postDelayed({
                 if (playingDaw) {
-                    if (ev.isNoteOn) onNoteOn(ev.key, ev.velocity) else onNoteOff(ev.key)
+                    if (ev.isNoteOn) noteOn(ev.key, ev.velocity) else noteOff(ev.key)
                 }
             }, ev.timeMs)
         }
@@ -249,6 +296,9 @@ class TmPlaybackController(
     fun releaseAll(players: MutableMap<Int, MediaPlayer>) {
         dawHandler.removeCallbacksAndMessages(null)
         rhythmHandler.removeCallbacksAndMessages(null)
+        heldKeys.clear()
+        sustainedNotes.clear()
+        sustainActive = false
         runCatching {
             effectPlayer?.stop()
             effectPlayer?.release()
