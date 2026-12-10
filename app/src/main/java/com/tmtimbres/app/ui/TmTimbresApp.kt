@@ -473,6 +473,7 @@ fun TmTimbresApp(
                         presetName = res.presets.firstOrNull() ?: "Timbre 1",
                         enabled = true
                     ).also(onLayerChanged)
+                    saveAll()
                     state.selectedSfGroup = res.label
                     state.insideSfPresets = true
                     state.dialog = "pick_sf"
@@ -988,6 +989,7 @@ fun TmTimbresApp(
                         )
                         state.layers[idx] = updated
                         onLayerChanged(updated)
+                        saveAll()
                     }
                 }
             },
@@ -996,6 +998,7 @@ fun TmTimbresApp(
                     val updated = state.layers[idx].copy(presetIndex = pi, presetName = pn, enabled = true)
                     state.layers[idx] = updated
                     onLayerChanged(updated)
+                    saveAll()
                 }
             },
             onToggleLayer = { idx: Int, enabled: Boolean ->
