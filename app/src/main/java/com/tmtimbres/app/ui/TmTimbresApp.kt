@@ -877,7 +877,7 @@ fun TmTimbresApp(
             sfItems = sfItems,
             savedSfList = sfItems,
             presetsCache = state.presetsCache,
-            presetCache = state.presetsCache,
+            presetCache = state.presetsCache.mapKeys { it.key.toString() }.toMap(),
             previewLayerBackup = state.previewLayerBackup,
             onClearPreviewBackup = { state.previewLayerBackup = null },
             selectedSfGroup = state.selectedSfGroup,
