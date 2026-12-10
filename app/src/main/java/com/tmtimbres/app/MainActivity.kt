@@ -10,6 +10,7 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -88,6 +89,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -152,6 +154,64 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+
+private data class AppUpdateInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val title: String,
+    val notes: String,
+    val apkUrl: String
+)
+
+private fun currentVersionCode(context: Context): Int {
+    return runCatching {
+        val pkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        val rawCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkg.longVersionCode.toInt()
+        } else {
+            @Suppress("DEPRECATION")
+            pkg.versionCode
+        }
+        rawCode.coerceAtLeast(1)
+    }.getOrDefault(1)
+}
+
+private suspend fun checkRemoteUpdate(
+    jsonUrl: String = "https://raw.githubusercontent.com/Tiagoimpo/tm-timbres-/main/version.json"
+): AppUpdateInfo? = withContext(Dispatchers.IO) {
+    runCatching {
+        val conn = (URL(jsonUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            conn.disconnect()
+            return@runCatching null
+        }
+        val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        conn.disconnect()
+        val obj = JSONObject(raw)
+        AppUpdateInfo(
+            versionCode = obj.optInt("versionCode", 1),
+            versionName = obj.optString("versionName", ""),
+            title = obj.optString("title", "Nova atualização disponível"),
+            notes = obj.optString("notes", ""),
+            apkUrl = obj.optString("apkUrl", "https://github.com/Tiagoimpo/tm-timbres-/releases")
+                .ifBlank { "https://github.com/Tiagoimpo/tm-timbres-/releases" }
+        )
+    }.getOrNull()
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -815,6 +875,17 @@ fun TmTimbresApp(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val localVersionCode = remember(ctx) { currentVersionCode(ctx) }
+    var remoteUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var updateDismissed by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val info = checkRemoteUpdate()
+        if (info != null && info.versionCode > localVersionCode) {
+            remoteUpdate = info
+        }
+    }
+
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var studyTab by rememberSaveable { mutableIntStateOf(0) }
     var webZoom by rememberSaveable { mutableIntStateOf(85) }
@@ -892,6 +963,15 @@ fun TmTimbresApp(
     var recStart by remember { mutableLongStateOf(0L) }
     val dawHandler = remember { Handler(Looper.getMainLooper()) }
     var micPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    fun openUpdateUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }.onFailure {
+            Toast.makeText(ctx, "Não foi possível abrir o link de atualização.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun saveAll() {
         profiles[activeProf] = midiMap.toMutableMap()
@@ -1366,6 +1446,51 @@ fun TmTimbresApp(
                 ) { Text("PANIC", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF5350)) }
             }
 
+            val pendingUpdate = remoteUpdate
+            if (pendingUpdate != null && pendingUpdate.versionCode > localVersionCode && !updateDismissed) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF28200B))
+                        .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (pendingUpdate.versionName.isNotBlank()) "${pendingUpdate.title} (${pendingUpdate.versionName})"
+                            else pendingUpdate.title,
+                            color = Color(0xFFFFCA28),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (pendingUpdate.notes.isNotBlank()) {
+                            Text(
+                                pendingUpdate.notes,
+                                color = Color(0xFFF8FAFC),
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { openUpdateUrl(pendingUpdate.apkUrl) },
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) { Text("Atualizar", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    TextButton(
+                        onClick = { updateDismissed = true },
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) { Text("Depois", fontSize = 10.sp) }
+                }
+            }
+
             disconnectMsg?.let { msg ->
                 Row(
                     Modifier
@@ -1607,6 +1732,32 @@ fun TmTimbresApp(
                                             badge = "~${String.format("%.1f", latencyMs)} ms · ${bufferBursts}x",
                                             accent = Color(0xFF4FC3F7)
                                         ) {
+                                            val upd = remoteUpdate
+                                            if (upd != null && upd.versionCode > localVersionCode) {
+                                                Row(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Color(0xFF28200B))
+                                                        .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(8.dp))
+                                                        .padding(8.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        "Versão ${upd.versionName.ifBlank { upd.versionCode.toString() }} disponível",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFFFFCA28),
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Button(
+                                                        onClick = { openUpdateUrl(upd.apkUrl) },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp),
+                                                        modifier = Modifier.height(28.dp)
+                                                    ) { Text("Atualizar", fontSize = 10.sp) }
+                                                }
+                                            }
                                             KontaktLevelMeter(level01 = masterVol, muted = muted)
                                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 listOf(1 to "1x Ultra", 2 to "2x Padrão", 4 to "4x Estável").forEach { (b, lbl) ->
