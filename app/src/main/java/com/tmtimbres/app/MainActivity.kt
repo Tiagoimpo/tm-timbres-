@@ -116,10 +116,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun hideBars() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
+        runCatching {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -160,11 +162,11 @@ class MainActivity : ComponentActivity() {
         currentBufferBursts = prefsRepo.getBufferBursts()
         autoConnectMidiEnabled = prefsRepo.isAutoConnectMidi()
 
-        requestAudioFocus(concurrent)
-        nativeStartAudio()
-        setupMidi()
-        refreshAudio(autoPreferPlate = true)
-        CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() }
+        runCatching { requestAudioFocus(concurrent) }
+        runCatching { nativeStartAudio() }
+        runCatching { setupMidi() }
+        runCatching { refreshAudio(autoPreferPlate = true) }
+        runCatching { CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() } }
 
         val vol = prefsRepo.getMasterVolume()
         val oct = prefsRepo.getBaseOctave()
@@ -175,8 +177,8 @@ class MainActivity : ComponentActivity() {
         val scenes = prefsRepo.getScenes(layers)
         val activeScene = prefsRepo.getActiveSceneName()
 
-        nativeSetMasterGain(vol)
-        applyLayersNative(layers)
+        runCatching { nativeSetMasterGain(vol) }
+        runCatching { applyLayersNative(layers) }
 
         setContent {
             TmTimbresApp(
@@ -210,7 +212,7 @@ class MainActivity : ComponentActivity() {
                 onRegisterMidiDisconnected = { onMidiRemoved = it },
                 onRegisterAutoAudioSelected = { onAutoAudioSelected = it },
                 onRefreshAudioDevices = { refreshAudio(autoPreferPlate = true) },
-                onGetLatencyMs = ::nativeGetEstimatedLatencyMs,
+                onGetLatencyMs = { runCatching { nativeGetEstimatedLatencyMs() }.getOrDefault(0f) },
                 onSelectAudioDevice = { id, bursts, autoMidi, conc ->
                     currentBufferBursts = bursts.coerceIn(1, 6)
                     autoConnectMidiEnabled = autoMidi
@@ -229,17 +231,17 @@ class MainActivity : ComponentActivity() {
                 },
                 onExportBackupJson = prefsRepo::buildBackup,
                 onImportBackupJson = prefsRepo::parseBackup,
-                onNoteOn = ::nativeNoteOn,
-                onNoteOff = ::nativeNoteOff,
-                onPitchBend = ::nativeSetPitchBend,
-                onSustain = ::nativeSetSustain,
+                onNoteOn = { k, v -> runCatching { nativeNoteOn(k, v) } },
+                onNoteOff = { k -> runCatching { nativeNoteOff(k) } },
+                onPitchBend = { pb -> runCatching { nativeSetPitchBend(pb) } },
+                onSustain = { down -> runCatching { nativeSetSustain(down) } },
                 onMasterGain = { g ->
-                    nativeSetMasterGain(g)
+                    runCatching { nativeSetMasterGain(g) }
                     prefsRepo.saveMasterVolume(g)
                 },
                 onAllNotesOff = {
-                    nativeSetSustain(false)
-                    nativeAllNotesOff()
+                    runCatching { nativeSetSustain(false) }
+                    runCatching { nativeAllNotesOff() }
                 },
                 onSaveChords = { txt -> prefsRepo.saveChordsText(txt) },
                 onStartMicCapture = wavExporter::startMicCapture,
@@ -250,20 +252,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applySingleLayerNative(l: LayerUiState) {
-        nativeSetLayerConfig(
-            l.index,
-            l.enabled,
-            l.presetIndex.coerceAtLeast(0),
-            l.minKey,
-            l.maxKey,
-            l.octaveOffset,
-            l.volume01
-        )
+        runCatching {
+            nativeSetLayerConfig(
+                l.index,
+                l.enabled,
+                l.presetIndex.coerceAtLeast(0),
+                l.minKey,
+                l.maxKey,
+                l.octaveOffset,
+                l.volume01
+            )
+        }
     }
 
     private fun applyLayersNative(list: List<LayerUiState>) {
         list.forEach { l ->
-            if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) nativeLoadLayerSoundFont(l.index, l.sfPath)
+            if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
+                runCatching { nativeLoadLayerSoundFont(l.index, l.sfPath) }
+            }
             applySingleLayerNative(l)
         }
     }
@@ -318,10 +324,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyAudio(devId: Int, bursts: Int, concurrent: Boolean) {
-        requestAudioFocus(concurrent)
+        runCatching { requestAudioFocus(concurrent) }
         @Suppress("DEPRECATION")
-        audioManager?.isSpeakerphoneOn = (devId <= 0)
-        nativeSetAudioOutputConfig(if (devId > 0) devId else 0, bursts.coerceIn(1, 6))
+        runCatching { audioManager?.isSpeakerphoneOn = (devId <= 0) }
+        runCatching { nativeSetAudioOutputConfig(if (devId > 0) devId else 0, bursts.coerceIn(1, 6)) }
     }
 
     private fun listSavedSfs(): List<SavedSfItem> {
@@ -423,8 +429,8 @@ class MainActivity : ComponentActivity() {
                     val active = activeMidiIds.remove(d.id)
                     openedMidiDevices.remove(d.id)?.close()
                     midiDevices.removeAll { it.id == d.id }
-                    nativeSetSustain(false)
-                    nativeAllNotesOff()
+                    runCatching { nativeSetSustain(false) }
+                    runCatching { nativeAllNotesOff() }
                     if (active) onMidiRemoved?.invoke(nm)
                 }
             }
@@ -478,8 +484,8 @@ class MainActivity : ComponentActivity() {
         } else {
             activeMidiIds.remove(entry.id)
             midiIoHandler.post { openedMidiDevices.remove(entry.id)?.close() }
-            nativeSetSustain(false)
-            nativeAllNotesOff()
+            runCatching { nativeSetSustain(false) }
+            runCatching { nativeAllNotesOff() }
         }
     }
 
@@ -499,10 +505,10 @@ class MainActivity : ComponentActivity() {
                         val v = msg[i + 2].toInt() and 0x7F
                         if (v == 0) {
                             mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
-                            nativeNoteOff(n)
+                            runCatching { nativeNoteOff(n) }
                         } else {
                             mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }
-                            nativeNoteOn(n, v / 127f)
+                            runCatching { nativeNoteOn(n, v / 127f) }
                         }
                     }
                     i += 3
@@ -511,7 +517,7 @@ class MainActivity : ComponentActivity() {
                     if (i + 2 < end) {
                         val n = msg[i + 1].toInt() and 0x7F
                         mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
-                        nativeNoteOff(n)
+                        runCatching { nativeNoteOff(n) }
                     }
                     i += 3
                 }
@@ -521,11 +527,11 @@ class MainActivity : ComponentActivity() {
                         val v7 = msg[i + 2].toInt() and 0x7F
                         if (cc == 64) {
                             val down = v7 >= 64
-                            nativeSetSustain(down)
+                            runCatching { nativeSetSustain(down) }
                             mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
                         } else if (cc == 120 || cc == 123) {
-                            nativeSetSustain(false)
-                            nativeAllNotesOff()
+                            runCatching { nativeSetSustain(false) }
+                            runCatching { nativeAllNotesOff() }
                             mainHandler.post { onMidiCode?.invoke("PANIC", 0) }
                         } else {
                             mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
@@ -534,7 +540,11 @@ class MainActivity : ComponentActivity() {
                     i += 3
                 }
                 0xE0 -> {
-                    if (i + 2 < end) nativeSetPitchBend(((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F))
+                    if (i + 2 < end) {
+                        runCatching {
+                            nativeSetPitchBend(((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F))
+                        }
+                    }
                     i += 3
                 }
                 else -> i++
@@ -544,20 +554,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        nativeSetSustain(false)
-        nativeAllNotesOff()
+        runCatching { nativeSetSustain(false) }
+        runCatching { nativeAllNotesOff() }
     }
 
     override fun onDestroy() {
-        wavExporter.stopMicCapture()
-        nativeSetSustain(false)
-        nativeAllNotesOff()
+        runCatching { wavExporter.stopMicCapture() }
+        runCatching { nativeSetSustain(false) }
+        runCatching { nativeAllNotesOff() }
         scope.cancel()
         openedMidiDevices.values.forEach { runCatching { it.close() } }
         openedMidiDevices.clear()
-        deviceCallback?.let { midiManager?.unregisterDeviceCallback(it) }
+        deviceCallback?.let { runCatching { midiManager?.unregisterDeviceCallback(it) } }
         midiIoThread.quitSafely()
-        nativeStopAudio()
+        runCatching { nativeStopAudio() }
         super.onDestroy()
     }
 }
