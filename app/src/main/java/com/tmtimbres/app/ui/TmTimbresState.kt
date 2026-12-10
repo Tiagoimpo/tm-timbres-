@@ -72,7 +72,7 @@ class TmTimbresState(
     val scenes = mutableStateMapOf<String, List<LayerUiState>>()
 
     val pressed = mutableStateListOf<Int>()
-    val pendingRelease = mutableStateSetOf<Int>()
+    val pendingRelease = mutableStateListOf<Int>()
 
     val tracks = mutableStateListOf(
         DawTrackState(1, "Canal 1 · Piano/MIDI", "MIDI / TECLADO", armed = true),
