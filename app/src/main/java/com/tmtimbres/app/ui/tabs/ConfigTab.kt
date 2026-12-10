@@ -56,6 +56,20 @@ private val TextPrimary = Color(0xFFF8FAFC)
 private val TextSecondary = Color(0xFFCBD5E1)
 private val DarkInk = Color(0xFF090C10)
 
+private fun resolveUpdateUrl(info: AppUpdateInfo?): String {
+    if (info == null) return ""
+    val candidates = listOf("downloadUrl", "url", "apkUrl", "updateUrl")
+    for (prop in candidates) {
+        val value = runCatching {
+            val getterName = "get" + prop.replaceFirstChar { it.uppercase() }
+            val method = info.javaClass.methods.firstOrNull { it.name == getterName && it.parameterCount == 0 }
+            method?.invoke(info) as? String
+        }.getOrNull()
+        if (!value.isNullOrBlank()) return value
+    }
+    return ""
+}
+
 @Composable
 private fun ConfigSectionCard(
     title: String,
@@ -190,7 +204,6 @@ fun ConfigTab(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Sub-abas limpas: apenas Áudio, MIDI e Backup
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -417,7 +430,8 @@ fun ConfigTab(
                         }
                     }
 
-                    if (remoteUpdate != null && remoteUpdate.versionCode > localVersionCode) {
+                    val updateUrl = resolveUpdateUrl(remoteUpdate)
+                    if (remoteUpdate != null && remoteUpdate.versionCode > localVersionCode && updateUrl.isNotBlank()) {
                         ConfigSectionCard(
                             title = "ATUALIZAÇÃO DISPONÍVEL",
                             badge = "v${remoteUpdate.versionCode}",
@@ -429,7 +443,7 @@ fun ConfigTab(
                                 color = TextSecondary
                             )
                             Button(
-                                onClick = { onOpenUpdateUrl(remoteUpdate.url) },
+                                onClick = { onOpenUpdateUrl(updateUrl) },
                                 colors = ButtonDefaults.buttonColors(containerColor = AmberMain)
                             ) {
                                 Text(
