@@ -5,20 +5,29 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -26,6 +35,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,10 +47,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.tmtimbres.app.model.BackupBundle
 import com.tmtimbres.app.model.LayerSfLoadResult
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.model.SavedSfItem
+
+private fun timbreIconForItem(item: SavedSfItem): String {
+    val text = "${item.category} ${item.name}".lowercase()
+    return when {
+        "piano" in text || "grand" in text || "rhodes" in text || "dx7" in text -> "🎹"
+        "string" in text || "viol" in text || "orchest" in text -> "🎻"
+        "pad" in text || "choir" in text || "ambient" in text -> "🌊"
+        "synth" in text || "lead" in text || "brass" in text -> "🎛️"
+        "organ" in text || "hammond" in text -> "🎹"
+        else -> "🎵"
+    }
+}
 
 @Composable
 fun TmAppDialogs(
@@ -165,99 +192,279 @@ fun TmAppDialogs(
                 presetCache[l.sfPath].orEmpty()
             }
 
-            AlertDialog(
-                onDismissRequest = {
+            var searchQuery by remember(dialog, safeIdx, activeSfLabel) { mutableStateOf("") }
+            var selectedCategory by remember(dialog, safeIdx) { mutableStateOf("TUDO") }
+            var favorites by remember { mutableStateOf(setOf<String>()) }
+
+            val categories = listOf(
+                "TUDO",
+                "PIANOS",
+                "STRINGS",
+                "PADS",
+                "SYNTHS",
+                "ÓRGÃOS / OUTROS",
+                "FAVORITOS",
+                "IMPORTADOS"
+            )
+
+            val filteredItems = remember(effectiveSfList, searchQuery, selectedCategory, favorites) {
+                effectiveSfList.filter { item ->
+                    val text = "${item.category} ${item.name} ${item.path}".lowercase()
+                    val isImported = "import" in text ||
+                        item.path.startsWith("/storage") ||
+                        item.path.startsWith("content://")
+                    val keyId = item.path.ifBlank { item.name }
+                    val isFav = favorites.contains(keyId)
+
+                    val catMatch = when (selectedCategory) {
+                        "TUDO" -> true
+                        "IMPORTADOS" -> isImported
+                        "FAVORITOS" -> isFav
+                        "PIANOS" -> "piano" in text || "grand" in text || "rhodes" in text || "dx7" in text
+                        "STRINGS" -> "string" in text || "viol" in text || "orchest" in text
+                        "PADS" -> "pad" in text || "choir" in text || "ambient" in text
+                        "SYNTHS" -> "synth" in text || "lead" in text || "brass" in text
+                        "ÓRGÃOS / OUTROS" -> "organ" in text || "hammond" in text ||
+                            (!isImported && "piano" !in text && "string" !in text && "pad" !in text && "synth" !in text)
+                        else -> true
+                    }
+
+                    val q = searchQuery.trim()
+                    val queryMatch = q.isBlank() ||
+                        item.name.contains(q, ignoreCase = true) ||
+                        item.category.contains(q, ignoreCase = true)
+
+                    catMatch && queryMatch
+                }
+            }
+
+            val filteredPresets = remember(ps, searchQuery) {
+                val q = searchQuery.trim()
+                ps.mapIndexedNotNull { idx, name ->
+                    if (q.isBlank() || name.contains(q, ignoreCase = true)) idx to name else null
+                }
+            }
+
+            fun dismissPickSf(restorePreview: Boolean) {
+                if (restorePreview) {
                     previewLayerBackup?.let { orig ->
                         layers[safeIdx] = orig
                         onLayerChanged(orig)
                     }
-                    onClearPreviewBackup()
-                    onSelectSfGroup(null)
-                    onSetInsideSfPresets(false)
-                    onCloseDialog()
-                },
-                containerColor = Color(0xFF10141C),
-                title = {
+                }
+                onClearPreviewBackup()
+                onSelectSfGroup(null)
+                onSetInsideSfPresets(false)
+                onCloseDialog()
+            }
+
+            Dialog(
+                onDismissRequest = { dismissPickSf(restorePreview = true) },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.95f)
+                        .fillMaxHeight(0.90f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0E141F))
+                        .border(1.5.dp, Color(0xFFFFB300), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Cabeçalho com símbolo, título, botão importar e busca
                     Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF261E0D))
+                                .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(text = "🎛️", fontSize = 14.sp)
+                        }
+
                         Text(
-                            if (activeSfLabel != null) "Slot ${safeIdx + 1} · $activeSfLabel"
-                            else "Slot ${safeIdx + 1} · Timbres",
-                            fontWeight = FontWeight.Bold,
+                            text = if (activeSfLabel != null) {
+                                "CAMADA C${safeIdx + 1} · $activeSfLabel"
+                            } else {
+                                "ESCOLHER TIMBRE · CAMADA C${safeIdx + 1}"
+                            },
                             fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFFFFCA28),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (activeSfLabel != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        onSetInsideSfPresets(false)
-                                        onSelectSfGroup(null)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.height(28.dp)
-                                ) { Text("Voltar", fontSize = 10.sp) }
-                            }
-                            FilledTonalButton(
+
+                        if (activeSfLabel != null) {
+                            OutlinedButton(
                                 onClick = {
                                     onSetInsideSfPresets(false)
-                                    onCloseDialog()
-                                    onPickSfForLayer(safeIdx)
+                                    onSelectSfGroup(null)
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier.height(28.dp)
-                            ) { Text("+ .sf2", fontSize = 10.sp) }
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text("Voltar", fontSize = 10.sp)
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                onSetInsideSfPresets(false)
+                                onCloseDialog()
+                                onPickSfForLayer(safeIdx)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF8F00)),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text(
+                                text = "+ IMPORTAR SOUNDFONT (.SF2)",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF090C10)
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            placeholder = { Text("Buscar timbre...", fontSize = 11.sp) },
+                            modifier = Modifier.width(180.dp)
+                        )
+
+                        OutlinedButton(
+                            onClick = { dismissPickSf(restorePreview = true) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("✕", fontSize = 12.sp)
                         }
                     }
-                },
-                text = {
-                    LazyColumn(
-                        Modifier.heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        if (activeSfLabel != null) {
-                            itemsIndexed(ps) { pi, pn ->
-                                val selectedPreset = l.presetIndex == pi
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (selectedPreset) Color(0xFF243146) else Color(0xFF161C27))
-                                        .border(
-                                            1.dp,
-                                            if (selectedPreset) Color(0xFFFFB300) else Color(0xFF263042),
-                                            RoundedCornerShape(8.dp)
+
+                    // Filtros de categoria (quando na lista de arquivos/timbres)
+                    if (activeSfLabel == null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            categories.forEach { cat ->
+                                val active = selectedCategory == cat
+                                val isImportedChip = cat == "IMPORTADOS"
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            when {
+                                                active -> Color(0xFFFFB300)
+                                                isImportedChip -> Color(0xFF102A24)
+                                                else -> Color(0xFF182234)
+                                            }
                                         )
-                                        .clickable { onSelectPresetForLayer(safeIdx, pi, pn) }
-                                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isImportedChip) Color(0xFF26A69A) else Color(0xFF28354B),
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
+                                        .clickable { selectedCategory = cat }
+                                        .padding(horizontal = 11.dp, vertical = 5.dp)
                                 ) {
                                     Text(
-                                        "${pi + 1}. $pn",
+                                        text = if (isImportedChip && !active) "• IMPORTADOS" else cat,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            active -> Color(0xFF090C10)
+                                            isImportedChip -> Color(0xFF4DB6AC)
+                                            else -> Color(0xFFCBD5E1)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Grade de presets internos ou grade de SoundFonts / timbres
+                    if (activeSfLabel != null) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 175.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            items(filteredPresets.size) { idx ->
+                                val (pi, pn) = filteredPresets[idx]
+                                val selectedPreset = l.presetIndex == pi
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selectedPreset) Color(0xFF252419) else Color(0xFF141C2B))
+                                        .border(
+                                            width = if (selectedPreset) 2.dp else 1.dp,
+                                            color = if (selectedPreset) Color(0xFFFFCA28) else Color(0xFF28354B),
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            onSelectPresetForLayer(safeIdx, pi, pn)
+                                            onSaveAll()
+                                        }
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(Color(0xFF1D283B)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("🎹", fontSize = 14.sp)
+                                    }
+                                    Text(
+                                        text = "${pi + 1}. $pn",
                                         fontSize = 12.sp,
-                                        fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.Normal,
-                                        color = Color(0xFFF8FAFC),
+                                        fontWeight = if (selectedPreset) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (selectedPreset) Color(0xFFFFCA28) else Color(0xFFF8FAFC),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     if (selectedPreset) {
                                         Text(
-                                            "ATIVO",
-                                            fontSize = 9.sp,
+                                            text = "✓",
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color(0xFFFFCA28)
                                         )
                                     }
                                 }
                             }
-                        } else {
-                            items(effectiveSfList) { item ->
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 185.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            items(filteredItems.size) { idx ->
+                                val item = filteredItems[idx]
                                 val lbl = "${item.category}/${item.name}"
                                 val isSingleDirect = item.category.equals("timbres", ignoreCase = true) ||
                                     item.category.equals("avulsos", ignoreCase = true) ||
@@ -265,16 +472,17 @@ fun TmAppDialogs(
                                     item.name.endsWith(".tmsf", ignoreCase = true) ||
                                     item.name.endsWith(".inst", ignoreCase = true)
                                 val isSelectedNow = l.sfPath == item.path && l.enabled
+                                val keyId = item.path.ifBlank { item.name }
+                                val isFav = favorites.contains(keyId)
 
                                 Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSelectedNow) Color(0xFF243146) else Color(0xFF161C27))
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSelectedNow) Color(0xFF252419) else Color(0xFF141C2B))
                                         .border(
-                                            1.dp,
-                                            if (isSelectedNow) Color(0xFFFFB300) else Color(0xFF263042),
-                                            RoundedCornerShape(8.dp)
+                                            width = if (isSelectedNow) 2.dp else 1.dp,
+                                            color = if (isSelectedNow) Color(0xFFFFCA28) else Color(0xFF28354B),
+                                            shape = RoundedCornerShape(10.dp)
                                         )
                                         .clickable {
                                             if (!isSingleDirect) {
@@ -282,61 +490,101 @@ fun TmAppDialogs(
                                                 onSetInsideSfPresets(true)
                                             }
                                             onSelectSfItemForLayer(safeIdx, item)
+                                            onSaveAll()
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        if (isSingleDirect) item.name.substringBeforeLast(".") else "[${item.category}] ${item.name}",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelectedNow) FontWeight.Bold else FontWeight.Normal,
-                                        color = Color(0xFFF8FAFC),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (isSingleDirect) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF1D283B)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(text = timbreIconForItem(item), fontSize = 16.sp)
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Text(
-                                            if (isSelectedNow) "SELECIONADO" else "USAR",
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFF4CAF50)
-                                        )
-                                    } else {
-                                        Text(
-                                            "ABRIR >",
-                                            fontSize = 10.sp,
+                                            text = if (isSingleDirect) item.name.substringBeforeLast(".") else item.name,
+                                            fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFFFCA28)
+                                            color = if (isSelectedNow) Color(0xFFFFCA28) else Color(0xFFF8FAFC),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = item.category.ifBlank { "SoundFont" },
+                                            fontSize = 10.sp,
+                                            color = Color(0xFF94A3B8),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+
+                                    Text(
+                                        text = if (isSelectedNow) "✓" else if (isFav) "★" else "☆",
+                                        fontSize = 13.sp,
+                                        color = if (isSelectedNow || isFav) Color(0xFFFFCA28) else Color(0xFF64748B),
+                                        modifier = Modifier.clickable {
+                                            favorites = if (isFav) favorites - keyId else favorites + keyId
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
-                },
-                confirmButton = {
-                    Button(onClick = {
-                        onSaveAll()
-                        onClearPreviewBackup()
-                        onSelectSfGroup(null)
-                        onSetInsideSfPresets(false)
-                        onCloseDialog()
-                        Toast.makeText(ctx, "Timbre confirmado!", Toast.LENGTH_SHORT).show()
-                    }) { Text("Concluir") }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        previewLayerBackup?.let { orig ->
-                            layers[safeIdx] = orig
-                            onLayerChanged(orig)
+
+                    // Rodapé com timbre atual, contagem e botão Fechar e Usar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Camada C${safeIdx + 1}: ${l.presetName.ifBlank { "Sem timbre" }}",
+                            fontSize = 11.sp,
+                            color = Color(0xFF94A3B8),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (activeSfLabel != null) {
+                                "${filteredPresets.size} timbres"
+                            } else {
+                                "${filteredItems.size} de ${effectiveSfList.size}"
+                            },
+                            fontSize = 11.sp,
+                            color = Color(0xFFCBD5E1),
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                        Button(
+                            onClick = {
+                                onSaveAll()
+                                onClearPreviewBackup()
+                                onSelectSfGroup(null)
+                                onSetInsideSfPresets(false)
+                                onCloseDialog()
+                                Toast.makeText(ctx, "Timbre confirmado!", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300))
+                        ) {
+                            Text(
+                                text = "[ Fechar e Usar ]",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF090C10)
+                            )
                         }
-                        onClearPreviewBackup()
-                        onSelectSfGroup(null)
-                        onSetInsideSfPresets(false)
-                        onCloseDialog()
-                    }) { Text("Cancelar") }
+                    }
                 }
-            )
+            }
         }
 
         "slot_config" -> {
