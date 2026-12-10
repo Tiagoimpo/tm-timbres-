@@ -853,6 +853,7 @@ fun TmTimbresApp(
     val presetsCache = remember { mutableStateMapOf<Int, List<String>>() }
     var previewLayerBackup by remember { mutableStateOf<LayerUiState?>(null) }
     var selectedSfGroup by remember { mutableStateOf<String?>(null) }
+    var insideSfPresets by remember { mutableStateOf(false) }
 
     var activeProf by rememberSaveable { mutableStateOf(initialActiveProfileName) }
     val profiles = remember {
@@ -1156,6 +1157,7 @@ fun TmTimbresApp(
         slotIdx = targetSlot
         previewLayerBackup = layers[targetSlot]
         selectedSfGroup = null
+        insideSfPresets = false
         if (layers[targetSlot].sfPath.isNotBlank() && presetsCache[targetSlot] == null) {
             onLoadLayerSfPath(targetSlot, layers[targetSlot].sfPath, layers[targetSlot].sfLabel) { r ->
                 if (r.ok) presetsCache[targetSlot] = r.presets
@@ -1301,6 +1303,7 @@ fun TmTimbresApp(
                         enabled = true
                     ).also(onLayerChanged)
                     selectedSfGroup = res.label
+                    insideSfPresets = true
                     dialog = "pick_sf"
                 }
             }
@@ -2736,7 +2739,11 @@ fun TmTimbresApp(
         when (dialog) {
             "pick_sf" -> {
                 val l = layers[slotIdx]
-                val activeSfLabel = selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
+                val activeSfLabel = if (insideSfPresets) {
+                    selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 val ps = presetsCache[slotIdx].orEmpty()
 
                 AlertDialog(
@@ -2747,6 +2754,7 @@ fun TmTimbresApp(
                         }
                         previewLayerBackup = null
                         selectedSfGroup = null
+                        insideSfPresets = false
                         dialog = null
                     },
                     containerColor = Color(0xFF10141C),
@@ -2763,6 +2771,7 @@ fun TmTimbresApp(
                             item {
                                 Button(
                                     onClick = {
+                                        insideSfPresets = false
                                         dialog = null
                                         sfPicker.launch(arrayOf("*/*"))
                                     },
@@ -2772,7 +2781,10 @@ fun TmTimbresApp(
                             if (activeSfLabel != null) {
                                 item {
                                     OutlinedButton(
-                                        onClick = { selectedSfGroup = null },
+                                        onClick = {
+                                            insideSfPresets = false
+                                            selectedSfGroup = null
+                                        },
                                         modifier = Modifier.fillMaxWidth()
                                     ) { Text("← Voltar para arquivos / subpastas", fontSize = 11.sp) }
                                 }
@@ -2817,6 +2829,7 @@ fun TmTimbresApp(
                                             .background(Color(0xFF161C27))
                                             .clickable {
                                                 selectedSfGroup = lbl
+                                                insideSfPresets = true
                                                 onLoadLayerSfPath(slotIdx, item.path, lbl) { r ->
                                                     if (r.ok) {
                                                         presetsCache[slotIdx] = r.presets
@@ -2848,6 +2861,7 @@ fun TmTimbresApp(
                             saveAll()
                             previewLayerBackup = null
                             selectedSfGroup = null
+                            insideSfPresets = false
                             dialog = null
                             Toast.makeText(ctx, "Timbre confirmado!", Toast.LENGTH_SHORT).show()
                         }) { Text("Concluir") }
@@ -2860,6 +2874,7 @@ fun TmTimbresApp(
                             }
                             previewLayerBackup = null
                             selectedSfGroup = null
+                            insideSfPresets = false
                             dialog = null
                         }) { Text("Cancelar") }
                     }
