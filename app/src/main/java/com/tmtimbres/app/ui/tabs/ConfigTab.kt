@@ -1,19 +1,31 @@
 package com.tmtimbres.app.ui.tabs
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,14 +34,80 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.MidiDeviceEntry
 import com.tmtimbres.app.network.AppUpdateInfo
-import com.tmtimbres.app.ui.KontaktModuleCard
+import kotlin.math.roundToInt
+
+private val BgCanvas = Color(0xFF090D14)
+private val CardSurface = Color(0xFF121A26)
+private val CardElevated = Color(0xFF182232)
+private val BorderSubtle = Color(0xFF263449)
+private val AmberMain = Color(0xFFFFB300)
+private val AmberSoft = Color(0xFFFFD54F)
+private val CyanAccent = Color(0xFF29B6F6)
+private val TextPrimary = Color(0xFFF8FAFC)
+private val TextSecondary = Color(0xFFCBD5E1)
+private val DarkInk = Color(0xFF090C10)
+
+@Composable
+private fun ConfigSectionCard(
+    title: String,
+    badge: String? = null,
+    badgeColor: Color = CyanAccent,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CardSurface)
+            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = AmberSoft,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            badge?.let {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(badgeColor.copy(alpha = 0.16f))
+                        .border(1.dp, badgeColor.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = it,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        content()
+    }
+}
 
 @Composable
 fun ConfigTab(
@@ -80,248 +158,500 @@ fun ConfigTab(
     onOpenUpdateUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var apiKeyDraft by remember { mutableStateOf("") }
+    val section = remember(configSection) {
+        when (configSection) {
+            "midi" -> "midi"
+            "backup" -> "backup"
+            else -> "audio"
+        }
+    }
+
+    val externalDevice = remember(audioDevices) {
+        audioDevices.firstOrNull { dev ->
+            val label = dev.label.lowercase()
+            dev.id != 0 &&
+                "alto-falante" !in label &&
+                "speaker" !in label &&
+                ("usb" in label || "placa" in label || "interface" in label || "dac" in label || "fone" in label || "headset" in label || "extern" in label || dev.id > 0)
+        }
+    }
+
+    val speakerDevice = remember(audioDevices) {
+        audioDevices.firstOrNull { dev ->
+            val label = dev.label.lowercase()
+            "alto-falante" in label || "speaker" in label || dev.id == 0
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .background(BgCanvas)
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Sub-abas limpas: apenas Áudio, MIDI e Backup
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             listOf(
-                "audio" to "Áudio",
+                "audio" to "Áudio & Latência",
                 "midi" to "MIDI",
-                "cenas" to "Cenas & Tela",
-                "estudo" to "Cifras & IA",
-                "sistema" to "Sistema"
-            ).forEach { (sec, lbl) ->
-                FilterChip(
-                    selected = configSection == sec,
-                    onClick = { onOpenSection(sec) },
-                    label = { Text(lbl, fontSize = 10.sp) }
-                )
+                "backup" to "Backup"
+            ).forEach { (key, label) ->
+                val selected = section == key
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) AmberMain else CardSurface)
+                        .border(1.dp, if (selected) AmberSoft else BorderSubtle, RoundedCornerShape(9.dp))
+                        .clickable { onOpenSection(key) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) DarkInk else TextPrimary
+                    )
+                }
             }
         }
 
-        KontaktModuleCard(
-            title = "ÁUDIO & LATÊNCIA",
-            badge = "BURSTS: $bufferBursts · ${latencyMs.toInt()}ms",
-            accent = Color(0xFF4FC3F7)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FilterChip(
-                    selected = audioId == -1,
-                    onClick = { onSelectAudioId(-1) },
-                    label = { Text("Saída Padrão", fontSize = 10.sp) }
-                )
-                audioDevices.forEach { dev ->
-                    FilterChip(
-                        selected = audioId == dev.id,
-                        onClick = { onSelectAudioId(dev.id) },
-                        label = {
-                            Text(
-                                if (dev.isUsbPlate) "USB • ${dev.label}" else dev.label,
-                                fontSize = 10.sp
+            when (section) {
+                "midi" -> {
+                    ConfigSectionCard(
+                        title = "PERFIL & SINAL MIDI",
+                        badge = lastMidiSignal.ifBlank { "AGUARDANDO" },
+                        badgeColor = CyanAccent
+                    ) {
+                        Text(
+                            text = "Perfil ativo: ${activeProf.ifBlank { "Padrão" }}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Conexão automática MIDI",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Conecta automaticamente ao plugar o controlador",
+                                    fontSize = 10.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = autoMidi,
+                                onCheckedChange = onToggleAutoMidi,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = DarkInk,
+                                    checkedTrackColor = AmberMain
+                                )
                             )
                         }
-                    )
-                }
-                OutlinedButton(onClick = onRefreshAudio) {
-                    Text("Atualizar Áudio", fontSize = 10.sp)
-                }
-            }
 
-            Text("Volume Mestre: ${(masterVol * 100).toInt()}%${if (muted) " (MUDO)" else ""}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Slider(
-                value = masterVol,
-                onValueChange = onMasterVolChange,
-                onValueChangeFinished = onMasterVolDone
-            )
+                        if (profileNames.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                profileNames.forEach { pName ->
+                                    val isCurrent = pName == activeProf
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isCurrent) AmberMain else CardElevated)
+                                            .border(1.dp, if (isCurrent) AmberSoft else BorderSubtle, RoundedCornerShape(8.dp))
+                                            .clickable { onSwitchProfile(pName) }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = pName,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isCurrent) DarkInk else TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
-            Text("Buffer / Bursts: $bufferBursts", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Slider(
-                value = bufferBursts.toFloat(),
-                onValueChange = { onSelectBufferBursts(it.toInt().coerceIn(1, 6)) },
-                valueRange = 1f..6f
-            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = newName,
+                                onValueChange = onNewNameChange,
+                                singleLine = true,
+                                label = { Text("Novo perfil MIDI", fontSize = 11.sp) },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = TextPrimary,
+                                    unfocusedTextColor = TextPrimary,
+                                    focusedBorderColor = AmberMain,
+                                    unfocusedBorderColor = BorderSubtle,
+                                    focusedLabelColor = AmberSoft,
+                                    unfocusedLabelColor = TextSecondary
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val clean = newName.trim()
+                                    if (clean.isNotEmpty()) onCreateProfile(clean)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberMain)
+                            ) {
+                                Text("Criar", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DarkInk)
+                            }
+                        }
+                    }
 
-            FilterChip(
-                selected = concurrent,
-                onClick = { onToggleConcurrent(!concurrent) },
-                label = { Text("Áudio Concorrente", fontSize = 10.sp) }
-            )
-        }
+                    ConfigSectionCard(
+                        title = "DISPOSITIVOS MIDI CONECTADOS",
+                        badge = "${activeMidiIds.size} ATIVOS",
+                        badgeColor = AmberSoft
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            OutlinedButton(onClick = onRefreshMidi) {
+                                Text("Atualizar MIDI", fontSize = 11.sp, color = TextPrimary)
+                            }
+                        }
 
-        KontaktModuleCard(
-            title = "DISPOSITIVOS MIDI",
-            badge = "$activeProf · $lastMidiSignal",
-            accent = Color(0xFFFFB300)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = autoMidi,
-                    onClick = { onToggleAutoMidi(!autoMidi) },
-                    label = { Text("Auto-conectar MIDI", fontSize = 10.sp) }
-                )
-                OutlinedButton(onClick = onRefreshMidi) {
-                    Text("Atualizar MIDI", fontSize = 11.sp)
-                }
-            }
-
-            if (profileNames.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    profileNames.forEach { pName ->
-                        FilterChip(
-                            selected = pName == activeProf,
-                            onClick = { onSwitchProfile(pName) },
-                            label = { Text(pName, fontSize = 10.sp) }
-                        )
+                        if (midiDevices.isEmpty()) {
+                            Text(
+                                text = "Nenhum dispositivo MIDI detectado no momento.",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                        } else {
+                            midiDevices.forEach { dev ->
+                                val connected = dev.id in activeMidiIds
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(CardElevated)
+                                        .border(1.dp, if (connected) AmberMain else BorderSubtle, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = dev.name.ifBlank { "Controlador MIDI #${dev.id}" },
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (connected) "Conectado" else "Desconectado",
+                                            fontSize = 10.sp,
+                                            color = if (connected) AmberSoft else TextSecondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = connected,
+                                        onCheckedChange = { onToggleMidiDevice(dev, it) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = DarkInk,
+                                            checkedTrackColor = AmberMain
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
 
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = onNewNameChange,
-                    singleLine = true,
-                    label = { Text("Nome (perfil ou cena)", fontSize = 10.sp) },
-                    modifier = Modifier.weight(1f)
-                )
-                Button(onClick = { if (newName.isNotBlank()) onCreateProfile(newName.trim()) }) {
-                    Text("+ Perfil", fontSize = 10.sp)
-                }
-                OutlinedButton(onClick = { if (newName.isNotBlank()) onSaveScene(newName.trim()) }) {
-                    Text("+ Cena", fontSize = 10.sp)
-                }
-            }
-
-            if (midiDevices.isEmpty()) {
-                Text("Nenhum controlador MIDI detetado.", fontSize = 11.sp, color = Color(0xFF94A3B8))
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    midiDevices.forEach { mDev ->
-                        val isConn = activeMidiIds.contains(mDev.id)
-                        FilterChip(
-                            selected = isConn,
-                            onClick = { onToggleMidiDevice(mDev, !isConn) },
-                            label = { Text(mDev.name, fontSize = 10.sp) }
+                "backup" -> {
+                    ConfigSectionCard(
+                        title = "BACKUP & RESTAURAÇÃO",
+                        badge = "JSON",
+                        badgeColor = AmberSoft
+                    ) {
+                        Text(
+                            text = "Exporte ou restaure seus perfis MIDI e configurações de forma rápida.",
+                            fontSize = 11.sp,
+                            color = TextSecondary
                         )
+                        Button(
+                            onClick = onOpenBackup,
+                            colors = ButtonDefaults.buttonColors(containerColor = AmberMain)
+                        ) {
+                            Text(
+                                text = "Abrir Backup JSON",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DarkInk
+                            )
+                        }
+                    }
+
+                    if (remoteUpdate != null && remoteUpdate.versionCode > localVersionCode) {
+                        ConfigSectionCard(
+                            title = "ATUALIZAÇÃO DISPONÍVEL",
+                            badge = "v${remoteUpdate.versionCode}",
+                            badgeColor = CyanAccent
+                        ) {
+                            Text(
+                                text = "Há uma nova versão do aplicativo disponível.",
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                            Button(
+                                onClick = { onOpenUpdateUrl(remoteUpdate.url) },
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberMain)
+                            ) {
+                                Text(
+                                    text = "Baixar Atualização",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DarkInk
+                                )
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        KontaktModuleCard(
-            title = "ECRÃ, ORIENTAÇÃO & CENAS",
-            badge = "CENA: $activeScene",
-            accent = Color(0xFF66BB6A)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("auto" to "Auto", "landscape" to "Horizontal", "portrait" to "Vertical").forEach { (mode, lbl) ->
-                    FilterChip(
-                        selected = orient == mode,
-                        onClick = { onSelectOrientation(mode) },
-                        label = { Text(lbl, fontSize = 10.sp) }
-                    )
-                }
-            }
-
-            if (sceneNames.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    sceneNames.forEach { sName ->
-                        FilterChip(
-                            selected = sName == activeScene,
-                            onClick = { onApplySceneAndReturn(sName) },
-                            label = { Text(sName, fontSize = 10.sp) }
+                else -> {
+                    ConfigSectionCard(
+                        title = "SAÍDA DE ÁUDIO & LATÊNCIA",
+                        badge = "LATÊNCIA: ${latencyMs.roundToInt()} ms",
+                        badgeColor = CyanAccent
+                    ) {
+                        Text(
+                            text = "Prioridade: Placa / Saída Externa -> Alto-falante do Celular",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextSecondary
                         )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val extSelected = externalDevice != null && audioId == externalDevice.id
+                            val spkSelected = speakerDevice != null && audioId == speakerDevice.id
+
+                            Button(
+                                onClick = {
+                                    externalDevice?.let { onSelectAudioId(it.id) } ?: onRefreshAudio()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (extSelected) AmberMain else CardElevated,
+                                    contentColor = if (extSelected) DarkInk else TextPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text(
+                                    text = if (externalDevice != null) "Placa Externa" else "Placa Externa (Auto)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    speakerDevice?.let { onSelectAudioId(it.id) } ?: onSelectAudioId(0)
+                                },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (spkSelected) AmberMain else CardElevated,
+                                    contentColor = if (spkSelected) DarkInk else TextPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text(
+                                    text = "Alto-falante Celular",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onRefreshAudio,
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text(
+                                    text = "Atualizar Áudio",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+
+                        if (audioDevices.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                audioDevices.forEach { dev ->
+                                    val selected = dev.id == audioId
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) AmberMain.copy(alpha = 0.20f) else CardElevated)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (selected) AmberMain else BorderSubtle,
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable { onSelectAudioId(dev.id) }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = dev.label.ifBlank { "Saída #${dev.id}" },
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) AmberSoft else TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-            }
-        }
 
-        KontaktModuleCard(
-            title = "CIFRAS, BUSCA & ATALHOS",
-            badge = "ESTUDO",
-            accent = Color(0xFFA78BFA)
-        ) {
-            OutlinedTextField(
-                value = chords,
-                onValueChange = onChordsChange,
-                minLines = 3,
-                maxLines = 6,
-                label = { Text("Cifras / Repertório") },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(onClick = onSaveChords) {
-                Text("Salvar Cifras")
-            }
+                    ConfigSectionCard(
+                        title = "VOLUME, BUFFER & RESPOSTA",
+                        badge = "BURSTS: $bufferBursts",
+                        badgeColor = AmberSoft
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Volume Mestre",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (muted) "MUDO (0%)" else "${(masterVol * 100).roundToInt()}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = AmberSoft
+                            )
+                        }
+                        Slider(
+                            value = if (muted) 0f else masterVol.coerceIn(0f, 1f),
+                            onValueChange = onMasterVolChange,
+                            onValueChangeFinished = onMasterVolDone,
+                            colors = SliderDefaults.colors(
+                                thumbColor = AmberSoft,
+                                activeTrackColor = AmberMain,
+                                inactiveTrackColor = CardElevated
+                            )
+                        )
 
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = ytQuery,
-                    onValueChange = onYtQueryChange,
-                    singleLine = true,
-                    label = { Text("Buscar música / cifra", fontSize = 10.sp) },
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedButton(onClick = { onSearchYouTube(ytQuery) }) {
-                    Text("YouTube", fontSize = 10.sp)
-                }
-                OutlinedButton(onClick = { onSearchWeb(ytQuery) }) {
-                    Text("Web", fontSize = 10.sp)
-                }
-            }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Buffer / Bursts",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Menor = menor latência | Maior = mais estabilidade",
+                                    fontSize = 10.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                            Text(
+                                text = "$bufferBursts",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CyanAccent
+                            )
+                        }
+                        Slider(
+                            value = bufferBursts.coerceIn(1, 6).toFloat(),
+                            valueRange = 1f..6f,
+                            steps = 4,
+                            onValueChange = { onSelectBufferBursts(it.roundToInt().coerceIn(1, 6)) },
+                            colors = SliderDefaults.colors(
+                                thumbColor = CyanAccent,
+                                activeTrackColor = CyanAccent,
+                                inactiveTrackColor = CardElevated
+                            )
+                        )
 
-            OutlinedTextField(
-                value = apiKeyDraft,
-                onValueChange = { apiKeyDraft = it },
-                singleLine = true,
-                label = { Text("Chave Gemini (via aba Estudo / IA)") },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        KontaktModuleCard(
-            title = "BACKUP & SISTEMA",
-            badge = "v$localVersionCode",
-            accent = Color(0xFFFF7043)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOpenBackup) {
-                    Text("Backup / Restaurar JSON")
-                }
-                if (remoteUpdate != null && remoteUpdate.versionCode > localVersionCode) {
-                    Button(onClick = { onOpenUpdateUrl(remoteUpdate.apkUrl) }) {
-                        Text("Baixar Atualização")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CardElevated)
+                                .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Áudio Concorrente",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Permite som junto com outros apps de áudio",
+                                    fontSize = 10.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = concurrent,
+                                onCheckedChange = onToggleConcurrent,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = DarkInk,
+                                    checkedTrackColor = AmberMain
+                                )
+                            )
+                        }
                     }
                 }
             }
