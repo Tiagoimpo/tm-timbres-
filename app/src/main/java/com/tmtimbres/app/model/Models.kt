@@ -28,7 +28,31 @@ data class DawTrackState(
     val muted: Boolean = false,
     val events: List<RecordedEvent> = emptyList(),
     val pcmBytes: ByteArray = ByteArray(0)
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (javaClass != other?.javaClass) return false
+        other as DawTrackState
+        return id == other.id &&
+            name == other.name &&
+            sourceType == other.sourceType &&
+            armed == other.armed &&
+            muted == other.muted &&
+            events == other.events &&
+            pcmBytes.contentEquals(other.pcmBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = id
+        result = 31 * result + name.hashCode()
+        result = 31 * result + sourceType.hashCode()
+        result = 31 * result + armed.hashCode()
+        result = 31 * result + muted.hashCode()
+        result = 31 * result + events.hashCode()
+        result = 31 * result + pcmBytes.contentHashCode()
+        return result
+    }
+}
 
 data class SavedDawTake(val name: String, val wavPath: String, val events: List<RecordedEvent>)
 
@@ -73,5 +97,7 @@ enum class GospelRhythm(val title: String, val defaultBpm: Int) {
     ADORA_4_4("Adoração 4/4", 72),
     PENTEC_6_8("Pentecostal 6/8", 112),
     MARCHA_FORTE("Marcha / Corinho", 128),
-    BALLAD_GOSPEL("Balada Gospel", 80)
+    BALLAD_GOSPEL("Balada Gospel", 80);
+
+    val label: String get() = title
 }
