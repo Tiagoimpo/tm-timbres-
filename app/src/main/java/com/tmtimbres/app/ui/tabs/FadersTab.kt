@@ -1,5 +1,6 @@
 package com.tmtimbres.app.ui.tabs
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,14 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.ChannelFader
-import com.tmtimbres.app.ui.KontaktLevelMeter
 import com.tmtimbres.app.ui.KontaktModuleCard
 
 private fun noteName(midi: Int): String {
@@ -74,74 +72,20 @@ fun FadersTab(
     modifier: Modifier = Modifier
 ) {
     var selectedIdx by remember { mutableIntStateOf(0) }
+    var expandedFaderIdx by remember { mutableStateOf<Int?>(0) }
+
     val safeSelectedIdx = selectedIdx.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
-    val selLayer = layers.getOrNull(safeSelectedIdx)
     val shownLayers = layers.take(visibleFaders.coerceIn(1, layers.size.coerceAtLeast(1)))
+    val activeDetailIdx = expandedFaderIdx?.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+    val detailLayer = activeDetailIdx?.let { layers.getOrNull(it) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
-                onClick = onToggleMute,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (muted) Color(0xFFD32F2F) else Color(0xFF2E7D32)
-                )
-            ) { Text(if (muted) "MUTED" else "AUDIO ON", fontWeight = FontWeight.Bold) }
-
-            Button(
-                onClick = { onExecControl("panic") },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB71C1C))
-            ) { Text("PANIC", fontWeight = FontWeight.Bold) }
-
-            Text("VOL ${(masterVol * 100).toInt()}%", fontWeight = FontWeight.Bold, color = Color(0xFFFFCA28))
-            Slider(
-                value = masterVol,
-                onValueChange = onMasterVolChange,
-                onValueChangeFinished = onMasterVolDone,
-                modifier = Modifier.width(120.dp)
-            )
-
-            OutlinedButton(onClick = { onUpdateVisibleFaders((visibleFaders - 1).coerceIn(1, 12)) }) {
-                Text("- Fader", fontSize = 10.sp)
-            }
-            Text("${shownLayers.size} Faders", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            OutlinedButton(onClick = { onUpdateVisibleFaders((visibleFaders + 1).coerceIn(1, 12)) }) {
-                Text("+ Fader", fontSize = 10.sp)
-            }
-        }
-
-        KontaktLevelMeter(level01 = if (muted) 0f else masterVol, muted = muted)
-
-        if (sceneNames.isNotEmpty()) {
-            KontaktModuleCard(title = "CENAS RÁPIDAS", badge = activeScene, accent = Color(0xFF4FC3F7)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    sceneNames.forEach { sName ->
-                        FilterChip(
-                            selected = sName == activeScene,
-                            onClick = { onApplyScene(sName) },
-                            label = { Text(sName, fontSize = 11.sp) }
-                        )
-                    }
-                }
-            }
-        }
-
         KontaktModuleCard(
             title = "FADERS DE CAMADA (${shownLayers.size})",
             badge = "C${safeSelectedIdx + 1}",
@@ -150,35 +94,72 @@ fun FadersTab(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(216.dp)
+                    .height(232.dp)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 shownLayers.forEach { l ->
                     val isSel = l.index == safeSelectedIdx
+                    val isExpanded = expandedFaderIdx == l.index
                     val ccBadge = midiMap["slot_${l.index + 1}_vol"] ?: "CC"
+                    val toggleId = "slot_${l.index + 1}_toggle"
+
                     Column(
                         Modifier
-                            .width(76.dp)
+                            .width(82.dp)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSel) Color(0xFF202A3B) else Color(0xFF0E131B))
                             .border(
-                                if (isSel) 1.5.dp else 1.dp,
-                                if (isSel) Color(0xFFFFB300) else Color(0xFF242E3E),
-                                RoundedCornerShape(8.dp)
+                                width = if (isExpanded || isSel) 1.5.dp else 1.dp,
+                                color = when {
+                                    isExpanded -> Color(0xFFFFB300)
+                                    isSel -> Color(0xFFFFCA28)
+                                    else -> Color(0xFF242E3E)
+                                },
+                                shape = RoundedCornerShape(8.dp)
                             )
-                            .clickable { selectedIdx = l.index }
-                            .padding(6.dp),
+                            .clickable {
+                                selectedIdx = l.index
+                                expandedFaderIdx = if (expandedFaderIdx == l.index) null else l.index
+                            }
+                            .padding(5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            "C${l.index + 1}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (l.enabled) Color(0xFFFFCA28) else Color(0xFF78909C)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "C${l.index + 1}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (l.enabled) Color(0xFFFFCA28) else Color(0xFF78909C)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (l.enabled) Color(0xFF1B5E20) else Color(0xFF37474F))
+                                    .clickable {
+                                        selectedIdx = l.index
+                                        val next = !l.enabled
+                                        onLayerChanged(l.copy(enabled = next))
+                                        onSaveAll()
+                                        if (!next) onExecControl("panic")
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = if (l.enabled) "ON" else "OFF",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -186,112 +167,179 @@ fun FadersTab(
                                 .background(Color(0xFF1A2232))
                                 .clickable {
                                     selectedIdx = l.index
+                                    expandedFaderIdx = l.index
                                     onOpenSfSelector(l.index)
                                 }
                                 .padding(horizontal = 3.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                if (l.presetName.isNotBlank()) l.presetName else "+ Timbre",
+                                text = if (l.presetName.isNotBlank()) l.presetName else "+ Timbre",
                                 fontSize = 8.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 color = Color(0xFFFFCA28)
                             )
                         }
+
                         ChannelFader(
                             value = l.volume01,
                             active = l.enabled && l.presetIndex >= 0,
                             onChange = { v ->
+                                selectedIdx = l.index
                                 onLayerChanged(l.copy(volume01 = v, enabled = true))
                             },
                             onDone = onSaveAll,
                             onLongPress = {
                                 selectedIdx = l.index
+                                expandedFaderIdx = l.index
                                 onStartMidiLearn("slot_${l.index + 1}_vol", "C${l.index + 1} Volume")
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(vertical = 3.dp)
+                                .padding(vertical = 2.dp)
                         )
-                        Text(
-                            ccBadge,
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = Color(0xFF90CAF9)
-                        )
-                        Text(
-                            "${(l.volume01 * 100).toInt()}%",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF94A3B8)
-                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = ccBadge,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = Color(0xFF90CAF9),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        selectedIdx = l.index
+                                        expandedFaderIdx = l.index
+                                        onStartMidiLearn(toggleId, "C${l.index + 1} Liga/Desl")
+                                    }
+                            )
+                            Text(
+                                text = "${(l.volume01 * 100).toInt()}%",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF94A3B8)
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        if (selLayer != null) {
-            val volControlId = "slot_${safeSelectedIdx + 1}_vol"
-            val toggleControlId = "slot_${safeSelectedIdx + 1}_toggle"
+            AnimatedVisibility(visible = detailLayer != null) {
+                detailLayer?.let { layer ->
+                    val volControlId = "slot_${layer.index + 1}_vol"
+                    val toggleControlId = "slot_${layer.index + 1}_toggle"
 
-            KontaktModuleCard(
-                title = "CAMADA C${safeSelectedIdx + 1} — TIMBRE & CONTROLE",
-                badge = if (selLayer.enabled) "ATIVA" else "MUTE",
-                accent = Color(0xFFFF7043)
-            ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(onClick = { onOpenSfSelector(safeSelectedIdx) }) {
-                        Text("Escolher Timbre")
-                    }
-                    OutlinedButton(onClick = { onOpenSlotConfig(safeSelectedIdx) }) {
-                        Text("Config / Duplicar")
-                    }
-                    OutlinedButton(onClick = {
-                        onStartMidiLearn(toggleControlId, "C${safeSelectedIdx + 1} Liga/Desl")
-                    }) {
-                        Text("MIDI: ${midiMap[toggleControlId] ?: "Learn"}")
-                    }
-                    OutlinedButton(onClick = {
-                        onStartMidiLearn(volControlId, "C${safeSelectedIdx + 1} Volume")
-                    }) {
-                        Text("CC Vol: ${midiMap[volControlId] ?: "Learn"}")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF131A26))
+                            .border(1.dp, Color(0xFF2B384E), RoundedCornerShape(8.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "C${layer.index + 1} · ${layer.presetName.ifBlank { "Sem timbre" }}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFFCA28),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    val next = !layer.enabled
+                                    onLayerChanged(layer.copy(enabled = next))
+                                    onSaveAll()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (layer.enabled) Color(0xFF2E7D32) else Color(0xFF455A64)
+                                )
+                            ) {
+                                Text(if (layer.enabled) "ATIVA" else "MUTE", fontSize = 10.sp)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(onClick = { onOpenSfSelector(layer.index) }) {
+                                Text("Timbre", fontSize = 11.sp)
+                            }
+                            OutlinedButton(onClick = { onOpenSlotConfig(layer.index) }) {
+                                Text("Config / Duplicar", fontSize = 11.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                val nextOct = (layer.octaveOffset - 1).coerceIn(-3, 3)
+                                onLayerChanged(layer.copy(octaveOffset = nextOct))
+                                onSaveAll()
+                            }) {
+                                Text("Oit -", fontSize = 11.sp)
+                            }
+                            Text(
+                                text = "Oct ${layer.octaveOffset}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFE2E8F0)
+                            )
+                            OutlinedButton(onClick = {
+                                val nextOct = (layer.octaveOffset + 1).coerceIn(-3, 3)
+                                onLayerChanged(layer.copy(octaveOffset = nextOct))
+                                onSaveAll()
+                            }) {
+                                Text("Oit +", fontSize = 11.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                onStartMidiLearn(toggleControlId, "C${layer.index + 1} Liga/Desl")
+                            }) {
+                                Text("MIDI: ${midiMap[toggleControlId] ?: "Learn"}", fontSize = 11.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                onStartMidiLearn(volControlId, "C${layer.index + 1} Volume")
+                            }) {
+                                Text("CC Vol: ${midiMap[volControlId] ?: "Learn"}", fontSize = 11.sp)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Faixa: ${noteName(layer.minKey)} (${layer.minKey}) até ${noteName(layer.maxKey)} (${layer.maxKey})",
+                                fontSize = 10.sp,
+                                color = Color(0xFF94A3B8)
+                            )
+                            Text(
+                                text = "Fechar",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFFCA28),
+                                modifier = Modifier.clickable { expandedFaderIdx = null }
+                            )
+                        }
                     }
                 }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Min: ${noteName(selLayer.minKey)} (${selLayer.minKey})", fontSize = 11.sp)
-                    Text("Max: ${noteName(selLayer.maxKey)} (${selLayer.maxKey})", fontSize = 11.sp)
-                    Text("Oitava: ${selLayer.octaveOffset}", fontSize = 11.sp)
-                }
-
-                Text(
-                    "Timbre: ${selLayer.presetName.ifBlank { "Sem timbre" }}",
-                    fontSize = 11.sp,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-        }
-
-        KontaktModuleCard(
-            title = "TECLADO",
-            badge = if (pressedNotes.isEmpty()) "PRONTO" else "${pressedNotes.size} NOTA(S)",
-            accent = Color(0xFFFFB300)
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(onClick = { onPressNote(60, 0.85f) }) { Text("Dó (C4)") }
-                OutlinedButton(onClick = { onReleaseNote(60) }) { Text("Soltar") }
             }
         }
     }
