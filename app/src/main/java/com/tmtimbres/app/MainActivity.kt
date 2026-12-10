@@ -105,6 +105,7 @@ import com.tmtimbres.app.network.currentVersionCode
 import com.tmtimbres.app.ui.TmAppDialogs
 import com.tmtimbres.app.ui.tabs.ConfigTab
 import com.tmtimbres.app.ui.tabs.DawTab
+import com.tmtimbres.app.ui.tabs.DrumEffectPadItem
 import com.tmtimbres.app.ui.tabs.FadersTab
 import com.tmtimbres.app.ui.tabs.PadsTab
 import com.tmtimbres.app.ui.tabs.PianoTab
@@ -737,6 +738,9 @@ fun TmTimbresApp(
     var padVolume01 by rememberSaveable { mutableFloatStateOf(0.75f) }
     var activePadKey by remember { mutableStateOf<String?>(null) }
     val activePadNotes = remember { mutableStateListOf<Int>() }
+    var effectPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var pendingEffectTarget by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
+    val customEffectUris = remember { mutableStateMapOf<String, String>() }
 
     val presetsCache = remember { mutableStateMapOf<Int, List<String>>() }
     var previewLayerBackup by remember { mutableStateOf<LayerUiState?>(null) }
@@ -878,6 +882,11 @@ fun TmTimbresApp(
         activePadNotes.toList().forEach { n -> onNoteOff(n) }
         activePadNotes.clear()
         activePadKey = null
+        runCatching {
+            effectPlayer?.stop()
+            effectPlayer?.release()
+        }
+        effectPlayer = null
     }
 
     fun triggerPad(pad: PadPresetItem, vel: Float = padVolume01) {
@@ -888,6 +897,64 @@ fun TmTimbresApp(
             val clamped = n.coerceIn(0, 127)
             activePadNotes.add(clamped)
             onNoteOn(clamped, effectiveVel)
+        }
+    }
+
+    fun triggerChromaticNotes(notes: List<Int>, label: String, vel: Float) {
+        releaseActivePads()
+        activePadKey = label
+        val effectiveVel = vel.coerceIn(0.15f, 1.0f)
+        notes.forEach { n ->
+            val clamped = n.coerceIn(0, 127)
+            activePadNotes.add(clamped)
+            onNoteOn(clamped, effectiveVel)
+        }
+    }
+
+    fun triggerDrumEffectPad(fx: DrumEffectPadItem, vol: Float) {
+        val g = vol.coerceIn(0.05f, 1.0f)
+        val uriStr = fx.customAudioUri ?: customEffectUris[fx.id]
+        if (!uriStr.isNullOrBlank()) {
+            runCatching {
+                effectPlayer?.stop()
+                effectPlayer?.release()
+                effectPlayer = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setDataSource(ctx, Uri.parse(uriStr))
+                    setVolume(g, g)
+                    prepare()
+                    start()
+                }
+            }
+            return
+        }
+        val midiNote = when (fx.id) {
+            "fx_kick" -> 36
+            "fx_snare" -> 38
+            "fx_hat_c" -> 42
+            "fx_hat_o" -> 46
+            "fx_clap" -> 39
+            "fx_tom" -> 45
+            "fx_crash" -> 49
+            "fx_impact" -> 57
+            else -> 36
+        }
+        onNoteOn(midiNote, g)
+        dawHandler.postDelayed({ onNoteOff(midiNote) }, 220L)
+    }
+
+    val effectAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = pendingEffectTarget
+        pendingEffectTarget = null
+        if (uri != null && target != null) {
+            val (effectId, _, _) = target
+            customEffectUris[effectId] = uri.toString()
+            Toast.makeText(ctx, "Áudio selecionado para o efeito!", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1176,6 +1243,8 @@ fun TmTimbresApp(
             dawHandler.removeCallbacksAndMessages(null)
             rhythmHandler.removeCallbacksAndMessages(null)
             runCatching {
+                effectPlayer?.stop()
+                effectPlayer?.release()
                 micPlayer?.stop()
                 micPlayer?.release()
             }
@@ -1477,8 +1546,17 @@ fun TmTimbresApp(
                             padVolume01 = v
                             layers[padSlotIndex] = layers[padSlotIndex].copy(volume01 = v, enabled = true).also(onLayerChanged)
                         },
-                        onTriggerPad = { pad -> triggerPad(pad) },
-                        onReleasePad = { if (!sustain) releaseActivePads() },
+                        onTriggerChromaticNote = { notes, lbl, vel ->
+                            triggerChromaticNotes(notes, lbl, vel)
+                        },
+                        onReleaseChromaticNote = { releaseActivePads() },
+                        onTriggerDrumEffect = { fx, vol ->
+                            triggerDrumEffectPad(fx, vol)
+                        },
+                        onRequestPickEffectAudio = { effectId, isNew, suggestedTitle ->
+                            pendingEffectTarget = Triple(effectId, isNew, suggestedTitle)
+                            effectAudioPicker.launch(arrayOf("audio/*"))
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
