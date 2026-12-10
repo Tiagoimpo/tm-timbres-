@@ -232,9 +232,12 @@ fun TmTimbresApp(
         onSustain(down)
         playback.setSustainPedal(down)
         if (!down) {
-            val rel = state.pendingRelease.filter { !state.pressed.contains(it) }
-            state.pendingRelease.clear()
-            rel.forEach(onNoteOff)
+            val toRelease = state.pendingRelease.filter { !state.pressed.contains(it) }
+            state.pendingRelease.removeAll(toRelease.toSet())
+            toRelease.forEach { note ->
+                playback.noteOff(note)
+                onNoteOff(note)
+            }
         }
     }
 
@@ -432,12 +435,13 @@ fun TmTimbresApp(
                 }
                 else -> {
                     state.lastMidiSignal = "$code ($cc)"
+                    val sustainMapped = state.midiMap["sustain"] ?: "CC:64"
                     if (state.dialog == "midi_learn" && state.learnId != null) {
                         state.midiMap[state.learnId!!] = code
                         saveAll()
                         state.dialog = null
                         state.learnId = null
-                    } else if (code == "CC:64" && state.midiMap["sustain"] == null) {
+                    } else if (code == "CC:64" || code == sustainMapped) {
                         setSust(cc >= 64)
                     } else {
                         state.midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
