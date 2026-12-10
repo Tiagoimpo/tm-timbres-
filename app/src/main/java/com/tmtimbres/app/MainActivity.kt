@@ -185,7 +185,6 @@ class MainActivity : ComponentActivity() {
 
         runCatching { CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() } }
 
-        // Áudio nativo e MIDI ficam adiados nesta etapa para isolar a UI completa
         setContent {
             TmTimbresApp(
                 initialChordsText = chordsInit,
@@ -260,6 +259,14 @@ class MainActivity : ComponentActivity() {
                     cb(null)
                 }
             )
+        }
+
+        mainHandler.post {
+            runCatching { nativeStartAudio() }
+            runCatching { applyLayersNative(layersInit) }
+            runCatching { nativeSetMasterGain(if (volInit <= 0.01f) 0f else volInit) }
+            runCatching { refreshAudio(autoPreferPlate = true) }
+            runCatching { setupMidi() }
         }
     }
 
