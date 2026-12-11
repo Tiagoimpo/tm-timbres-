@@ -1416,7 +1416,9 @@ fun FadersTab(
             .background(MontageBg)
             .padding(4.dp)
     ) {
-        val isPortrait = maxHeight > maxWidth
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+        val isPortrait = screenHeight > screenWidth
 
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -1532,9 +1534,9 @@ fun FadersTab(
             }
 
             if (isPortrait) {
-                val topAreaHeight = maxHeight * 0.54f
+                val topAreaHeight = screenHeight * 0.54f
                 val faderHeight = (topAreaHeight - 104.dp).coerceIn(72.dp, 175.dp)
-                val cardWidth = ((maxWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
+                val cardWidth = ((screenWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
 
                 Row(
                     modifier = Modifier
@@ -1653,9 +1655,9 @@ fun FadersTab(
             } else {
                 val spacingDp = 4.dp
                 val cols = shownCount.coerceAtMost(4)
-                val availableWidth = maxWidth - (spacingDp * (cols - 1))
+                val availableWidth = screenWidth - (spacingDp * (cols - 1))
                 val cardWidth = (availableWidth / cols.toFloat()).coerceIn(68.dp, 130.dp)
-                val faderHeight = (maxHeight - 134.dp).coerceIn(72.dp, 210.dp)
+                val faderHeight = (screenHeight - 134.dp).coerceIn(72.dp, 210.dp)
 
                 Row(
                     modifier = Modifier
