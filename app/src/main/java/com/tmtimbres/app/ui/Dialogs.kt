@@ -206,10 +206,11 @@ fun TmAppDialogs(
             }
 
             var searchQuery by remember(dialog, safeIdx, activeSfLabel) { mutableStateOf("") }
-            var selectedCategory by remember(dialog, safeIdx) { mutableStateOf("TUDO") }
+            var selectedCategory by remember(dialog, safeIdx) { mutableStateOf("BIBLIOTECA") }
             var favorites by remember { mutableStateOf(setOf<String>()) }
 
             val categories = listOf(
+                "BIBLIOTECA",
                 "TUDO",
                 "PIANOS",
                 "STRINGS",
@@ -231,7 +232,7 @@ fun TmAppDialogs(
                     val isFav = favorites.contains(keyId)
 
                     val catMatch = when (selectedCategory) {
-                        "TUDO" -> true
+                        "BIBLIOTECA", "TUDO" -> true
                         "IMPORTADOS" -> isImported
                         "FAVORITOS" -> isFav
                         "PIANOS" -> "piano" in text || "grand" in text || "rhodes" in text || "dx7" in text
@@ -305,9 +306,9 @@ fun TmAppDialogs(
 
                         Text(
                             text = if (activeSfLabel != null) {
-                                "CAMADA C${safeIdx + 1} · $activeSfLabel"
+                                "Biblioteca de Timbres · $activeSfLabel"
                             } else {
-                                "ESCOLHER TIMBRE · CAMADA C${safeIdx + 1}"
+                                "Biblioteca de Timbres · C${safeIdx + 1}"
                             },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -340,7 +341,7 @@ fun TmAppDialogs(
                             modifier = Modifier.height(32.dp)
                         ) {
                             Text(
-                                text = "+ IMPORTAR SOUNDFONT (.SF2)",
+                                text = "+ IMPORTAR VÁRIOS SF2",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF090C10)
@@ -351,7 +352,7 @@ fun TmAppDialogs(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             singleLine = true,
-                            placeholder = { Text("Buscar timbre...", fontSize = 11.sp) },
+                            placeholder = { Text("Buscar na biblioteca...", fontSize = 11.sp) },
                             modifier = Modifier.width(180.dp)
                         )
 
@@ -557,7 +558,7 @@ fun TmAppDialogs(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Camada C${safeIdx + 1}: ${l.presetName.ifBlank { "Sem timbre" }}",
+                            text = "Biblioteca de Timbres · C${safeIdx + 1}: ${l.presetName.ifBlank { "Sem timbre" }}",
                             fontSize = 11.sp,
                             color = Color(0xFF94A3B8),
                             maxLines = 1,
