@@ -47,6 +47,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -99,7 +101,9 @@ class MainActivity : ComponentActivity() {
     private var currentBufferBursts = 2
     private var autoConnectMidiEnabled = true
     private var onAutoAudioSelected: ((Int, String) -> Unit)? = null
+
     private val loadedSfPathByLayer = mutableMapOf<Int, String>()
+    private val layerMutexes = Array(12) { Mutex() }
 
     companion object {
         init {
@@ -275,18 +279,22 @@ class MainActivity : ComponentActivity() {
             runCatching { nativeStartAudio() }
             runCatching { nativeSetMasterGain(if (volInit <= 0.01f) 0f else volInit) }
 
-            layersInit.filter { it.enabled }.forEach { l ->
-                if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
-                    runCatching {
-                        if (nativeLoadLayerSoundFont(l.index, l.sfPath)) {
-                            loadedSfPathByLayer[l.index] = l.sfPath
+            layersInit.forEach { l ->
+                val mutex = layerMutexes.getOrNull(l.index)
+                if (mutex != null) {
+                    mutex.withLock {
+                        if (l.enabled && l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
+                            runCatching {
+                                if (nativeLoadLayerSoundFont(l.index, l.sfPath)) {
+                                    loadedSfPathByLayer[l.index] = l.sfPath
+                                }
+                            }
                         }
+                        pushLayerConfigDirect(l)
                     }
+                } else {
+                    pushLayerConfigDirect(l)
                 }
-                applySingleLayerNative(l)
-            }
-            layersInit.filter { !it.enabled }.forEach { l ->
-                applySingleLayerNative(l)
             }
 
             withContext(Dispatchers.Main) {
@@ -312,31 +320,7 @@ class MainActivity : ComponentActivity() {
         runCatching { infinitePad.stop() }
     }
 
-    private fun applySingleLayerNative(l: LayerUiState) {
-        val sfPath = l.sfPath
-        val alreadyLoaded = loadedSfPathByLayer[l.index] == sfPath
-        if (sfPath.isNotBlank() && !alreadyLoaded && File(sfPath).exists()) {
-            scope.launch(Dispatchers.IO) {
-                runCatching {
-                    if (nativeLoadLayerSoundFont(l.index, sfPath)) {
-                        loadedSfPathByLayer[l.index] = sfPath
-                    }
-                }
-                runCatching {
-                    nativeSetLayerConfig(
-                        l.index,
-                        l.enabled,
-                        l.presetIndex.coerceAtLeast(0),
-                        l.minKey,
-                        l.maxKey,
-                        l.octaveOffset,
-                        l.volume01
-                    )
-                }
-            }
-            return
-        }
-
+    private fun pushLayerConfigDirect(l: LayerUiState) {
         runCatching {
             nativeSetLayerConfig(
                 l.index,
@@ -347,6 +331,32 @@ class MainActivity : ComponentActivity() {
                 l.octaveOffset,
                 l.volume01
             )
+        }
+    }
+
+    private fun applySingleLayerNative(l: LayerUiState) {
+        val mutex = layerMutexes.getOrNull(l.index)
+        val sfPath = l.sfPath
+        val alreadyLoaded = loadedSfPathByLayer[l.index] == sfPath
+        val needsSfLoad = sfPath.isNotBlank() && !alreadyLoaded && File(sfPath).exists()
+
+        if (!needsSfLoad && mutex == null) {
+            pushLayerConfigDirect(l)
+            return
+        }
+
+        scope.launch(Dispatchers.IO) {
+            val targetMutex = mutex ?: return@launch
+            targetMutex.withLock {
+                if (needsSfLoad) {
+                    runCatching {
+                        if (nativeLoadLayerSoundFont(l.index, sfPath)) {
+                            loadedSfPathByLayer[l.index] = sfPath
+                        }
+                    }
+                }
+                pushLayerConfigDirect(l)
+            }
         }
     }
 
@@ -437,22 +447,26 @@ class MainActivity : ComponentActivity() {
         }
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (!nativeLoadLayerSoundFont(layerIdx, path)) {
+                val mutex = layerMutexes.getOrNull(layerIdx)
+                val block: suspend () -> LayerSfLoadResult = {
+                    runCatching {
+                        if (!nativeLoadLayerSoundFont(layerIdx, path)) {
+                            if (!factoryPresets.isNullOrEmpty()) LayerSfLoadResult(true, path, label, factoryPresets)
+                            else LayerSfLoadResult(false, path, label, emptyList())
+                        } else {
+                            loadedSfPathByLayer[layerIdx] = path
+                            val real = readPresets(layerIdx)
+                            if (real.isNotEmpty()) {
+                                prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (path to real))
+                            }
+                            LayerSfLoadResult(true, path, label, real.ifEmpty { factoryPresets.orEmpty() })
+                        }
+                    }.getOrElse {
                         if (!factoryPresets.isNullOrEmpty()) LayerSfLoadResult(true, path, label, factoryPresets)
                         else LayerSfLoadResult(false, path, label, emptyList())
-                    } else {
-                        loadedSfPathByLayer[layerIdx] = path
-                        val real = readPresets(layerIdx)
-                        if (real.isNotEmpty()) {
-                            prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (path to real))
-                        }
-                        LayerSfLoadResult(true, path, label, real.ifEmpty { factoryPresets.orEmpty() })
                     }
-                }.getOrElse {
-                    if (!factoryPresets.isNullOrEmpty()) LayerSfLoadResult(true, path, label, factoryPresets)
-                    else LayerSfLoadResult(false, path, label, emptyList())
                 }
+                if (mutex != null) mutex.withLock { block() } else block()
             }
             onResult(res)
         }
@@ -474,22 +488,27 @@ class MainActivity : ComponentActivity() {
     private fun importSf(layerIdx: Int, uri: Uri, onResult: (LayerSfLoadResult) -> Unit) {
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    val name = resolveDisplayName(uri)
-                    val cat = detectCategory(name.lowercase())
-                    val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
-                    contentResolver.openInputStream(uri)?.use { inp -> FileOutputStream(out).use { inp.copyTo(it) } }
-                        ?: return@withContext LayerSfLoadResult(false, "", name, emptyList())
-                    if (!nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) LayerSfLoadResult(false, out.absolutePath, name, emptyList())
-                    else {
-                        loadedSfPathByLayer[layerIdx] = out.absolutePath
-                        val presets = readPresets(layerIdx)
-                        val updatedSf = (prefsRepo.getSavedSoundFonts() + SavedSfItem(cat, name, out.absolutePath)).distinctBy { it.path }
-                        prefsRepo.saveSavedSoundFonts(updatedSf)
-                        prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (out.absolutePath to presets))
-                        LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
-                    }
-                }.getOrElse { LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList()) }
+                val mutex = layerMutexes.getOrNull(layerIdx)
+                val block: suspend () -> LayerSfLoadResult = {
+                    runCatching {
+                        val name = resolveDisplayName(uri)
+                        val cat = detectCategory(name.lowercase())
+                        val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
+                        contentResolver.openInputStream(uri)?.use { inp -> FileOutputStream(out).use { inp.copyTo(it) } }
+                            ?: return@runCatching LayerSfLoadResult(false, "", name, emptyList())
+                        if (!nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) {
+                            LayerSfLoadResult(false, out.absolutePath, name, emptyList())
+                        } else {
+                            loadedSfPathByLayer[layerIdx] = out.absolutePath
+                            val presets = readPresets(layerIdx)
+                            val updatedSf = (prefsRepo.getSavedSoundFonts() + SavedSfItem(cat, name, out.absolutePath)).distinctBy { it.path }
+                            prefsRepo.saveSavedSoundFonts(updatedSf)
+                            prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (out.absolutePath to presets))
+                            LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
+                        }
+                    }.getOrElse { LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList()) }
+                }
+                if (mutex != null) mutex.withLock { block() } else block()
             }
             onResult(res)
         }
@@ -502,60 +521,64 @@ class MainActivity : ComponentActivity() {
         }
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    val importedItems = mutableListOf<SavedSfItem>()
-                    val cacheUpdates = mutableMapOf<String, List<String>>()
-                    var lastLoaded: LayerSfLoadResult? = null
+                val mutex = layerMutexes.getOrNull(layerIdx)
+                val block: suspend () -> LayerSfLoadResult = {
+                    runCatching {
+                        val importedItems = mutableListOf<SavedSfItem>()
+                        val cacheUpdates = mutableMapOf<String, List<String>>()
+                        var lastLoaded: LayerSfLoadResult? = null
 
-                    uris.forEachIndexed { idx, uri ->
-                        runCatching {
-                            val name = resolveDisplayName(uri)
-                            val cat = detectCategory(name.lowercase())
-                            val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
-                            contentResolver.openInputStream(uri)?.use { inp ->
-                                FileOutputStream(out).use { inp.copyTo(it) }
-                            }
-                            if (out.exists() && out.length() > 0L) {
-                                val item = SavedSfItem(cat, name, out.absolutePath)
-                                importedItems.add(item)
-                                if (nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) {
-                                    loadedSfPathByLayer[layerIdx] = out.absolutePath
-                                    val presets = readPresets(layerIdx)
-                                    cacheUpdates[out.absolutePath] = presets
-                                    if (idx == uris.lastIndex) {
-                                        lastLoaded = LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
+                        uris.forEachIndexed { idx, uri ->
+                            runCatching {
+                                val name = resolveDisplayName(uri)
+                                val cat = detectCategory(name.lowercase())
+                                val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
+                                contentResolver.openInputStream(uri)?.use { inp ->
+                                    FileOutputStream(out).use { inp.copyTo(it) }
+                                }
+                                if (out.exists() && out.length() > 0L) {
+                                    val item = SavedSfItem(cat, name, out.absolutePath)
+                                    importedItems.add(item)
+                                    if (nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) {
+                                        loadedSfPathByLayer[layerIdx] = out.absolutePath
+                                        val presets = readPresets(layerIdx)
+                                        cacheUpdates[out.absolutePath] = presets
+                                        if (idx == uris.lastIndex) {
+                                            lastLoaded = LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    if (importedItems.isNotEmpty()) {
-                        val updatedSf = (prefsRepo.getSavedSoundFonts() + importedItems).distinctBy { it.path }
-                        prefsRepo.saveSavedSoundFonts(updatedSf)
-                        if (cacheUpdates.isNotEmpty()) {
-                            prefsRepo.savePresetCache(prefsRepo.getPresetCache() + cacheUpdates)
+                        if (importedItems.isNotEmpty()) {
+                            val updatedSf = (prefsRepo.getSavedSoundFonts() + importedItems).distinctBy { it.path }
+                            prefsRepo.saveSavedSoundFonts(updatedSf)
+                            if (cacheUpdates.isNotEmpty()) {
+                                prefsRepo.savePresetCache(prefsRepo.getPresetCache() + cacheUpdates)
+                            }
                         }
-                    }
 
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            if (importedItems.isNotEmpty()) "${importedItems.size} arquivo(s) salvo(s) na biblioteca!"
-                            else "Nenhum arquivo válido importado.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (importedItems.isNotEmpty()) "${importedItems.size} arquivo(s) salvo(s) na biblioteca!"
+                                else "Nenhum arquivo válido importado.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
 
-                    lastLoaded ?: LayerSfLoadResult(
-                        ok = importedItems.isNotEmpty(),
-                        path = importedItems.lastOrNull()?.path.orEmpty(),
-                        label = importedItems.lastOrNull()?.let { "${it.category}/${it.name}" }.orEmpty(),
-                        presets = emptyList()
-                    )
-                }.getOrElse {
-                    LayerSfLoadResult(false, "", "Erro ao importar arquivos", emptyList())
+                        lastLoaded ?: LayerSfLoadResult(
+                            ok = importedItems.isNotEmpty(),
+                            path = importedItems.lastOrNull()?.path.orEmpty(),
+                            label = importedItems.lastOrNull()?.let { "${it.category}/${it.name}" }.orEmpty(),
+                            presets = emptyList()
+                        )
+                    }.getOrElse {
+                        LayerSfLoadResult(false, "", "Erro ao importar arquivos", emptyList())
+                    }
                 }
+                if (mutex != null) mutex.withLock { block() } else block()
             }
             onResult(res)
         }
