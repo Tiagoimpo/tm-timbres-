@@ -27,6 +27,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import kotlin.math.log10
 import kotlin.math.roundToInt
@@ -544,6 +547,248 @@ fun TimbreSelectorModal(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FaderAudioPlateModal(
+    audioDevices: List<AudioDeviceEntry>,
+    selectedAudioId: Int,
+    bufferBursts: Int,
+    latencyMs: Float,
+    masterVol: Float,
+    muted: Boolean,
+    onRefreshAudio: () -> Unit,
+    onSelectAudioDevice: (Int, Int) -> Unit,
+    onChangeMasterVol: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f),
+            shape = RoundedCornerShape(12.dp),
+            color = MontageBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.5.dp, MontageCyan, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "PLACA DE ÁUDIO & CONTROLES DO FADER",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageCyan
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MontageWell)
+                            .border(1.dp, MontageBorder, RoundedCornerShape(6.dp))
+                            .clickable(onClick = onRefreshAudio)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "ATUALIZAR",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageAmber
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MontageCard)
+                        .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "SAÍDA DE ÁUDIO (PLACA USB / DISPOSITIVO)",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageMuted
+                    )
+
+                    if (audioDevices.isEmpty()) {
+                        Text(
+                            text = "Nenhuma saída listada. Toque em ATUALIZAR.",
+                            fontSize = 10.sp,
+                            color = MontageMuted
+                        )
+                    } else {
+                        audioDevices.forEach { dev ->
+                            val isSelected = dev.id == selectedAudioId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSelected) MontageCardActive else MontageWell)
+                                    .border(
+                                        width = if (isSelected) 1.2.dp else 1.dp,
+                                        color = if (isSelected) MontageCyan else MontageBorder,
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable { onSelectAudioDevice(dev.id, bufferBursts) }
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (dev.isUsbPlate) "🔌 ${dev.label}" else dev.label,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSelected) MontageCyan else MontageText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = if (isSelected) "ATIVO" else "USAR",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (isSelected) MontageGreen else MontageMuted
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MontageCard)
+                        .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "BUFFER (${bufferBursts}x)",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageMuted
+                        )
+                        Text(
+                            text = "LATÊNCIA: ${String.format("%.1f", latencyMs)} ms",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageGreen
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        (1..6).forEach { b ->
+                            val active = b == bufferBursts
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (active) MontageCyan else MontageWell)
+                                    .border(1.dp, if (active) MontageCyan else MontageBorder, RoundedCornerShape(6.dp))
+                                    .clickable { onSelectAudioDevice(selectedAudioId, b) }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${b}x",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (active) MontageInk else MontageText
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "MASTER: ${(masterVol * 100f).roundToInt()}%",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageText
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (muted) MontageRed else MontageWell)
+                                .border(1.dp, if (muted) MontageRed else MontageAmber, RoundedCornerShape(5.dp))
+                                .clickable(onClick = onToggleMute)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (muted) "DESMUTAR" else "MUTE MASTER",
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (muted) MontageText else MontageAmber
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = masterVol.coerceIn(0f, 1f),
+                        onValueChange = onChangeMasterVol,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MontageCyan,
+                            activeTrackColor = MontageCyan,
+                            inactiveTrackColor = MontageWell
+                        )
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MontageCyan)
+                        .clickable(onClick = onDismiss)
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "VOLTAR AO FADER",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageInk
+                    )
                 }
             }
         }
@@ -1129,6 +1374,8 @@ fun FadersTab(
     onApplyScene: (String) -> Unit,
     masterVol: Float,
     muted: Boolean,
+    sustain: Boolean = false,
+    onToggleSustain: (() -> Unit)? = null,
     onMasterVolChange: (Float) -> Unit,
     onMasterVolDone: () -> Unit,
     onToggleMute: () -> Unit,
@@ -1143,12 +1390,25 @@ fun FadersTab(
     onSaveAll: () -> Unit,
     onPressNote: (Int, Float) -> Unit,
     onReleaseNote: (Int) -> Unit,
+    audioDevices: List<AudioDeviceEntry> = emptyList(),
+    selectedAudioId: Int = -1,
+    bufferBursts: Int = 2,
+    latencyMs: Float = 0f,
+    onRefreshAudio: (() -> Unit)? = null,
+    onSelectAudioDevice: ((Int, Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val maxFaders = layers.size.coerceAtLeast(1)
     val shownCount = visibleFaders.coerceIn(4, maxFaders)
     val visibleList = layers.take(shownCount)
     var pianoOctave by remember { mutableIntStateOf(3) }
+    var showAudioModal by remember { mutableStateOf(false) }
+
+    val activeAudioLabel = remember(audioDevices, selectedAudioId) {
+        audioDevices.firstOrNull { it.id == selectedAudioId }?.label
+            ?: audioDevices.firstOrNull { it.isUsbPlate }?.label
+            ?: "ÁUDIO"
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -1158,19 +1418,128 @@ fun FadersTab(
     ) {
         val isPortrait = maxHeight > maxWidth
 
-        if (isPortrait) {
-            val topAreaHeight = maxHeight * 0.58f
-            val faderHeight = (topAreaHeight - 104.dp).coerceIn(72.dp, 175.dp)
-            val cardWidth = ((maxWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
-
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MontageCard)
+                    .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MontageWell)
+                        .border(1.dp, MontageCyan.copy(alpha = 0.75f), RoundedCornerShape(5.dp))
+                        .clickable {
+                            onRefreshAudio?.invoke()
+                            showAudioModal = true
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "🔊 $activeAudioLabel · ${String.format("%.0f", latencyMs)}ms",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(MontageWell)
+                            .border(1.dp, MontageAmber, RoundedCornerShape(5.dp))
+                            .clickable { onStartMidiLearn("slot_1_vol", "Fader P1") }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "MIDI",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageAmber
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (sustain) MontageGreen else MontageWell)
+                            .border(1.dp, if (sustain) MontageGreen else MontageBorder, RoundedCornerShape(5.dp))
+                            .clickable { onToggleSustain?.invoke() ?: onExecControl("sustain_toggle") }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "SUST",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (sustain) MontageInk else MontageText
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (muted) MontageRed else MontageWell)
+                            .border(1.dp, if (muted) MontageRed else MontageAmber, RoundedCornerShape(5.dp))
+                            .clickable { onToggleMute() }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "MUTE",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (muted) MontageText else MontageAmber
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(MontageRed.copy(alpha = 0.22f))
+                            .border(1.dp, MontageRed, RoundedCornerShape(5.dp))
+                            .clickable { onExecControl("panic") }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "PANIC",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageRed
+                        )
+                    }
+                }
+            }
+
+            if (isPortrait) {
+                val topAreaHeight = maxHeight * 0.54f
+                val faderHeight = (topAreaHeight - 104.dp).coerceIn(72.dp, 175.dp)
+                val cardWidth = ((maxWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.58f)
+                        .weight(0.56f)
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1207,7 +1576,7 @@ fun FadersTab(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.42f)
+                        .weight(0.44f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(MontageCard)
                         .border(1.dp, MontageBorder, RoundedCornerShape(10.dp))
@@ -1252,59 +1621,22 @@ fun FadersTab(
                             }
                         }
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(MontageCyan.copy(alpha = 0.16f))
+                                .border(1.dp, MontageCyan, RoundedCornerShape(5.dp))
+                                .clickable {
+                                    onImportSfForSlot?.invoke(0) ?: onOpenSfSelector(0)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(MontageCyan.copy(alpha = 0.16f))
-                                    .border(1.dp, MontageCyan, RoundedCornerShape(5.dp))
-                                    .clickable {
-                                        onImportSfForSlot?.invoke(0) ?: onOpenSfSelector(0)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "+ IMPORTAR",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MontageCyan
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (muted) MontageRed else MontageWell)
-                                    .border(1.dp, if (muted) MontageRed else MontageBorder, RoundedCornerShape(5.dp))
-                                    .clickable { onToggleMute() }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "MUTE",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (muted) MontageText else MontageAmber
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(MontageRed.copy(alpha = 0.22f))
-                                    .border(1.dp, MontageRed, RoundedCornerShape(5.dp))
-                                    .clickable { onExecControl("panic") }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "PANIC",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MontageRed
-                                )
-                            }
+                            Text(
+                                text = "+ IMPORTAR SF2",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MontageCyan
+                            )
                         }
                     }
 
@@ -1318,49 +1650,71 @@ fun FadersTab(
                             .weight(1f)
                     )
                 }
-            }
-        } else {
-            val spacingDp = 4.dp
-            val cols = shownCount.coerceAtMost(4)
-            val availableWidth = maxWidth - (spacingDp * (cols - 1))
-            val cardWidth = (availableWidth / cols.toFloat()).coerceIn(68.dp, 130.dp)
-            val faderHeight = (maxHeight - 104.dp).coerceIn(72.dp, 210.dp)
+            } else {
+                val spacingDp = 4.dp
+                val cols = shownCount.coerceAtMost(4)
+                val availableWidth = maxWidth - (spacingDp * (cols - 1))
+                val cardWidth = (availableWidth / cols.toFloat()).coerceIn(68.dp, 130.dp)
+                val faderHeight = (maxHeight - 134.dp).coerceIn(72.dp, 210.dp)
 
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(spacingDp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                visibleList.forEach { layer ->
-                    MontageChannelStrip(
-                        layer = layer,
-                        midiMap = midiMap,
-                        cardWidth = cardWidth,
-                        faderHeight = faderHeight,
-                        canAddMoreFaders = shownCount < maxFaders,
-                        onAddNextFader = {
-                            if (shownCount < maxFaders) {
-                                onUpdateVisibleFaders(shownCount + 1)
-                            }
-                        },
-                        onToggleEnabled = { nextEnabled ->
-                            onLayerChanged(layer.copy(enabled = nextEnabled))
-                        },
-                        onOpenConfig = onOpenSlotConfig,
-                        onOpenTimbre = onOpenSfSelector,
-                        onImportSlotSf = { slot ->
-                            onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
-                        },
-                        onChangeVolume = { newVol ->
-                            onLayerChanged(layer.copy(volume01 = newVol))
-                        },
-                        onSaveVolume = onSaveAll,
-                        onLearnMidi = onStartMidiLearn
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(spacingDp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    visibleList.forEach { layer ->
+                        MontageChannelStrip(
+                            layer = layer,
+                            midiMap = midiMap,
+                            cardWidth = cardWidth,
+                            faderHeight = faderHeight,
+                            canAddMoreFaders = shownCount < maxFaders,
+                            onAddNextFader = {
+                                if (shownCount < maxFaders) {
+                                    onUpdateVisibleFaders(shownCount + 1)
+                                }
+                            },
+                            onToggleEnabled = { nextEnabled ->
+                                onLayerChanged(layer.copy(enabled = nextEnabled))
+                            },
+                            onOpenConfig = onOpenSlotConfig,
+                            onOpenTimbre = onOpenSfSelector,
+                            onImportSlotSf = { slot ->
+                                onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
+                            },
+                            onChangeVolume = { newVol ->
+                                onLayerChanged(layer.copy(volume01 = newVol))
+                            },
+                            onSaveVolume = onSaveAll,
+                            onLearnMidi = onStartMidiLearn
+                        )
+                    }
                 }
             }
+        }
+
+        if (showAudioModal) {
+            FaderAudioPlateModal(
+                audioDevices = audioDevices,
+                selectedAudioId = selectedAudioId,
+                bufferBursts = bufferBursts,
+                latencyMs = latencyMs,
+                masterVol = masterVol,
+                muted = muted,
+                onRefreshAudio = { onRefreshAudio?.invoke() },
+                onSelectAudioDevice = { devId, bursts ->
+                    onSelectAudioDevice?.invoke(devId, bursts)
+                },
+                onChangeMasterVol = { v ->
+                    onMasterVolChange(v)
+                    onMasterVolDone()
+                },
+                onToggleMute = onToggleMute,
+                onDismiss = { showAudioModal = false }
+            )
         }
     }
 }
