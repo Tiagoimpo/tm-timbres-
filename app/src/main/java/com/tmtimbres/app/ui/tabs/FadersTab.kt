@@ -221,7 +221,7 @@ fun TimbreSelectorModal(
 
                     Text(
                         text = if (!viewingLibraryRoot && activeGroupLabel.isNotBlank()) {
-                            "P${channelIndex + 1} ·${activeGroupLabel.substringAfterLast("/").substringBeforeLast(".")}"
+                            "P${channelIndex + 1} · ${activeGroupLabel.substringAfterLast("/").substringBeforeLast(".")}"
                         } else {
                             "P${channelIndex + 1} · IMPORTADOS (${libraryEntries.size})"
                         },
@@ -554,7 +554,7 @@ private fun formatDb(vol01: Float): String {
     val v = vol01.coerceIn(0f, 1f)
     if (v <= 0.002f) return "-∞"
     val db = (20.0 * log10(v.toDouble())).coerceIn(-60.0, 6.0)
-    return if (db > 0.0) "+${String.format("\%.1f", db)}dB" else "${String.format("%.1f", db)}dB"
+    return if (db > 0.0) "+${String.format("%.1f", db)}dB" else "${String.format("%.1f", db)}dB"
 }
 
 @Composable
@@ -1126,4 +1126,241 @@ fun FadersTab(
     onUpdateVisibleFaders: (Int) -> Unit,
     sceneNames: List<String>,
     activeScene: String,
-    onApplyScene: (
+    onApplyScene: (String) -> Unit,
+    masterVol: Float,
+    muted: Boolean,
+    onMasterVolChange: (Float) -> Unit,
+    onMasterVolDone: () -> Unit,
+    onToggleMute: () -> Unit,
+    midiMap: Map<String, String>,
+    pressedNotes: List<Int>,
+    onExecControl: (String) -> Unit,
+    onOpenSlotConfig: (Int) -> Unit,
+    onOpenSfSelector: (Int) -> Unit,
+    onImportSfForSlot: ((Int) -> Unit)? = null,
+    onStartMidiLearn: (String, String) -> Unit,
+    onLayerChanged: (LayerUiState) -> Unit,
+    onSaveAll: () -> Unit,
+    onPressNote: (Int, Float) -> Unit,
+    onReleaseNote: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val maxFaders = layers.size.coerceAtLeast(1)
+    val shownCount = visibleFaders.coerceIn(4, maxFaders)
+    val visibleList = layers.take(shownCount)
+    var pianoOctave by remember { mutableIntStateOf(3) }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MontageBg)
+            .padding(4.dp)
+    ) {
+        val isPortrait = maxHeight > maxWidth
+
+        if (isPortrait) {
+            val topAreaHeight = maxHeight * 0.58f
+            val faderHeight = (topAreaHeight - 104.dp).coerceIn(72.dp, 175.dp)
+            val cardWidth = ((maxWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
+
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.58f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    visibleList.forEach { layer ->
+                        MontageChannelStrip(
+                            layer = layer,
+                            midiMap = midiMap,
+                            cardWidth = cardWidth,
+                            faderHeight = faderHeight,
+                            canAddMoreFaders = shownCount < maxFaders,
+                            onAddNextFader = {
+                                if (shownCount < maxFaders) {
+                                    onUpdateVisibleFaders(shownCount + 1)
+                                }
+                            },
+                            onToggleEnabled = { nextEnabled ->
+                                onLayerChanged(layer.copy(enabled = nextEnabled))
+                            },
+                            onOpenConfig = onOpenSlotConfig,
+                            onOpenTimbre = onOpenSfSelector,
+                            onImportSlotSf = { slot ->
+                                onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
+                            },
+                            onChangeVolume = { newVol ->
+                                onLayerChanged(layer.copy(volume01 = newVol))
+                            },
+                            onSaveVolume = onSaveAll,
+                            onLearnMidi = onStartMidiLearn
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.42f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MontageCard)
+                        .border(1.dp, MontageBorder, RoundedCornerShape(10.dp))
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MontageWell)
+                                    .border(1.dp, MontageBorder, RoundedCornerShape(5.dp))
+                                    .clickable { pianoOctave = (pianoOctave - 1).coerceIn(1, 6) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("OIT -", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                            }
+                            Text(
+                                text = "C$pianoOctave",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageCyan
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MontageWell)
+                                    .border(1.dp, MontageBorder, RoundedCornerShape(5.dp))
+                                    .clickable { pianoOctave = (pianoOctave + 1).coerceIn(1, 6) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("OIT +", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MontageCyan.copy(alpha = 0.16f))
+                                    .border(1.dp, MontageCyan, RoundedCornerShape(5.dp))
+                                    .clickable {
+                                        onImportSfForSlot?.invoke(0) ?: onOpenSfSelector(0)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "+ IMPORTAR",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MontageCyan
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (muted) MontageRed else MontageWell)
+                                    .border(1.dp, if (muted) MontageRed else MontageBorder, RoundedCornerShape(5.dp))
+                                    .clickable { onToggleMute() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "MUTE",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (muted) MontageText else MontageAmber
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MontageRed.copy(alpha = 0.22f))
+                                    .border(1.dp, MontageRed, RoundedCornerShape(5.dp))
+                                    .clickable { onExecControl("panic") }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "PANIC",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MontageRed
+                                )
+                            }
+                        }
+                    }
+
+                    CompactVerticalPiano(
+                        baseMidi = (pianoOctave + 1) * 12,
+                        pressedNotes = pressedNotes,
+                        onPressNote = onPressNote,
+                        onReleaseNote = onReleaseNote,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+            }
+        } else {
+            val spacingDp = 4.dp
+            val cols = shownCount.coerceAtMost(4)
+            val availableWidth = maxWidth - (spacingDp * (cols - 1))
+            val cardWidth = (availableWidth / cols.toFloat()).coerceIn(68.dp, 130.dp)
+            val faderHeight = (maxHeight - 104.dp).coerceIn(72.dp, 210.dp)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(spacingDp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                visibleList.forEach { layer ->
+                    MontageChannelStrip(
+                        layer = layer,
+                        midiMap = midiMap,
+                        cardWidth = cardWidth,
+                        faderHeight = faderHeight,
+                        canAddMoreFaders = shownCount < maxFaders,
+                        onAddNextFader = {
+                            if (shownCount < maxFaders) {
+                                onUpdateVisibleFaders(shownCount + 1)
+                            }
+                        },
+                        onToggleEnabled = { nextEnabled ->
+                            onLayerChanged(layer.copy(enabled = nextEnabled))
+                        },
+                        onOpenConfig = onOpenSlotConfig,
+                        onOpenTimbre = onOpenSfSelector,
+                        onImportSlotSf = { slot ->
+                            onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
+                        },
+                        onChangeVolume = { newVol ->
+                            onLayerChanged(layer.copy(volume01 = newVol))
+                        },
+                        onSaveVolume = onSaveAll,
+                        onLearnMidi = onStartMidiLearn
+                    )
+                }
+            }
+        }
+    }
+}
