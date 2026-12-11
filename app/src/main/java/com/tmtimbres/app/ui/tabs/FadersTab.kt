@@ -572,8 +572,8 @@ private fun SlimMontageFader(
     val clamped = value01.coerceIn(0f, 1f)
     var trackHeightPx by remember { mutableIntStateOf(1) }
     val density = LocalDensity.current
-    val safeHeight = faderHeight.coerceIn(72.dp, 260.dp)
-    val thumbHeightDp = 22.dp
+    val safeHeight = faderHeight.coerceIn(68.dp, 240.dp)
+    val thumbHeightDp = 20.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
 
     fun updateFromY(y: Float) {
@@ -828,67 +828,6 @@ private fun MontageChannelStrip(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(22.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(MontageWell)
-                .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp)),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(16.dp)
-                    .fillMaxHeight()
-                    .clickable {
-                        val nextIdx = (localPresetIdx - 1).coerceAtLeast(0)
-                        val nextName = "Timbre ${nextIdx + 1}"
-                        localPresetIdx = nextIdx
-                        localPresetName = nextName
-                        onStepPreset(nextIdx, nextName)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("<", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable { onOpenTimbre(layer.index) }
-                    .padding(horizontal = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = localPresetName,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MontageText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .width(16.dp)
-                    .fillMaxHeight()
-                    .clickable {
-                        val nextIdx = (localPresetIdx + 1).coerceAtLeast(0)
-                        val nextName = "Timbre ${nextIdx + 1}"
-                        localPresetIdx = nextIdx
-                        localPresetName = nextName
-                        onStepPreset(nextIdx, nextName)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(">", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
-            }
-        }
-
         SlimMontageFader(
             value01 = localVolume,
             active = localEnabled,
@@ -902,92 +841,200 @@ private fun MontageChannelStrip(
             onValueChangeFinished = onSaveVolume
         )
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(5.dp))
-                .background(MontageWell)
-                .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = { showHoldMenu = true },
-                        onTap = { onLearnMidi(volKey, "Volume P$chNum") }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (localEnabled) MontageCardActive else MontageWell)
+                    .border(
+                        width = if (localEnabled) 1.4.dp else 1.dp,
+                        color = if (localEnabled) MontageCyan else MontageBorder,
+                        shape = RoundedCornerShape(7.dp)
+                    )
+                    .clickable {
+                        val next = !localEnabled
+                        localEnabled = next
+                        onToggleEnabled(next)
+                    }
+                    .padding(horizontal = 5.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(6.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (localEnabled) MontageCyan else MontageMuted)
+                    )
+                    Text(
+                        text = localPresetName,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (localEnabled) MontageCyan else MontageText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                .padding(vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "$volPct% · $dbText · $ccTag",
-                fontSize = 7.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = if (localEnabled) MontageCyan else MontageMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            }
 
-            DropdownMenu(
-                expanded = showHoldMenu,
-                onDismissRequest = { showHoldMenu = false },
+            Row(
                 modifier = Modifier
-                    .background(MontageCard)
-                    .border(1.dp, MontageCyan, RoundedCornerShape(6.dp))
+                    .fillMaxWidth()
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(MontageWell)
+                    .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp)),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                DropdownMenuItem(
-                    text = { Text("Mapear MIDI", fontSize = 11.sp, color = MontageCyan) },
-                    onClick = {
-                        onLearnMidi(volKey, "Volume P$chNum")
-                        showHoldMenu = false
-                    },
-                    colors = MenuDefaults.itemColors()
+                Box(
+                    modifier = Modifier
+                        .width(15.dp)
+                        .fillMaxHeight()
+                        .clickable {
+                            val nextIdx = (localPresetIdx - 1).coerceAtLeast(0)
+                            val nextName = "Timbre ${nextIdx + 1}"
+                            localPresetIdx = nextIdx
+                            localPresetName = nextName
+                            onStepPreset(nextIdx, nextName)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("<", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onOpenTimbre(layer.index) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "TIMBRES",
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(15.dp)
+                        .fillMaxHeight()
+                        .clickable {
+                            val nextIdx = (localPresetIdx + 1).coerceAtLeast(0)
+                            val nextName = "Timbre ${nextIdx + 1}"
+                            localPresetIdx = nextIdx
+                            localPresetName = nextName
+                            onStepPreset(nextIdx, nextName)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(">", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(MontageWell)
+                    .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onLongPress = { showHoldMenu = true },
+                            onTap = { onLearnMidi(volKey, "Volume P$chNum") }
+                        )
+                    }
+                    .padding(vertical = 3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "$volPct% · $dbText · $ccTag",
+                    fontSize = 7.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (localEnabled) MontageCyan else MontageMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                DropdownMenuItem(
-                    text = { Text("Biblioteca de Timbres", fontSize = 11.sp, color = MontageAmber) },
-                    onClick = {
-                        showHoldMenu = false
-                        onOpenTimbre(layer.index)
-                    },
-                    colors = MenuDefaults.itemColors()
-                )
-                DropdownMenuItem(
-                    text = { Text("Importar SF2", fontSize = 11.sp, color = MontageGreen) },
-                    onClick = {
-                        showHoldMenu = false
-                        onImportSlotSf(layer.index)
-                    },
-                    colors = MenuDefaults.itemColors()
-                )
-                DropdownMenuItem(
-                    text = { Text("0 dB (100%)", fontSize = 11.sp, color = MontageText) },
-                    onClick = {
-                        localVolume = 1.0f
-                        onChangeVolume(1.0f)
-                        onSaveVolume()
-                        showHoldMenu = false
-                    },
-                    colors = MenuDefaults.itemColors()
-                )
-                DropdownMenuItem(
-                    text = { Text("Mudo / Zero", fontSize = 11.sp, color = MontageRed) },
-                    onClick = {
-                        localVolume = 0.0f
-                        onChangeVolume(0.0f)
-                        onSaveVolume()
-                        showHoldMenu = false
-                    },
-                    colors = MenuDefaults.itemColors()
-                )
-                DropdownMenuItem(
-                    text = { Text("Reset (Default)", fontSize = 11.sp, color = MontageAmber) },
-                    onClick = {
-                        localVolume = 0.75f
-                        onChangeVolume(0.75f)
-                        onSaveVolume()
-                        showHoldMenu = false
-                    },
-                    colors = MenuDefaults.itemColors()
-                )
+
+                DropdownMenu(
+                    expanded = showHoldMenu,
+                    onDismissRequest = { showHoldMenu = false },
+                    modifier = Modifier
+                        .background(MontageCard)
+                        .border(1.dp, MontageCyan, RoundedCornerShape(6.dp))
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Mapear MIDI", fontSize = 11.sp, color = MontageCyan) },
+                        onClick = {
+                            onLearnMidi(volKey, "Volume P$chNum")
+                            showHoldMenu = false
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Biblioteca de Timbres", fontSize = 11.sp, color = MontageAmber) },
+                        onClick = {
+                            showHoldMenu = false
+                            onOpenTimbre(layer.index)
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Importar SF2", fontSize = 11.sp, color = MontageGreen) },
+                        onClick = {
+                            showHoldMenu = false
+                            onImportSlotSf(layer.index)
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                    DropdownMenuItem(
+                        text = { Text("0 dB (100%)", fontSize = 11.sp, color = MontageText) },
+                        onClick = {
+                            localVolume = 1.0f
+                            onChangeVolume(1.0f)
+                            onSaveVolume()
+                            showHoldMenu = false
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Mudo / Zero", fontSize = 11.sp, color = MontageRed) },
+                        onClick = {
+                            localVolume = 0.0f
+                            onChangeVolume(0.0f)
+                            onSaveVolume()
+                            showHoldMenu = false
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Reset (Default)", fontSize = 11.sp, color = MontageAmber) },
+                        onClick = {
+                            localVolume = 0.75f
+                            onChangeVolume(0.75f)
+                            onSaveVolume()
+                            showHoldMenu = false
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                }
             }
         }
     }
@@ -1159,7 +1206,7 @@ fun FadersTab(
 
         if (isPortrait) {
             val topAreaHeight = maxHeight * 0.58f
-            val faderHeight = (topAreaHeight - 86.dp).coerceIn(80.dp, 180.dp)
+            val faderHeight = (topAreaHeight - 112.dp).coerceIn(72.dp, 175.dp)
             val cardWidth = ((maxWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
 
             Column(
@@ -1324,7 +1371,7 @@ fun FadersTab(
             val spacingDp = 4.dp
             val availableWidth = maxWidth - (spacingDp * (shownCount - 1))
             val cardWidth = (availableWidth / shownCount.toFloat()).coerceIn(64.dp, 120.dp)
-            val faderHeight = (maxHeight - 86.dp).coerceIn(80.dp, 220.dp)
+            val faderHeight = (maxHeight - 112.dp).coerceIn(72.dp, 210.dp)
 
             Row(
                 modifier = Modifier
