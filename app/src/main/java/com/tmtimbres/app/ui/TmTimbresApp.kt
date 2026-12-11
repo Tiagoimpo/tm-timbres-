@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.documentfile.provider.DocumentFile
 import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.BackupBundle
@@ -47,6 +49,7 @@ import com.tmtimbres.app.ui.tabs.FadersTab
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
 import java.io.File
+import java.io.FileOutputStream
 
 private fun noteName(midi: Int): String {
     val n = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -112,6 +115,9 @@ fun TmTimbresApp(
     onExportWav: (String, List<DawTrackState>, (String?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
 ) {
     val ctx = LocalContext.current
+    val prefs = remember(ctx) { ctx.getSharedPreferences("tm_timbres_folder_prefs", 0) }
+    var sfFolderUriStr by rememberSaveable { mutableStateOf(prefs.getString("sf_folder_uri", "").orEmpty()) }
+
     val localVersionCode = remember(ctx) { runCatching { currentVersionCode(ctx) }.getOrDefault(0) }
     var remoteUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var updateDismissed by rememberSaveable { mutableStateOf(false) }
@@ -195,12 +201,92 @@ fun TmTimbresApp(
         }
     }
 
+    fun syncFolderSfFiles(treeUri: Uri, targetSlotForScan: Int): List<SavedSfItem> {
+        val rootDoc = DocumentFile.fromTreeUri(ctx, treeUri) ?: return emptyList()
+        val mirrorDir = File(ctx.filesDir, "sf_folder_cache").apply { if (!exists()) mkdirs() }
+        val foundItems = mutableListOf<SavedSfItem>()
+
+        fun walkDocs(doc: DocumentFile, relFolder: String) {
+            doc.listFiles().forEach { child ->
+                val cleanName = child.name?.trim().orEmpty()
+                if (child.isDirectory && cleanName.isNotBlank()) {
+                    val nextRel = if (relFolder.isBlank()) cleanName else "$relFolder/$cleanName"
+                    walkDocs(child, nextRel)
+                } else if (child.isFile && cleanName.endsWith(".sf2", ignoreCase = true)) {
+                    val safeSubDir = if (relFolder.isBlank()) mirrorDir else File(mirrorDir, relFolder).apply { mkdirs() }
+                    val localFile = File(safeSubDir, cleanName)
+                    val shouldCopy = !localFile.exists() ||
+                        (child.length() > 0L && localFile.length() != child.length())
+                    if (shouldCopy) {
+                        runCatching {
+                            ctx.contentResolver.openInputStream(child.uri)?.use { input ->
+                                FileOutputStream(localFile).use { output ->
+                                    input.copyTo(output)
+                                }
+                            }
+                        }
+                    }
+                    if (localFile.exists() && localFile.length() > 0L) {
+                        foundItems.add(
+                            SavedSfItem(
+                                category = relFolder.ifBlank { "Pasta SF2" },
+                                name = cleanName,
+                                path = localFile.absolutePath
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        walkDocs(rootDoc, "")
+
+        val activePaths = foundItems.map { it.path }.toSet()
+        sfPresetsByPath.keys.toList().forEach { oldPath ->
+            if (oldPath.startsWith(mirrorDir.absolutePath) && oldPath !in activePaths) {
+                sfPresetsByPath.remove(oldPath)
+            }
+        }
+
+        foundItems.forEach { item ->
+            if (!sfPresetsByPath.containsKey(item.path)) {
+                val lbl = "${item.category}/${item.name}"
+                onLoadLayerSfPath(targetSlotForScan, item.path, lbl) { r ->
+                    if (r.ok && r.presets.isNotEmpty()) {
+                        sfPresetsByPath[item.path] = r.presets
+                    }
+                }
+            }
+        }
+
+        return foundItems.sortedBy { it.name.lowercase() }
+    }
+
     fun refreshSavedSfLibrary(targetSlotForScan: Int) {
-        val items = runCatching { onListSavedSfs() }
+        val savedList = runCatching { onListSavedSfs() }
             .getOrDefault(emptyList())
             .filter { it.path.isNotBlank() && it.name.isNotBlank() }
-        sfItems = items
-        items.forEach { item ->
+
+        val folderList = if (sfFolderUriStr.isNotBlank()) {
+            runCatching { syncFolderSfFiles(Uri.parse(sfFolderUriStr), targetSlotForScan) }
+                .getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val merged = (folderList + savedList)
+            .distinctBy { it.path.ifBlank { "${it.category}/${it.name}" } }
+
+        sfItems = merged
+
+        val validPaths = merged.map { it.path }.filter { it.isNotBlank() }.toSet()
+        sfPresetsByPath.keys.toList().forEach { cachedPath ->
+            if (cachedPath !in validPaths) {
+                sfPresetsByPath.remove(cachedPath)
+            }
+        }
+
+        merged.forEach { item ->
             val lbl = "${item.category}/${item.name}"
             if (!sfPresetsByPath.containsKey(item.path)) {
                 onLoadLayerSfPath(targetSlotForScan, item.path, lbl) { r ->
@@ -209,6 +295,23 @@ fun TmTimbresApp(
                     }
                 }
             }
+        }
+    }
+
+    val sfFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(uri, takeFlags)
+            }
+            sfFolderUriStr = uri.toString()
+            prefs.edit().putString("sf_folder_uri", sfFolderUriStr).apply()
+            isImportingSf = true
+            val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
+            refreshSavedSfLibrary(target)
+            isImportingSf = false
+            state.dialog = "pick_sf"
+            Toast.makeText(ctx, "Pasta SF2 vinculada e atualizada!", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -426,6 +529,9 @@ fun TmTimbresApp(
     }
 
     DisposableEffect(Unit) {
+        if (sfFolderUriStr.isNotBlank()) {
+            refreshSavedSfLibrary(0)
+        }
         onRegisterAutoAudioSelected { id, label ->
             state.audioId = id
             state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
@@ -979,6 +1085,10 @@ fun TmTimbresApp(
                 onImportSf = {
                     state.slotIdx = activeSlot
                     batchSfPicker.launch(arrayOf("*/*"))
+                },
+                onPickSfFolder = {
+                    state.slotIdx = activeSlot
+                    sfFolderPicker.launch(null)
                 },
                 onSelectPreset = { chosen ->
                     val matchedSf = sfItems.firstOrNull {
