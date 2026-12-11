@@ -233,11 +233,39 @@ fun TmTimbresApp(
     var pendingEffectTarget by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
     val players = remember { mutableMapOf<Int, MediaPlayer>() }
     var pickStemIdx by remember { mutableIntStateOf(0) }
+
+    val mirrorDir = remember(ctx) {
+        File(ctx.filesDir, "sf_folder_cache").apply { if (!exists()) mkdirs() }
+    }
+
+    fun readCachedFolderSfItems(): List<SavedSfItem> {
+        if (!mirrorDir.exists()) return emptyList()
+        val results = mutableListOf<SavedSfItem>()
+        fun walkCached(dir: File, relFolder: String) {
+            dir.listFiles()?.forEach { f ->
+                if (f.isDirectory) {
+                    val nextRel = if (relFolder.isBlank()) f.name else "$relFolder/${f.name}"
+                    walkCached(f, nextRel)
+                } else if (f.isFile && f.name.endsWith(".sf2", ignoreCase = true) && f.length() > 0L) {
+                    results.add(
+                        SavedSfItem(
+                            category = relFolder.ifBlank { "Pasta SF2" },
+                            name = f.name,
+                            path = f.absolutePath
+                        )
+                    )
+                }
+            }
+        }
+        walkCached(mirrorDir, "")
+        return results.sortedBy { it.name.lowercase() }
+    }
+
     var sfItems by remember {
         mutableStateOf(
-            runCatching { onListSavedSfs() }
-                .getOrDefault(emptyList())
+            (runCatching { onListSavedSfs() }.getOrDefault(emptyList()) + readCachedFolderSfItems())
                 .filter { it.path.isNotBlank() && it.name.isNotBlank() }
+                .distinctBy { it.path.ifBlank { "${it.category}/${it.name}" } }
         )
     }
     val sfPresetsByPath = remember { mutableStateMapOf<String, List<String>>() }
@@ -330,7 +358,6 @@ fun TmTimbresApp(
             list.sortedBy { it.cleanName.lowercase() }
         }
 
-        val mirrorDir = File(ctx.filesDir, "sf_folder_cache").apply { if (!exists()) mkdirs() }
         val foundItems = mutableListOf<SavedSfItem>()
         val total = discovered.size.coerceAtLeast(1)
 
@@ -390,11 +417,11 @@ fun TmTimbresApp(
         return foundItems
     }
 
-    fun refreshSavedSfLibrary(targetSlotForScan: Int, showBanner: Boolean = true) {
+    fun loadLocalSavedSfLibrary(targetSlotForScan: Int, scanFolderNow: Boolean, showBanner: Boolean) {
         scope.launch {
             if (showBanner) {
                 sfLoadingActive = true
-                sfLoadingText = "CARREGANDO TIMBRES..."
+                sfLoadingText = if (scanFolderNow) "LENDO PASTA SF2..." else "CARREGANDO TIMBRES SALVOS..."
                 sfLoadingProgress = 0.05f
             }
 
@@ -404,11 +431,11 @@ fun TmTimbresApp(
                     .filter { it.path.isNotBlank() && it.name.isNotBlank() }
             }
 
-            val folderList = if (sfFolderUriStr.isNotBlank()) {
+            val folderList = if (scanFolderNow && sfFolderUriStr.isNotBlank()) {
                 runCatching { syncFolderSfFilesAsync(Uri.parse(sfFolderUriStr), targetSlotForScan) }
                     .getOrDefault(emptyList())
             } else {
-                emptyList()
+                withContext(Dispatchers.IO) { readCachedFolderSfItems() }
             }
 
             val merged = (folderList + savedList)
@@ -423,17 +450,19 @@ fun TmTimbresApp(
                 }
             }
 
-            merged.forEachIndexed { idx, item ->
-                if (!sfPresetsByPath.containsKey(item.path)) {
-                    if (showBanner) {
-                        sfLoadingActive = true
-                        sfLoadingText = "CARREGANDO TIMBRES (${idx + 1}/${merged.size}): ${item.name}"
-                        sfLoadingProgress = (idx.toFloat() / merged.size.coerceAtLeast(1).toFloat())
-                    }
-                    val lbl = "${item.category}/${item.name}"
-                    val r = loadSfPresetsAsync(targetSlotForScan, item.path, lbl)
-                    if (r.ok && r.presets.isNotEmpty()) {
-                        sfPresetsByPath[item.path] = r.presets
+            if (scanFolderNow) {
+                merged.forEachIndexed { idx, item ->
+                    if (!sfPresetsByPath.containsKey(item.path)) {
+                        if (showBanner) {
+                            sfLoadingActive = true
+                            sfLoadingText = "CARREGANDO TIMBRES (${idx + 1}/${merged.size}): ${item.name}"
+                            sfLoadingProgress = (idx.toFloat() / merged.size.coerceAtLeast(1).toFloat())
+                        }
+                        val lbl = "${item.category}/${item.name}"
+                        val r = loadSfPresetsAsync(targetSlotForScan, item.path, lbl)
+                        if (r.ok && r.presets.isNotEmpty()) {
+                            sfPresetsByPath[item.path] = r.presets
+                        }
                     }
                 }
             }
@@ -459,7 +488,7 @@ fun TmTimbresApp(
             sfLoadingProgress = 0.05f
             val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
             state.dialog = "pick_sf"
-            refreshSavedSfLibrary(target, showBanner = true)
+            loadLocalSavedSfLibrary(target, scanFolderNow = true, showBanner = true)
             Toast.makeText(ctx, "Pasta vinculada! Carregando timbres...", Toast.LENGTH_SHORT).show()
         }
     }
@@ -587,14 +616,14 @@ fun TmTimbresApp(
                     prepare()
                 }
                 state.stems[pickStemIdx] = state.stems[pickStemIdx].copy(fileName = name, uriString = uri.toString(), muted = false)
-                playback.syncStems(state.stems, players)
+                playback.syncStems(state.tracks, players)
             }
         }
     }
 
     fun openSfSelectorFor(targetSlot: Int) {
         val safeSlot = targetSlot.coerceIn(0, state.layers.lastIndex)
-        refreshSavedSfLibrary(safeSlot, showBanner = sfFolderUriStr.isNotBlank())
+        loadLocalSavedSfLibrary(safeSlot, scanFolderNow = false, showBanner = false)
         state.slotIdx = safeSlot
         state.previewLayerBackup = state.layers[safeSlot]
         state.selectedSfGroup = null
@@ -654,7 +683,7 @@ fun TmTimbresApp(
             "sustain_toggle" -> if (ccVal >= 64) setSust(!state.sustain)
             "gospel_toggle" -> if (ccVal >= 64) {
                 if (playback.rhythmOn) playback.stopRhythm()
-                else playback.startRhythm(state.rhythm, state.bpm, state.rhythmVol, state.muted)
+                else playback.startRhythm(state.rhythm.name, state.bpm, state.rhythmVol, state.muted)
             }
             "mute" -> if (ccVal >= 64) {
                 state.muted = !state.muted
@@ -678,9 +707,6 @@ fun TmTimbresApp(
     }
 
     DisposableEffect(Unit) {
-        if (sfFolderUriStr.isNotBlank()) {
-            refreshSavedSfLibrary(0, showBanner = true)
-        }
         onRegisterAutoAudioSelected { id, label ->
             state.audioId = id
             state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
@@ -775,7 +801,7 @@ fun TmTimbresApp(
             startSelectorInsideGroup = false
             state.dialog = "pick_sf"
             onImportSoundFontsBatch(target, uris) { res ->
-                refreshSavedSfLibrary(target, showBanner = true)
+                loadLocalSavedSfLibrary(target, scanFolderNow = false, showBanner = true)
                 var hasMultiplePresets = false
                 if (res.ok && target in state.layers.indices && res.path.isNotBlank()) {
                     if (res.presets.isNotEmpty()) {
