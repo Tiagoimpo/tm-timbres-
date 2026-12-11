@@ -67,11 +67,9 @@ class TmPlaybackController(
     fun setSustainPedal(pressed: Boolean) {
         sustainActive = pressed
         if (!pressed) {
-            val toRelease = (sustainedNotes + heldKeys).toList()
+            val toRelease = sustainedNotes.filter { it !in heldKeys }.toList()
             sustainedNotes.clear()
-            heldKeys.clear()
             toRelease.forEach { n -> onNoteOff(n) }
-            onAllNotesOff()
         }
     }
 
