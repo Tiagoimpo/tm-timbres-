@@ -122,8 +122,8 @@ private fun ReferenceStyleVerticalFader(
     val clamped = value01.coerceIn(0f, 1f)
     var trackHeightPx by remember { mutableIntStateOf(1) }
     val density = LocalDensity.current
-    val faderHeightDp = 190.dp
-    val thumbHeightDp = 32.dp
+    val faderHeightDp = 156.dp
+    val thumbHeightDp = 30.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
 
     fun updateFromY(y: Float) {
@@ -133,15 +133,13 @@ private fun ReferenceStyleVerticalFader(
     }
 
     Row(
-        modifier = modifier
-            .height(faderHeightDp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.height(faderHeightDp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Trilho vertical com pega azul/escura estilo referência
         Box(
             modifier = Modifier
-                .width(50.dp)
+                .width(48.dp)
                 .fillMaxHeight()
                 .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
                 .pointerInput(active) {
@@ -157,10 +155,9 @@ private fun ReferenceStyleVerticalFader(
                 },
             contentAlignment = Alignment.BottomCenter
         ) {
-            // Trilho de fundo
             Box(
                 modifier = Modifier
-                    .padding(vertical = 12.dp)
+                    .padding(vertical = 10.dp)
                     .width(9.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(5.dp))
@@ -168,10 +165,9 @@ private fun ReferenceStyleVerticalFader(
                     .border(1.dp, FaderBorderIdle, RoundedCornerShape(5.dp))
             )
 
-            // Preenchimento ativo do trilho
             Box(
                 modifier = Modifier
-                    .padding(vertical = 12.dp)
+                    .padding(vertical = 10.dp)
                     .width(9.dp)
                     .fillMaxHeight(clamped)
                     .clip(RoundedCornerShape(5.dp))
@@ -189,7 +185,6 @@ private fun ReferenceStyleVerticalFader(
             val usablePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
             val topOffsetPx = ((1f - clamped) * usablePx).roundToInt()
 
-            // Pega do fader com linha central iluminada
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -219,18 +214,17 @@ private fun ReferenceStyleVerticalFader(
             }
         }
 
-        // Escala lateral (+6, 0, -12, -24)
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.Start
         ) {
             listOf("+6", "0", "-12", "-24").forEach { label ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -299,7 +293,7 @@ private fun ReferenceChannelCard(
 
     Column(
         modifier = modifier
-            .width(284.dp)
+            .width(282.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (effectivelyActive) FaderCardActiveBg else FaderCardDark)
             .border(
@@ -307,10 +301,9 @@ private fun ReferenceChannelCard(
                 color = if (effectivelyActive) FaderCyanBright else FaderBorderIdle,
                 shape = RoundedCornerShape(14.dp)
             )
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Topo: C1/C2 + Seletor de Timbre + ON/OFF
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -318,7 +311,7 @@ private fun ReferenceChannelCard(
         ) {
             Text(
                 text = "C$chNum",
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (effectivelyActive) FaderCyanBright else FaderText
             )
@@ -326,13 +319,13 @@ private fun ReferenceChannelCard(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(if (hasTimbre) FaderControlDark else FaderRedDark.copy(alpha = 0.65f))
                     .border(
                         width = 1.dp,
                         color = if (hasTimbre) FaderBorderIdle else FaderRed,
-                        shape = RoundedCornerShape(9.dp)
+                        shape = RoundedCornerShape(8.dp)
                     )
                     .clickable { onOpenTimbre(layer.index) }
                     .padding(horizontal = 8.dp),
@@ -357,13 +350,13 @@ private fun ReferenceChannelCard(
 
             Box(
                 modifier = Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(if (layer.enabled) FaderGreen else FaderRed.copy(alpha = 0.25f))
                     .border(
                         width = 1.dp,
                         color = if (layer.enabled) FaderGreen else FaderRed,
-                        shape = RoundedCornerShape(9.dp)
+                        shape = RoundedCornerShape(8.dp)
                     )
                     .clickable { onToggleEnabled(layer) }
                     .padding(horizontal = 9.dp),
@@ -378,15 +371,14 @@ private fun ReferenceChannelCard(
             }
         }
 
-        // Corpo central: Fader vertical à esquerda + pilha de botões à direita
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 ReferenceStyleVerticalFader(
                     value01 = layer.volume01,
@@ -402,30 +394,29 @@ private fun ReferenceChannelCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Botão Corte / Faixa (FULL / SPLIT / Config)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(FaderControlDark)
-                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(10.dp))
+                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(9.dp))
                         .clickable { onOpenConfig(layer.index) }
                         .padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("✂", fontSize = 13.sp, color = FaderCyanBright)
+                        Text("✂", fontSize = 12.sp, color = FaderCyanBright)
                         Column {
                             Text(
                                 text = "Corte · $rangeShort",
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = FaderText,
                                 maxLines = 1,
@@ -444,17 +435,16 @@ private fun ReferenceChannelCard(
                     )
                 }
 
-                // Botão Solo
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(if (isSolo) FaderAmber.copy(alpha = 0.22f) else FaderControlDark)
                         .border(
                             width = 1.dp,
                             color = if (isSolo) FaderAmber else FaderBorderIdle,
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(9.dp)
                         )
                         .clickable { onToggleSolo(layer.index) }
                         .padding(horizontal = 8.dp),
@@ -462,17 +452,17 @@ private fun ReferenceChannelCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "🎧",
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             color = if (isSolo) FaderAmberSoft else FaderCyanBright
                         )
                         Text(
                             text = if (isSolo) "Solo ON" else "Solo",
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isSolo) FaderAmberSoft else FaderText
                         )
@@ -484,50 +474,49 @@ private fun ReferenceChannelCard(
                     )
                 }
 
-                // Botão Oitava / MIDI
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(FaderControlDark)
-                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 8.dp),
+                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 7.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("∿", fontSize = 13.sp, color = FaderCyanBright)
+                        Text("∿", fontSize = 12.sp, color = FaderCyanBright)
                         Text(
                             text = "Oit $octText",
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = FaderText
                         )
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(20.dp)
                                 .clip(RoundedCornerShape(5.dp))
                                 .background(FaderCardDark)
                                 .border(1.dp, FaderBorderIdle, RoundedCornerShape(5.dp))
                                 .clickable { onChangeOctave(layer, (layer.octaveOffset - 1).coerceIn(-3, 3)) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("-", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FaderText)
+                            Text("-", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = FaderText)
                         }
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(20.dp)
                                 .clip(RoundedCornerShape(5.dp))
                                 .background(FaderCardDark)
                                 .border(1.dp, FaderBorderIdle, RoundedCornerShape(5.dp))
                                 .clickable { onChangeOctave(layer, (layer.octaveOffset + 1).coerceIn(-3, 3)) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("+", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FaderText)
+                            Text("+", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = FaderText)
                         }
                     }
                     MidiMiniPill(
@@ -536,14 +525,13 @@ private fun ReferenceChannelCard(
                     )
                 }
 
-                // Controle extra: FULL + ON/OFF MIDI + PC
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(FaderControlDark)
-                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(10.dp))
+                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(9.dp))
                         .padding(horizontal = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -570,29 +558,28 @@ private fun ReferenceChannelCard(
             }
         }
 
-        // Barra inferior: < | Timbre | >
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp)
-                .clip(RoundedCornerShape(9.dp))
+                .height(32.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(FaderControlDark)
-                .border(1.dp, FaderBorderIdle, RoundedCornerShape(9.dp)),
+                .border(1.dp, FaderBorderIdle, RoundedCornerShape(8.dp)),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(44.dp)
+                    .width(42.dp)
                     .fillMaxHeight()
                     .clickable { onStepPreset(layer, -1) },
                 contentAlignment = Alignment.Center
             ) {
-                Text("<", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = FaderText)
+                Text("<", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = FaderText)
             }
 
             Box(
                 modifier = Modifier
-                    .height(22.dp)
+                    .height(20.dp)
                     .width(1.dp)
                     .background(FaderBorderIdle)
             )
@@ -615,19 +602,19 @@ private fun ReferenceChannelCard(
 
             Box(
                 modifier = Modifier
-                    .height(22.dp)
+                    .height(20.dp)
                     .width(1.dp)
                     .background(FaderBorderIdle)
             )
 
             Box(
                 modifier = Modifier
-                    .width(44.dp)
+                    .width(42.dp)
                     .fillMaxHeight()
                     .clickable { onStepPreset(layer, 1) },
                 contentAlignment = Alignment.Center
             ) {
-                Text(">", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = FaderText)
+                Text(">", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = FaderText)
             }
         }
     }
@@ -659,9 +646,11 @@ fun FadersTab(
     modifier: Modifier = Modifier
 ) {
     var soloIndex by remember { mutableIntStateOf(-1) }
+    var focusedSlot by remember { mutableIntStateOf(0) }
     val savedVolumesBeforeSolo = remember { mutableStateMapOf<Int, Float>() }
     val activeSolo: Int? = soloIndex.takeIf { it in layers.indices }
-    val shownCount = visibleFaders.coerceIn(1, layers.size.coerceAtLeast(1))
+    val maxLayers = layers.size.coerceAtLeast(1)
+    val shownCount = visibleFaders.coerceIn(1, maxLayers)
     val visibleList = remember(layers, shownCount) { layers.take(shownCount) }
     val masterPct = if (muted) 0 else (masterVol.coerceIn(0f, 1f) * 100f).roundToInt()
     val masterMidiTag = midiMap["master_vol"]?.takeIf { it.isNotBlank() } ?: "CC:7 (Master)"
@@ -673,7 +662,7 @@ fun FadersTab(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Barra superior compacta de canais, master e MIDI
+        // Barra superior limpa com ações + Master + MIDI
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -684,32 +673,41 @@ fun FadersTab(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "CANAIS:",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = FaderCyanBright
-            )
-
-            listOf(2, 4, 6, 8, 12).forEach { count ->
-                if (count <= layers.size.coerceAtLeast(1)) {
-                    val selected = shownCount == count
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) FaderCyanBright else FaderControlDark)
-                            .border(1.dp, if (selected) FaderCyanBright else FaderBorderIdle, RoundedCornerShape(6.dp))
-                            .clickable { onUpdateVisibleFaders(count) }
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "$count",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) FaderInkDark else FaderText
-                        )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(FaderCyanBright)
+                    .clickable {
+                        val nextCount = if (shownCount < maxLayers) shownCount + 1 else 2.coerceAtMost(maxLayers)
+                        onUpdateVisibleFaders(nextCount)
                     }
-                }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = if (shownCount < maxLayers) "+ Fader" else "2 Faders",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = FaderInkDark
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(FaderControlDark)
+                    .border(1.dp, FaderCyanBright, RoundedCornerShape(7.dp))
+                    .clickable {
+                        val targetSlot = focusedSlot.coerceIn(0, (maxLayers - 1).coerceAtLeast(0))
+                        onOpenSfSelector(targetSlot)
+                    }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "+ Timbre",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = FaderCyanBright
+                )
             }
 
             Spacer(modifier = Modifier.weight(1f))
@@ -730,7 +728,7 @@ fun FadersTab(
                     activeTrackColor = FaderCyanBright,
                     inactiveTrackColor = FaderControlDark
                 ),
-                modifier = Modifier.width(100.dp)
+                modifier = Modifier.width(96.dp)
             )
 
             OutlinedButton(
@@ -827,7 +825,6 @@ fun FadersTab(
             }
         }
 
-        // Área dos canais com rolagem vertical e horizontal
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -843,6 +840,7 @@ fun FadersTab(
                     soloIndex = activeSolo,
                     midiMap = midiMap,
                     onToggleSolo = { idx ->
+                        focusedSlot = idx
                         if (soloIndex == idx) {
                             layers.forEach { l ->
                                 val prev = savedVolumesBeforeSolo[l.index]
@@ -872,13 +870,16 @@ fun FadersTab(
                         }
                     },
                     onToggleEnabled = { current ->
+                        focusedSlot = current.index
                         onLayerChanged(current.copy(enabled = !current.enabled))
                         onSaveAll()
                     },
                     onOpenTimbre = { idx ->
+                        focusedSlot = idx
                         onOpenSfSelector(idx)
                     },
                     onStepPreset = { current, delta ->
+                        focusedSlot = current.index
                         val nextIdx = (current.presetIndex + delta).coerceAtLeast(0)
                         onLayerChanged(
                             current.copy(
@@ -889,26 +890,32 @@ fun FadersTab(
                         onSaveAll()
                     },
                     onChangeOctave = { current, nextOct ->
+                        focusedSlot = current.index
                         onLayerChanged(current.copy(octaveOffset = nextOct))
                         onSaveAll()
                     },
                     onFullRange = { current ->
+                        focusedSlot = current.index
                         onLayerChanged(current.copy(minKey = 0, maxKey = 127))
                         onSaveAll()
                     },
                     onOpenConfig = { idx ->
+                        focusedSlot = idx
                         onOpenSlotConfig(idx)
                     },
                     onChangeVolume = { current, newVol ->
+                        focusedSlot = current.index
                         onLayerChanged(current.copy(volume01 = newVol.coerceIn(0f, 1f)))
                     },
                     onSaveVolume = onSaveAll,
-                    onLearnMidi = onStartMidiLearn
+                    onLearnMidi = { id, lbl ->
+                        focusedSlot = layer.index
+                        onStartMidiLearn(id, lbl)
+                    }
                 )
             }
         }
 
-        // Rodapé MIDI e cenas
         Row(
             modifier = Modifier
                 .fillMaxWidth()
