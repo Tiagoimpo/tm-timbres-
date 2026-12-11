@@ -111,7 +111,7 @@ fun TimbreSelectorModal(
     var pendingOption by remember(channelIndex, currentPresetIndex, currentPresetName, currentSfLabel, options) {
         mutableStateOf(
             options.find { it.presetIndex == currentPresetIndex && it.sfLabel == currentSfLabel }
-                ?: options.find { it.presetIndex == currentPresetIndex }
+                ?: options.find { it.sfLabel == currentSfLabel }
                 ?: options.firstOrNull()
                 ?: TimbrePresetOption(
                     presetIndex = currentPresetIndex.coerceAtLeast(0),
@@ -136,17 +136,15 @@ fun TimbreSelectorModal(
         }
     }
 
-    val presetsInActiveGroup = remember(groupedBySf, activeGroupLabel, searchQuery, options) {
+    val presetsInActiveGroup = remember(groupedBySf, activeGroupLabel, searchQuery) {
         val q = searchQuery.trim().lowercase()
         val baseList = if (activeGroupLabel.isNotBlank()) {
             groupedBySf[activeGroupLabel].orEmpty()
         } else {
-            options
+            emptyList()
         }
         baseList.filter { item ->
-            q.isEmpty() ||
-                item.presetName.lowercase().contains(q) ||
-                item.sfLabel.lowercase().contains(q)
+            q.isEmpty() || item.presetName.lowercase().contains(q)
         }
     }
 
@@ -223,7 +221,7 @@ fun TimbreSelectorModal(
 
                     Text(
                         text = if (!viewingLibraryRoot && activeGroupLabel.isNotBlank()) {
-                            "P${channelIndex + 1} · ${activeGroupLabel.substringAfterLast("/")}"
+                            "P${channelIndex + 1} ·${activeGroupLabel.substringAfterLast("/").substringBeforeLast(".")}"
                         } else {
                             "P${channelIndex + 1} · IMPORTADOS (${libraryEntries.size})"
                         },
@@ -302,7 +300,7 @@ fun TimbreSelectorModal(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Aguarde concluir para escolher ou tocar.",
+                                text = "Aguarde concluir e salvar na biblioteca.",
                                 fontSize = 10.sp,
                                 color = MontageMuted,
                                 textAlign = TextAlign.Center
@@ -394,7 +392,7 @@ fun TimbreSelectorModal(
                                                         text = if (isFolder) {
                                                             "${groupPresets.size} sons · abrir"
                                                         } else {
-                                                            "Som único · testar"
+                                                            "Som único · tocar"
                                                         },
                                                         fontSize = 9.sp,
                                                         color = if (isFolder) MontageAmber else MontageGreen,
@@ -412,7 +410,7 @@ fun TimbreSelectorModal(
                             } else {
                                 if (rowsOfThreePresets.isEmpty()) {
                                     Text(
-                                        text = "Nenhum timbre encontrado neste banco.",
+                                        text = "Nenhum timbre encontrado nesta pasta.",
                                         fontSize = 12.sp,
                                         color = MontageMuted,
                                         modifier = Modifier
@@ -428,7 +426,6 @@ fun TimbreSelectorModal(
                                         ) {
                                             rowItems.forEach { option ->
                                                 val isChosen = option.presetIndex == pendingOption.presetIndex &&
-                                                    option.presetName == pendingOption.presetName &&
                                                     option.sfLabel == pendingOption.sfLabel
                                                 Column(
                                                     modifier = Modifier
@@ -457,7 +454,7 @@ fun TimbreSelectorModal(
                                                     )
                                                     if (option.sfLabel.isNotBlank()) {
                                                         Text(
-                                                            text = option.sfLabel,
+                                                            text = option.sfLabel.substringAfterLast("/").substringBeforeLast("."),
                                                             fontSize = 9.sp,
                                                             color = MontageGreen,
                                                             maxLines = 1,
@@ -512,8 +509,9 @@ fun TimbreSelectorModal(
                                 .background(MontageWell)
                                 .border(1.dp, MontageBorder, RoundedCornerShape(6.dp))
                                 .clickable(enabled = !isImporting) {
-                                    if (!viewingLibraryRoot && groupedBySf.size > 1) {
+                                    if (!viewingLibraryRoot) {
                                         viewingLibraryRoot = true
+                                        searchQuery = ""
                                     } else {
                                         onDismiss()
                                     }
@@ -521,7 +519,7 @@ fun TimbreSelectorModal(
                                 .padding(horizontal = 9.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = if (!viewingLibraryRoot && groupedBySf.size > 1) "PASTAS" else "VOLTAR",
+                                text = if (!viewingLibraryRoot) "VOLTAR" else "FECHAR",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MontageMuted
@@ -556,7 +554,7 @@ private fun formatDb(vol01: Float): String {
     val v = vol01.coerceIn(0f, 1f)
     if (v <= 0.002f) return "-∞"
     val db = (20.0 * log10(v.toDouble())).coerceIn(-60.0, 6.0)
-    return if (db > 0.0) "+${String.format("%.1f", db)}dB" else "${String.format("%.1f", db)}dB"
+    return if (db > 0.0) "+${String.format("\%.1f", db)}dB" else "${String.format("%.1f", db)}dB"
 }
 
 @Composable
@@ -731,7 +729,6 @@ private fun MontageChannelStrip(
     onLearnMidi: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var localEnabled by remember(layer.index, layer.enabled) { mutableStateOf(layer.enabled) }
     var localVolume by remember(layer.index) { mutableFloatStateOf(layer.volume01) }
     var isDragging by remember(layer.index) { mutableStateOf(false) }
 
@@ -741,8 +738,9 @@ private fun MontageChannelStrip(
         }
     }
 
-    val localPresetName = remember(layer.index, layer.presetName, layer.sfLabel) {
-        layer.presetName.ifBlank { layer.sfLabel.ifBlank { "Sem Timbre" } }
+    val isEnabled = layer.enabled
+    val presetDisplayName = layer.presetName.ifBlank {
+        layer.sfLabel.substringAfterLast("/").substringBeforeLast(".").ifBlank { "Sem Timbre" }
     }
 
     val chNum = layer.index + 1
@@ -758,10 +756,10 @@ private fun MontageChannelStrip(
             .width(cardWidth)
             .fillMaxHeight()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (localEnabled) MontageCardActive else MontageCard)
+            .background(if (isEnabled) MontageCardActive else MontageCard)
             .border(
-                width = if (localEnabled) 1.2.dp else 1.dp,
-                color = if (localEnabled) MontageCyan else MontageBorder,
+                width = if (isEnabled) 1.2.dp else 1.dp,
+                color = if (isEnabled) MontageCyan else MontageBorder,
                 shape = RoundedCornerShape(10.dp)
             )
             .padding(horizontal = 5.dp, vertical = 5.dp),
@@ -778,7 +776,7 @@ private fun MontageChannelStrip(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
-                color = if (localEnabled) MontageCyan else MontageText
+                color = if (isEnabled) MontageCyan else MontageText
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -821,21 +819,17 @@ private fun MontageChannelStrip(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (localEnabled) MontageGreen else MontageRed.copy(alpha = 0.22f))
-                        .border(0.8.dp, if (localEnabled) MontageGreen else MontageRed, RoundedCornerShape(4.dp))
-                        .clickable {
-                            val next = !localEnabled
-                            localEnabled = next
-                            onToggleEnabled(next)
-                        }
+                        .background(if (isEnabled) MontageGreen else MontageRed.copy(alpha = 0.22f))
+                        .border(0.8.dp, if (isEnabled) MontageGreen else MontageRed, RoundedCornerShape(4.dp))
+                        .clickable { onToggleEnabled(!isEnabled) }
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = if (localEnabled) "ON" else "OFF",
+                        text = if (isEnabled) "ON" else "OFF",
                         fontSize = 7.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = if (localEnabled) MontageInk else MontageRed
+                        color = if (isEnabled) MontageInk else MontageRed
                     )
                 }
             }
@@ -843,11 +837,10 @@ private fun MontageChannelStrip(
 
         SlimMontageFader(
             value01 = localVolume,
-            active = localEnabled,
+            active = isEnabled,
             faderHeight = faderHeight,
             onActivateChannel = {
-                if (!localEnabled) {
-                    localEnabled = true
+                if (!isEnabled) {
                     onToggleEnabled(true)
                 }
             },
@@ -869,15 +862,14 @@ private fun MontageChannelStrip(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(7.dp))
-                    .background(if (localEnabled) MontageCardActive else MontageWell)
+                    .background(if (isEnabled) MontageCardActive else MontageWell)
                     .border(
-                        width = if (localEnabled) 1.4.dp else 1.dp,
-                        color = if (localEnabled) MontageCyan else MontageBorder,
+                        width = if (isEnabled) 1.4.dp else 1.dp,
+                        color = if (isEnabled) MontageCyan else MontageBorder,
                         shape = RoundedCornerShape(7.dp)
                     )
                     .clickable {
-                        if (!localEnabled) {
-                            localEnabled = true
+                        if (!isEnabled) {
                             onToggleEnabled(true)
                         }
                         onOpenTimbre(layer.index)
@@ -895,13 +887,13 @@ private fun MontageChannelStrip(
                             .width(6.dp)
                             .height(6.dp)
                             .clip(RoundedCornerShape(3.dp))
-                            .background(if (localEnabled) MontageCyan else MontageMuted)
+                            .background(if (isEnabled) MontageCyan else MontageMuted)
                     )
                     Text(
-                        text = localPresetName,
+                        text = presetDisplayName,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (localEnabled) MontageCyan else MontageText,
+                        color = if (isEnabled) MontageCyan else MontageText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -929,7 +921,7 @@ private fun MontageChannelStrip(
                     fontSize = 7.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
-                    color = if (localEnabled) MontageCyan else MontageMuted,
+                    color = if (isEnabled) MontageCyan else MontageMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1134,241 +1126,4 @@ fun FadersTab(
     onUpdateVisibleFaders: (Int) -> Unit,
     sceneNames: List<String>,
     activeScene: String,
-    onApplyScene: (String) -> Unit,
-    masterVol: Float,
-    muted: Boolean,
-    onMasterVolChange: (Float) -> Unit,
-    onMasterVolDone: () -> Unit,
-    onToggleMute: () -> Unit,
-    midiMap: Map<String, String>,
-    pressedNotes: List<Int>,
-    onExecControl: (String) -> Unit,
-    onOpenSlotConfig: (Int) -> Unit,
-    onOpenSfSelector: (Int) -> Unit,
-    onImportSfForSlot: ((Int) -> Unit)? = null,
-    onStartMidiLearn: (String, String) -> Unit,
-    onLayerChanged: (LayerUiState) -> Unit,
-    onSaveAll: () -> Unit,
-    onPressNote: (Int, Float) -> Unit,
-    onReleaseNote: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val maxFaders = layers.size.coerceAtLeast(1)
-    val shownCount = visibleFaders.coerceIn(4, maxFaders)
-    val visibleList = remember(layers, shownCount) { layers.take(shownCount) }
-    var pianoOctave by remember { mutableIntStateOf(3) }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MontageBg)
-            .padding(4.dp)
-    ) {
-        val isPortrait = maxHeight > maxWidth
-
-        if (isPortrait) {
-            val topAreaHeight = maxHeight * 0.58f
-            val faderHeight = (topAreaHeight - 104.dp).coerceIn(72.dp, 175.dp)
-            val cardWidth = ((maxWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
-
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(0.58f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    visibleList.forEach { layer ->
-                        MontageChannelStrip(
-                            layer = layer,
-                            midiMap = midiMap,
-                            cardWidth = cardWidth,
-                            faderHeight = faderHeight,
-                            canAddMoreFaders = shownCount < maxFaders,
-                            onAddNextFader = {
-                                if (shownCount < maxFaders) {
-                                    onUpdateVisibleFaders(shownCount + 1)
-                                }
-                            },
-                            onToggleEnabled = { nextEnabled ->
-                                onLayerChanged(layer.copy(enabled = nextEnabled))
-                            },
-                            onOpenConfig = onOpenSlotConfig,
-                            onOpenTimbre = onOpenSfSelector,
-                            onImportSlotSf = { slot ->
-                                onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
-                            },
-                            onChangeVolume = { newVol ->
-                                onLayerChanged(layer.copy(volume01 = newVol))
-                            },
-                            onSaveVolume = onSaveAll,
-                            onLearnMidi = onStartMidiLearn
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(0.42f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MontageCard)
-                        .border(1.dp, MontageBorder, RoundedCornerShape(10.dp))
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(MontageWell)
-                                    .border(1.dp, MontageBorder, RoundedCornerShape(5.dp))
-                                    .clickable { pianoOctave = (pianoOctave - 1).coerceIn(1, 6) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("OIT -", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
-                            }
-                            Text(
-                                text = "C$pianoOctave",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = MontageCyan
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(MontageWell)
-                                    .border(1.dp, MontageBorder, RoundedCornerShape(5.dp))
-                                    .clickable { pianoOctave = (pianoOctave + 1).coerceIn(1, 6) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("OIT +", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
-                            }
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(MontageCyan.copy(alpha = 0.16f))
-                                    .border(1.dp, MontageCyan, RoundedCornerShape(5.dp))
-                                    .clickable {
-                                        onImportSfForSlot?.invoke(0) ?: onOpenSfSelector(0)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "+ IMPORTAR",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MontageCyan
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (muted) MontageRed else MontageWell)
-                                    .border(1.dp, if (muted) MontageRed else MontageBorder, RoundedCornerShape(5.dp))
-                                    .clickable { onToggleMute() }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "MUTE",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (muted) MontageText else MontageAmber
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(MontageRed.copy(alpha = 0.22f))
-                                    .border(1.dp, MontageRed, RoundedCornerShape(5.dp))
-                                    .clickable { onExecControl("panic") }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "PANIC",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MontageRed
-                                )
-                            }
-                        }
-                    }
-
-                    CompactVerticalPiano(
-                        baseMidi = (pianoOctave + 1) * 12,
-                        pressedNotes = pressedNotes,
-                        onPressNote = onPressNote,
-                        onReleaseNote = onReleaseNote,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                }
-            }
-        } else {
-            val spacingDp = 4.dp
-            val cols = shownCount.coerceAtMost(4)
-            val availableWidth = maxWidth - (spacingDp * (cols - 1))
-            val cardWidth = (availableWidth / cols.toFloat()).coerceIn(68.dp, 130.dp)
-            val faderHeight = (maxHeight - 104.dp).coerceIn(72.dp, 210.dp)
-
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(spacingDp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                visibleList.forEach { layer ->
-                    MontageChannelStrip(
-                        layer = layer,
-                        midiMap = midiMap,
-                        cardWidth = cardWidth,
-                        faderHeight = faderHeight,
-                        canAddMoreFaders = shownCount < maxFaders,
-                        onAddNextFader = {
-                            if (shownCount < maxFaders) {
-                                onUpdateVisibleFaders(shownCount + 1)
-                            }
-                        },
-                        onToggleEnabled = { nextEnabled ->
-                            onLayerChanged(layer.copy(enabled = nextEnabled))
-                        },
-                        onOpenConfig = onOpenSlotConfig,
-                        onOpenTimbre = onOpenSfSelector,
-                        onImportSlotSf = { slot ->
-                            onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
-                        },
-                        onChangeVolume = { newVol ->
-                            onLayerChanged(layer.copy(volume01 = newVol))
-                        },
-                        onSaveVolume = onSaveAll,
-                        onLearnMidi = onStartMidiLearn
-                    )
-                }
-            }
-        }
-    }
-}
+    onApplyScene: (
