@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,8 +121,8 @@ fun TimbreSelectorModal(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f),
+                .fillMaxWidth(0.96f)
+                .fillMaxHeight(0.90f),
             shape = RoundedCornerShape(12.dp),
             color = MontageBg,
             tonalElevation = 8.dp
@@ -138,36 +139,53 @@ fun TimbreSelectorModal(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MontageWell)
+                            .border(1.dp, MontageCyan.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "< VOLTAR",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageCyan
+                        )
+                    }
+
                     Text(
-                        text = "PART ${channelIndex + 1} · TIMBRES",
-                        fontSize = 13.sp,
+                        text = "P${channelIndex + 1} · TIMBRES",
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = MontageCyan
+                        color = MontageText
                     )
 
-                    if (onImportSf != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MontageCyan)
-                                .clickable { onImportSf() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "IMPORTAR",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MontageInk
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MontageCyan)
+                            .clickable {
+                                onImportSf?.invoke()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "+ IMPORTAR SF2",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MontageInk
+                        )
                     }
 
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         singleLine = true,
-                        placeholder = { Text("Procurar som...", fontSize = 11.sp, color = MontageMuted) },
+                        placeholder = { Text("Buscar som...", fontSize = 11.sp, color = MontageMuted) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = MontageText,
                             unfocusedTextColor = MontageText,
@@ -178,19 +196,8 @@ fun TimbreSelectorModal(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .height(42.dp)
                     )
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MontageWell)
-                            .border(1.dp, MontageBorder, RoundedCornerShape(6.dp))
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Text("FECHAR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MontageMuted)
-                    }
                 }
 
                 Column(
@@ -211,22 +218,33 @@ fun TimbreSelectorModal(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (rowsOfThree.isEmpty()) {
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(24.dp),
-                                contentAlignment = Alignment.Center
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = if (onImportSf != null) {
-                                        "Nenhum som importado. Clique em IMPORTAR."
-                                    } else {
-                                        "Nenhum som carregado."
-                                    },
-                                    fontSize = 11.sp,
+                                    text = "Nenhum arquivo SoundFont (.sf2) ou timbre encontrado.",
+                                    fontSize = 12.sp,
                                     color = MontageMuted,
                                     textAlign = TextAlign.Center
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MontageCyan)
+                                        .clickable { onImportSf?.invoke() }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "IMPORTAR ARQUIVO .SF2",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MontageInk
+                                    )
+                                }
                             }
                         } else {
                             rowsOfThree.forEach { rowItems ->
@@ -312,6 +330,22 @@ fun TimbreSelectorModal(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
+                                .background(MontageWell)
+                                .border(1.dp, MontageBorder, RoundedCornerShape(6.dp))
+                                .clickable(onClick = onDismiss)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "VOLTAR",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MontageMuted
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(MontageCyan)
                                 .clickable {
                                     onSelectPreset(pendingOption)
@@ -320,8 +354,8 @@ fun TimbreSelectorModal(
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "OK",
-                                fontSize = 11.sp,
+                                text = "CONFIRMAR",
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MontageInk
                             )
@@ -480,21 +514,28 @@ private fun MontageChannelStrip(
     midiMap: Map<String, String>,
     cardWidth: Dp,
     faderHeight: Dp,
-    onToggleEnabled: (LayerUiState) -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
     onOpenConfig: (Int) -> Unit,
     onOpenTimbre: (Int) -> Unit,
-    onStepPreset: (LayerUiState, Int) -> Unit,
-    onChangeVolume: (LayerUiState, Float) -> Unit,
+    onStepPreset: (Int, String) -> Unit,
+    onChangeVolume: (Float) -> Unit,
     onSaveVolume: () -> Unit,
     onLearnMidi: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Estado local instantâneo para resposta imediata na UI sem esperar rebuild externo
+    var localEnabled by remember(layer.index, layer.enabled) { mutableStateOf(layer.enabled) }
+    var localVolume by remember(layer.index, layer.volume01) { mutableFloatStateOf(layer.volume01) }
+    var localPresetIdx by remember(layer.index, layer.presetIndex) { mutableIntStateOf(layer.presetIndex) }
+    var localPresetName by remember(layer.index, layer.presetName, layer.sfLabel) {
+        mutableStateOf(layer.presetName.ifBlank { layer.sfLabel.ifBlank { "Sem Timbre" } })
+    }
+
     val chNum = layer.index + 1
-    val volPct = (layer.volume01.coerceIn(0f, 1f) * 100f).roundToInt()
-    val dbText = formatDb(layer.volume01)
+    val volPct = (localVolume.coerceIn(0f, 1f) * 100f).roundToInt()
+    val dbText = formatDb(localVolume)
     val volKey = "slot_${chNum}_vol"
     val ccTag = midiMap[volKey]?.takeIf { it.isNotBlank() } ?: "CC:${10 + chNum}"
-    val timbreName = layer.presetName.ifBlank { layer.sfLabel.ifBlank { "Sem Timbre" } }
 
     var showHoldMenu by remember { mutableStateOf(false) }
 
@@ -503,10 +544,10 @@ private fun MontageChannelStrip(
             .width(cardWidth)
             .fillMaxHeight()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (layer.enabled) MontageCardActive else MontageCard)
+            .background(if (localEnabled) MontageCardActive else MontageCard)
             .border(
-                width = if (layer.enabled) 1.2.dp else 1.dp,
-                color = if (layer.enabled) MontageCyan else MontageBorder,
+                width = if (localEnabled) 1.2.dp else 1.dp,
+                color = if (localEnabled) MontageCyan else MontageBorder,
                 shape = RoundedCornerShape(10.dp)
             )
             .padding(horizontal = 5.dp, vertical = 5.dp),
@@ -523,7 +564,7 @@ private fun MontageChannelStrip(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
-                color = if (layer.enabled) MontageCyan else MontageText
+                color = if (localEnabled) MontageCyan else MontageText
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -547,17 +588,21 @@ private fun MontageChannelStrip(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (layer.enabled) MontageGreen else MontageRed.copy(alpha = 0.22f))
-                        .border(0.8.dp, if (layer.enabled) MontageGreen else MontageRed, RoundedCornerShape(4.dp))
-                        .clickable { onToggleEnabled(layer) }
+                        .background(if (localEnabled) MontageGreen else MontageRed.copy(alpha = 0.22f))
+                        .border(0.8.dp, if (localEnabled) MontageGreen else MontageRed, RoundedCornerShape(4.dp))
+                        .clickable {
+                            val next = !localEnabled
+                            localEnabled = next
+                            onToggleEnabled(next)
+                        }
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = if (layer.enabled) "ON" else "OFF",
+                        text = if (localEnabled) "ON" else "OFF",
                         fontSize = 7.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = if (layer.enabled) MontageInk else MontageRed
+                        color = if (localEnabled) MontageInk else MontageRed
                     )
                 }
             }
@@ -576,7 +621,13 @@ private fun MontageChannelStrip(
                 modifier = Modifier
                     .width(18.dp)
                     .fillMaxHeight()
-                    .clickable { onStepPreset(layer, -1) },
+                    .clickable {
+                        val nextIdx = (localPresetIdx - 1).coerceAtLeast(0)
+                        val nextName = "Timbre ${nextIdx + 1}"
+                        localPresetIdx = nextIdx
+                        localPresetName = nextName
+                        onStepPreset(nextIdx, nextName)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text("<", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
@@ -591,7 +642,7 @@ private fun MontageChannelStrip(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = timbreName,
+                    text = localPresetName,
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold,
                     color = MontageText,
@@ -605,7 +656,13 @@ private fun MontageChannelStrip(
                 modifier = Modifier
                     .width(18.dp)
                     .fillMaxHeight()
-                    .clickable { onStepPreset(layer, 1) },
+                    .clickable {
+                        val nextIdx = (localPresetIdx + 1).coerceAtLeast(0)
+                        val nextName = "Timbre ${nextIdx + 1}"
+                        localPresetIdx = nextIdx
+                        localPresetName = nextName
+                        onStepPreset(nextIdx, nextName)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text(">", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
@@ -613,10 +670,14 @@ private fun MontageChannelStrip(
         }
 
         SlimMontageFader(
-            value01 = layer.volume01,
-            active = layer.enabled,
+            value01 = localVolume,
+            active = localEnabled,
             faderHeight = faderHeight,
-            onValueChange = { newVol -> onChangeVolume(layer, newVol) },
+            onValueChange = { newVol ->
+                val clampedVol = newVol.coerceIn(0f, 1f)
+                localVolume = clampedVol
+                onChangeVolume(clampedVol)
+            },
             onValueChangeFinished = onSaveVolume
         )
 
@@ -640,7 +701,7 @@ private fun MontageChannelStrip(
                 fontSize = 7.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
-                color = if (layer.enabled) MontageCyan else MontageMuted,
+                color = if (localEnabled) MontageCyan else MontageMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -655,7 +716,8 @@ private fun MontageChannelStrip(
                 DropdownMenuItem(
                     text = { Text("0 dB (100%)", fontSize = 11.sp, color = MontageText) },
                     onClick = {
-                        onChangeVolume(layer, 1.0f)
+                        localVolume = 1.0f
+                        onChangeVolume(1.0f)
                         onSaveVolume()
                         showHoldMenu = false
                     },
@@ -664,7 +726,8 @@ private fun MontageChannelStrip(
                 DropdownMenuItem(
                     text = { Text("Mudo / Zero", fontSize = 11.sp, color = MontageRed) },
                     onClick = {
-                        onChangeVolume(layer, 0.0f)
+                        localVolume = 0.0f
+                        onChangeVolume(0.0f)
                         onSaveVolume()
                         showHoldMenu = false
                     },
@@ -681,7 +744,8 @@ private fun MontageChannelStrip(
                 DropdownMenuItem(
                     text = { Text("Reset (Default)", fontSize = 11.sp, color = MontageAmber) },
                     onClick = {
-                        onChangeVolume(layer, 0.75f)
+                        localVolume = 0.75f
+                        onChangeVolume(0.75f)
                         onSaveVolume()
                         showHoldMenu = false
                     },
@@ -744,24 +808,23 @@ fun FadersTab(
                     midiMap = midiMap,
                     cardWidth = cardWidth,
                     faderHeight = faderHeight,
-                    onToggleEnabled = { current ->
-                        onLayerChanged(current.copy(enabled = !current.enabled))
+                    onToggleEnabled = { nextEnabled ->
+                        onLayerChanged(layer.copy(enabled = nextEnabled))
                         onSaveAll()
                     },
                     onOpenConfig = onOpenSlotConfig,
                     onOpenTimbre = onOpenSfSelector,
-                    onStepPreset = { current, delta ->
-                        val nextIdx = (current.presetIndex + delta).coerceAtLeast(0)
+                    onStepPreset = { nextIdx, nextName ->
                         onLayerChanged(
-                            current.copy(
+                            layer.copy(
                                 presetIndex = nextIdx,
-                                presetName = "Timbre ${nextIdx + 1}"
+                                presetName = nextName
                             )
                         )
                         onSaveAll()
                     },
-                    onChangeVolume = { current, newVol ->
-                        onLayerChanged(current.copy(volume01 = newVol.coerceIn(0f, 1f)))
+                    onChangeVolume = { newVol ->
+                        onLayerChanged(layer.copy(volume01 = newVol))
                     },
                     onSaveVolume = onSaveAll,
                     onLearnMidi = onStartMidiLearn
