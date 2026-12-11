@@ -167,6 +167,22 @@ fun TmTimbresApp(
     val players = remember { mutableMapOf<Int, MediaPlayer>() }
     var pickStemIdx by remember { mutableIntStateOf(0) }
     var sfItems by remember { mutableStateOf(runCatching { onListSavedSfs() }.getOrDefault(emptyList())) }
+    var sfPresetsByPath by remember { mutableStateOf>>(emptyMap()) }
+
+    fun refreshSavedSfLibrary(targetSlotForScan: Int) {
+        val items = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
+        sfItems = items
+        items.forEach { item ->
+            val lbl = "${item.category}/${item.name}"
+            if (item.path.isNotBlank() && !sfPresetsByPath.containsKey(item.path)) {
+                onLoadLayerSfPath(targetSlotForScan, item.path, lbl) { r ->
+                    if (r.ok && r.presets.isNotEmpty()) {
+                        sfPresetsByPath = sfPresetsByPath + (item.path to r.presets)
+                    }
+                }
+            }
+        }
+    }
 
     val playback = remember(ctx) {
         TmPlaybackController(
@@ -318,7 +334,7 @@ fun TmTimbresApp(
 
     fun openSfSelectorFor(targetSlot: Int) {
         val safeSlot = targetSlot.coerceIn(0, state.layers.lastIndex)
-        sfItems = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
+        refreshSavedSfLibrary(safeSlot)
         state.slotIdx = safeSlot
         state.previewLayerBackup = state.layers[safeSlot]
         state.selectedSfGroup = null
@@ -326,7 +342,12 @@ fun TmTimbresApp(
         val layer = state.layers[safeSlot]
         if (layer.sfPath.isNotBlank() && state.presetsCache[safeSlot] == null) {
             onLoadLayerSfPath(safeSlot, layer.sfPath, layer.sfLabel) { r ->
-                if (r.ok) state.presetsCache[safeSlot] = r.presets
+                if (r.ok) {
+                    state.presetsCache[safeSlot] = r.presets
+                    if (r.presets.isNotEmpty()) {
+                        sfPresetsByPath = sfPresetsByPath + (layer.sfPath to r.presets)
+                    }
+                }
             }
         }
         state.dialog = "pick_sf"
@@ -488,9 +509,12 @@ fun TmTimbresApp(
         if (uris.isNotEmpty()) {
             val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
             onImportSoundFontsBatch(target, uris) { res ->
-                sfItems = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
+                refreshSavedSfLibrary(target)
                 if (res.ok && target in state.layers.indices && res.path.isNotBlank()) {
-                    if (res.presets.isNotEmpty()) state.presetsCache[target] = res.presets
+                    if (res.presets.isNotEmpty()) {
+                        state.presetsCache[target] = res.presets
+                        sfPresetsByPath = sfPresetsByPath + (res.path to res.presets)
+                    }
                     state.layers[target] = state.layers[target].copy(
                         sfPath = res.path,
                         sfLabel = res.label,
@@ -512,8 +536,11 @@ fun TmTimbresApp(
             val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
             onPickSoundFontForLayer(target, uri) { res ->
                 if (res.ok && target in state.layers.indices) {
-                    sfItems = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
+                    refreshSavedSfLibrary(target)
                     state.presetsCache[target] = res.presets
+                    if (res.path.isNotBlank() && res.presets.isNotEmpty()) {
+                        sfPresetsByPath = sfPresetsByPath + (res.path to res.presets)
+                    }
                     state.layers[target] = state.layers[target].copy(
                         sfPath = res.path,
                         sfLabel = res.label,
@@ -1052,6 +1079,9 @@ fun TmTimbresApp(
                     onLoadLayerSfPath(idx, item.path, lbl) { r ->
                         if (r.ok && idx in state.layers.indices) {
                             state.presetsCache[idx] = r.presets
+                            if (r.presets.isNotEmpty()) {
+                                sfPresetsByPath = sfPresetsByPath + (item.path to r.presets)
+                            }
                             val updated = state.layers[idx].copy(
                                 sfPath = item.path,
                                 sfLabel = r.label,
@@ -1113,26 +1143,56 @@ fun TmTimbresApp(
             val currentLayer = state.layers[activeSlot]
             val cachedPresets = state.presetsCache[activeSlot].orEmpty()
 
-            val timbreOptions = remember(activeSlot, cachedPresets, sfItems, currentLayer.sfLabel) {
-                if (cachedPresets.isNotEmpty()) {
-                    cachedPresets.mapIndexed { idx, pName ->
-                        TimbrePresetOption(
-                            presetIndex = idx,
-                            presetName = pName,
-                            sfLabel = currentLayer.sfLabel
-                        )
+            val timbreOptions = remember(activeSlot, cachedPresets, sfItems, sfPresetsByPath, currentLayer.sfLabel, currentLayer.sfPath) {
+                val combined = mutableListOf<TimbrePresetOption>()
+                val seenKeys = mutableSetOf<String>()
+
+                sfItems.forEachIndexed { idx, sf ->
+                    val lbl = "${sf.category}/${sf.name}"
+                    val presetsForSf = sfPresetsByPath[sf.path].orEmpty()
+                    if (presetsForSf.isNotEmpty()) {
+                        presetsForSf.forEachIndexed { pIdx, pName ->
+                            val k = "$lbl#$pIdx#$pName"
+                            if (seenKeys.add(k)) {
+                                combined.add(
+                                    TimbrePresetOption(
+                                        presetIndex = pIdx,
+                                        presetName = pName,
+                                        sfLabel = lbl
+                                    )
+                                )
+                            }
+                        }
+                    } else {
+                        val k = "$lbl#0#${sf.name}"
+                        if (seenKeys.add(k)) {
+                            combined.add(
+                                TimbrePresetOption(
+                                    presetIndex = idx,
+                                    presetName = sf.name.substringBeforeLast("."),
+                                    sfLabel = lbl
+                                )
+                            )
+                        }
                     }
-                } else if (sfItems.isNotEmpty()) {
-                    sfItems.mapIndexed { idx, sf ->
-                        TimbrePresetOption(
-                            presetIndex = idx,
-                            presetName = sf.name.substringBeforeLast("."),
-                            sfLabel = "${sf.category}/${sf.name}"
-                        )
-                    }
-                } else {
-                    emptyList()
                 }
+
+                if (cachedPresets.isNotEmpty() && currentLayer.sfLabel.isNotBlank()) {
+                    cachedPresets.forEachIndexed { pIdx, pName ->
+                        val k = "${currentLayer.sfLabel}#$pIdx#$pName"
+                        if (seenKeys.add(k)) {
+                            combined.add(
+                                TimbrePresetOption(
+                                    presetIndex = pIdx,
+                                    presetName = pName,
+                                    sfLabel = currentLayer.sfLabel
+                                )
+                            )
+                        }
+                    }
+                }
+
+                combined
             }
 
             TimbreSelectorModal(
