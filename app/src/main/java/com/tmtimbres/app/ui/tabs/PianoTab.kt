@@ -22,6 +22,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,11 +94,20 @@ fun PianoTab(
     var showExtrasMenu by remember { mutableStateOf(false) }
     var padActive by remember { mutableStateOf(false) }
     var padNote by remember { mutableStateOf("C") }
-    var padVolume by remember { mutableStateOf(0.75f) }
+    val padVolume by remember { mutableStateOf(0.75f) }
 
     val activeLayersCount = visibleLayers.count { it.enabled }
     val localPressedNotes = remember { mutableStateListOf<Int>() }
     val allPressed = if (pressedNotes.isNotEmpty()) pressedNotes else localPressedNotes
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (padActive) {
+                padActive = false
+                onStopPad?.invoke()
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -162,7 +172,6 @@ fun PianoTab(
                 )
             }
 
-            // Botão Pad Infinito e seletor rápido de tom
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
