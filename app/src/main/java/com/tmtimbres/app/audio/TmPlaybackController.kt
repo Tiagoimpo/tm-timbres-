@@ -68,7 +68,7 @@ class TmPlaybackController(
         sustainActive = pressed
         if (!pressed) {
             val toRelease = sustainedNotes.filter { it !in heldKeys }.toList()
-            sustainedNotes.clear()
+            sustainedNotes.removeAll(toRelease.toSet())
             toRelease.forEach { n -> onNoteOff(n) }
         }
     }
