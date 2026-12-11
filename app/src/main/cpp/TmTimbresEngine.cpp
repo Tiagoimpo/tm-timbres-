@@ -8,7 +8,7 @@
 namespace {
 constexpr int kMaxMidiNotes = 128;
 constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
-constexpr float kSmoothTransitionSeconds = 0.040f; // 40 ms de transição suave
+constexpr float kSmoothTransitionSeconds = 0.140f; // 140 ms para troca de timbre mais musical
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine() {
@@ -274,7 +274,7 @@ void TmTimbresEngine::allNotesOff() {
 void TmTimbresEngine::triggerLayerSmoothTransitionOnAudioThread(int ch) {
     if (ch < 0 || ch >= kMaxLayersCount) return;
     const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
-    const int frames = std::max(64, static_cast<int>(std::round(sr * kSmoothTransitionSeconds)));
+    const int frames = std::max(128, static_cast<int>(std::round(sr * kSmoothTransitionSeconds)));
     layerCrossfadeTotal_[ch] = frames;
     layerCrossfadeRemaining_[ch] = frames;
 }
@@ -351,8 +351,6 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
         tsf_set_volume(cfg.sf, cfg.volume01);
 
         if (oldPreset != cfg.presetIndex) {
-            // Não chama tsf_note_off_all para não cortar notas soando ou em sustain;
-            // apenas libera notas já soltas do preset anterior com soltura natural e ativa crossfade.
             for (int k = 0; k < kMaxMidiNotes; ++k) {
                 if (!activeLayerNotes_[ch][k] && !sustainedLayerNotes_[ch][k]) {
                     const int oldTransposed = std::clamp(k + oldOctave * 12, 0, 127);
