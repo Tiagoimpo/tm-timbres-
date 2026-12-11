@@ -31,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.documentfile.provider.DocumentFile
 import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.BackupBundle
@@ -202,44 +201,69 @@ fun TmTimbresApp(
     }
 
     fun syncFolderSfFiles(treeUri: Uri, targetSlotForScan: Int): List<SavedSfItem> {
-        val rootDoc = DocumentFile.fromTreeUri(ctx, treeUri) ?: return emptyList()
+        val rootDocId = runCatching {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        }.getOrNull() ?: return emptyList()
+
         val mirrorDir = File(ctx.filesDir, "sf_folder_cache").apply { if (!exists()) mkdirs() }
         val foundItems = mutableListOf<SavedSfItem>()
+        val resolver = ctx.contentResolver
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE
+        )
 
-        fun walkDocs(doc: DocumentFile, relFolder: String) {
-            doc.listFiles().forEach { child ->
-                val cleanName = child.name?.trim().orEmpty()
-                if (child.isDirectory && cleanName.isNotBlank()) {
-                    val nextRel = if (relFolder.isBlank()) cleanName else "$relFolder/$cleanName"
-                    walkDocs(child, nextRel)
-                } else if (child.isFile && cleanName.endsWith(".sf2", ignoreCase = true)) {
-                    val safeSubDir = if (relFolder.isBlank()) mirrorDir else File(mirrorDir, relFolder).apply { mkdirs() }
-                    val localFile = File(safeSubDir, cleanName)
-                    val shouldCopy = !localFile.exists() ||
-                        (child.length() > 0L && localFile.length() != child.length())
-                    if (shouldCopy) {
-                        runCatching {
-                            ctx.contentResolver.openInputStream(child.uri)?.use { input ->
-                                FileOutputStream(localFile).use { output ->
-                                    input.copyTo(output)
+        fun walkDocId(docId: String, relFolder: String) {
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+
+                while (cursor.moveToNext()) {
+                    val childId = if (idCol >= 0) cursor.getString(idCol).orEmpty() else ""
+                    val cleanName = if (nameCol >= 0) cursor.getString(nameCol)?.trim().orEmpty() else ""
+                    val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                    val docSize = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+
+                    if (childId.isBlank() || cleanName.isBlank()) continue
+
+                    if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        val nextRel = if (relFolder.isBlank()) cleanName else "$relFolder/$cleanName"
+                        walkDocId(childId, nextRel)
+                    } else if (cleanName.endsWith(".sf2", ignoreCase = true)) {
+                        val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                        val safeSubDir = if (relFolder.isBlank()) mirrorDir else File(mirrorDir, relFolder).apply { mkdirs() }
+                        val localFile = File(safeSubDir, cleanName)
+                        val shouldCopy = !localFile.exists() ||
+                            (docSize > 0L && localFile.length() != docSize)
+                        if (shouldCopy) {
+                            runCatching {
+                                resolver.openInputStream(childUri)?.use { input ->
+                                    FileOutputStream(localFile).use { output ->
+                                        input.copyTo(output)
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (localFile.exists() && localFile.length() > 0L) {
-                        foundItems.add(
-                            SavedSfItem(
-                                category = relFolder.ifBlank { "Pasta SF2" },
-                                name = cleanName,
-                                path = localFile.absolutePath
+                        if (localFile.exists() && localFile.length() > 0L) {
+                            foundItems.add(
+                                SavedSfItem(
+                                    category = relFolder.ifBlank { "Pasta SF2" },
+                                    name = cleanName,
+                                    path = localFile.absolutePath
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
         }
 
-        walkDocs(rootDoc, "")
+        walkDocId(rootDocId, "")
 
         val activePaths = foundItems.map { it.path }.toSet()
         sfPresetsByPath.keys.toList().forEach { oldPath ->
