@@ -28,10 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +49,7 @@ private val BorderSubtle = Color(0xFF263449)
 private val AmberMain = Color(0xFFFFB300)
 private val AmberSoft = Color(0xFFFFD54F)
 private val CyanAccent = Color(0xFF29B6F6)
+private val GreenAccent = Color(0xFF22C55E)
 private val TextPrimary = Color(0xFFF8FAFC)
 private val TextSecondary = Color(0xFFCBD5E1)
 private val DarkInk = Color(0xFF090C10)
@@ -186,7 +184,7 @@ fun ConfigTab(
             dev.id != 0 &&
                 "alto-falante" !in label &&
                 "speaker" !in label &&
-                ("usb" in label || "placa" in label || "interface" in label || "dac" in label || "fone" in label || "headset" in label || "extern" in label || dev.id > 0)
+                ("usb" in label || "placa" in label || "interface" in label || "dac" in label || "fone" in label || "headset" in label || "extern" in label || "bluetooth" in label)
         }
     }
 
@@ -204,6 +202,7 @@ fun ConfigTab(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Navegação de seções + resumo rápido
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -247,7 +246,7 @@ fun ConfigTab(
                     ConfigSectionCard(
                         title = "PERFIL & SINAL MIDI",
                         badge = lastMidiSignal.ifBlank { "AGUARDANDO" },
-                        badgeColor = CyanAccent
+                        badgeColor = if (lastMidiSignal.isNotBlank()) GreenAccent else CyanAccent
                     ) {
                         Text(
                             text = "Perfil ativo: ${activeProf.ifBlank { "Padrão" }}",
@@ -335,7 +334,10 @@ fun ConfigTab(
                             Button(
                                 onClick = {
                                     val clean = newName.trim()
-                                    if (clean.isNotEmpty()) onCreateProfile(clean)
+                                    if (clean.isNotEmpty()) {
+                                        onCreateProfile(clean)
+                                        onNewNameChange("")
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = AmberMain)
                             ) {
@@ -389,7 +391,7 @@ fun ConfigTab(
                                         Text(
                                             text = if (connected) "Conectado" else "Desconectado",
                                             fontSize = 10.sp,
-                                            color = if (connected) AmberSoft else TextSecondary
+                                            color = if (connected) GreenAccent else TextSecondary
                                         )
                                     }
                                     Switch(
@@ -622,6 +624,39 @@ fun ConfigTab(
                                 color = CyanAccent
                             )
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "Baixa (1)" to 1,
+                                "Equilibrado (2)" to 2,
+                                "Estável (4)" to 4
+                            ).forEach { (presetLabel, burstVal) ->
+                                val isPresetActive = bufferBursts == burstVal
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(if (isPresetActive) CyanAccent.copy(alpha = 0.20f) else CardElevated)
+                                        .border(
+                                            1.dp,
+                                            if (isPresetActive) CyanAccent else BorderSubtle,
+                                            RoundedCornerShape(7.dp)
+                                        )
+                                        .clickable { onSelectBufferBursts(burstVal) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = presetLabel,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isPresetActive) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isPresetActive) CyanAccent else TextPrimary
+                                    )
+                                }
+                            }
+                        }
+
                         Slider(
                             value = bufferBursts.coerceIn(1, 6).toFloat(),
                             valueRange = 1f..6f,
