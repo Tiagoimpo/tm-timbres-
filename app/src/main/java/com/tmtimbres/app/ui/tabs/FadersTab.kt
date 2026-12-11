@@ -87,6 +87,27 @@ private fun formatPanLabel(pan: Float): String {
     return if (p < 0f) "E$pct" else "D$pct"
 }
 
+private fun detectAutoCategory(presetName: String, sfLabel: String): String {
+    val text = "${presetName.lowercase()} ${sfLabel.lowercase()}"
+    return when {
+        listOf("pad", "cama", "shineonpad", "bellspad", "warm", "ambient", "atmosphere", "swirl").any { text.contains(it) } -> "PADS"
+        listOf("piano", "grand", "upright", "amber", "blugrand", "c7", "keyscape", "aevopianos", "rhodes", "epiano", "e.piano").any { text.contains(it) } -> "PIANOS"
+        listOf("organ", "b3", "hammond", "nord", "worship", "keys", "clav", "synth", "lead", "arp", "brass").any { text.contains(it) } -> "ORGAN & KEYS"
+        listOf("guitar", "violao", "violão", "ambguitar", "acoustic", "strat", "les paul", "clean", "overdrive").any { text.contains(it) } -> "GUITARRAS"
+        listOf("string", "strings", "violino", "cello", "choir", "orchestra").any { text.contains(it) } -> "STRINGS & CHOIR"
+        listOf("bass", "baixo", "sub", "808", "slap", "fretless").any { text.contains(it) } -> "BAIXOS"
+        listOf("drum", "bateria", "perc", "fx", "effect", "sfx").any { text.contains(it) } -> "FX & PERC"
+        else -> "OUTROS"
+    }
+}
+
+private fun cleanSingleTimbreTitle(option: TimbrePresetOption): String {
+    val raw = option.presetName.ifBlank {
+        option.sfLabel.substringAfterLast("/").substringBeforeLast(".")
+    }
+    return raw.substringBeforeLast(".").trim().ifBlank { "Timbre" }
+}
+
 @Composable
 fun TimbreSelectorModal(
     channelIndex: Int,
@@ -104,20 +125,6 @@ fun TimbreSelectorModal(
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
-    val groupedBySf = remember(options) {
-        options.groupBy { it.sfLabel.ifBlank { "Importados" } }
-    }
-
-    var viewingLibraryRoot by remember(channelIndex, startInsideGroup) {
-        mutableStateOf(!startInsideGroup)
-    }
-
-    var activeGroupLabel by remember(channelIndex, currentSfLabel, groupedBySf) {
-        mutableStateOf(
-            currentSfLabel.ifBlank { groupedBySf.keys.firstOrNull().orEmpty() }
-        )
-    }
-
     var pendingOption by remember(channelIndex, currentPresetIndex, currentPresetName, currentSfLabel, options) {
         mutableStateOf(
             options.find { it.presetIndex == currentPresetIndex && it.sfLabel == currentSfLabel }
@@ -131,39 +138,71 @@ fun TimbreSelectorModal(
         )
     }
 
-    val libraryEntries = remember(groupedBySf, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        groupedBySf.mapNotNull { (sfName, list) ->
-            val first = list.first()
-            val matches = q.isEmpty() ||
-                sfName.lowercase().contains(q) ||
-                list.any { it.presetName.lowercase().contains(q) }
-            if (matches) {
-                Triple(sfName, list, first)
-            } else {
-                null
+    val groupedByCategory = remember(options) {
+        val order = listOf(
+            "PADS",
+            "PIANOS",
+            "ORGAN & KEYS",
+            "GUITARRAS",
+            "STRINGS & CHOIR",
+            "BAIXOS",
+            "FX & PERC",
+            "OUTROS"
+        )
+        val rawMap = options.groupBy { opt ->
+            detectAutoCategory(opt.presetName, opt.sfLabel)
+        }
+        val orderedMap = linkedMapOf<String, List<TimbrePresetOption>>()
+        order.forEach { cat ->
+            val list = rawMap[cat].orEmpty()
+            if (list.isNotEmpty()) orderedMap[cat] = list
+        }
+        rawMap.forEach { (cat, list) ->
+            if (!orderedMap.containsKey(cat) && list.isNotEmpty()) {
+                orderedMap[cat] = list
             }
         }
+        orderedMap
     }
 
-    val presetsInActiveGroup = remember(groupedBySf, activeGroupLabel, searchQuery) {
+    var viewingCategoriesRoot by remember(channelIndex, startInsideGroup) {
+        mutableStateOf(!startInsideGroup)
+    }
+
+    var activeCategory by remember(channelIndex, currentPresetName, currentSfLabel, groupedByCategory) {
+        mutableStateOf(
+            detectAutoCategory(currentPresetName, currentSfLabel).takeIf { groupedByCategory.containsKey(it) }
+                ?: groupedByCategory.keys.firstOrNull().orEmpty()
+        )
+    }
+
+    val visibleCategories = remember(groupedByCategory, searchQuery) {
         val q = searchQuery.trim().lowercase()
-        val baseList = if (activeGroupLabel.isNotBlank()) {
-            groupedBySf[activeGroupLabel].orEmpty()
-        } else {
-            emptyList()
-        }
-        baseList.filter { item ->
-            q.isEmpty() || item.presetName.lowercase().contains(q)
+        groupedByCategory.mapNotNull { (categoryName, list) ->
+            val matches = q.isEmpty() ||
+                categoryName.lowercase().contains(q) ||
+                list.any {
+                    it.presetName.lowercase().contains(q) || it.sfLabel.lowercase().contains(q)
+                }
+            if (matches) categoryName to list else null
         }
     }
 
-    val rowsOfThreePresets = remember(presetsInActiveGroup) {
-        presetsInActiveGroup.chunked(3)
+    val itemsInActiveCategory = remember(groupedByCategory, activeCategory, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        groupedByCategory[activeCategory].orEmpty().filter { opt ->
+            q.isEmpty() ||
+                opt.presetName.lowercase().contains(q) ||
+                opt.sfLabel.lowercase().contains(q)
+        }
     }
 
-    val rowsOfThreeLibrary = remember(libraryEntries) {
-        libraryEntries.chunked(3)
+    val categoryRows = remember(visibleCategories) {
+        visibleCategories.chunked(4)
+    }
+
+    val presetRows = remember(itemsInActiveCategory) {
+        itemsInActiveCategory.chunked(4)
     }
 
     Dialog(
@@ -172,8 +211,8 @@ fun TimbreSelectorModal(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.90f),
+                .fillMaxWidth(0.97f)
+                .fillMaxHeight(0.94f),
             shape = RoundedCornerShape(12.dp),
             color = MontageBg,
             tonalElevation = 8.dp
@@ -182,29 +221,29 @@ fun TimbreSelectorModal(
                 modifier = Modifier
                     .fillMaxSize()
                     .border(1.5.dp, MontageBorder, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!viewingLibraryRoot) {
+                    if (!viewingCategoriesRoot) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(MontageCardActive)
                                 .border(1.dp, MontageAmber, RoundedCornerShape(6.dp))
                                 .clickable(enabled = !isImporting) {
-                                    viewingLibraryRoot = true
+                                    viewingCategoriesRoot = true
                                     searchQuery = ""
                                 }
-                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                                .padding(horizontal = 7.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "< PASTAS",
-                                fontSize = 9.sp,
+                                fontSize = 8.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
                                 color = MontageAmber
@@ -216,32 +255,51 @@ fun TimbreSelectorModal(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(MontageWell)
-                            .border(1.dp, MontageCyan.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                            .border(1.dp, MontageCyan.copy(alpha = 0.75f), RoundedCornerShape(6.dp))
                             .clickable(enabled = !isImporting, onClick = onDismiss)
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .padding(horizontal = 7.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = "< FECHAR",
-                            fontSize = 9.sp,
+                            text = "FECHAR",
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
                             color = MontageCyan
                         )
                     }
 
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MontageCyan)
+                            .clickable(enabled = !isImporting) {
+                                onSelectPreset(pendingOption)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "CONCLUIR",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageInk
+                        )
+                    }
+
                     Text(
-                        text = if (!viewingLibraryRoot && activeGroupLabel.isNotBlank()) {
-                            "P${channelIndex + 1} · ${activeGroupLabel.substringAfterLast("/").substringBeforeLast(".")}"
+                        text = if (!viewingCategoriesRoot && activeCategory.isNotBlank()) {
+                            "P${channelIndex + 1} · $activeCategory (${itemsInActiveCategory.size})"
                         } else {
-                            "P${channelIndex + 1} · IMPORTADOS (${libraryEntries.size})"
+                            "P${channelIndex + 1} · CATEGORIAS (${visibleCategories.size})"
                         },
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.weight(1f)
                     )
 
                     if (onRescanSfFolder != null) {
@@ -253,11 +311,11 @@ fun TimbreSelectorModal(
                                 .clickable(enabled = !isImporting) {
                                     onRescanSfFolder.invoke()
                                 }
-                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                                .padding(horizontal = 7.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "LER PASTA",
-                                fontSize = 9.sp,
+                                fontSize = 8.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
                                 color = MontageAmber
@@ -274,11 +332,11 @@ fun TimbreSelectorModal(
                                 .clickable(enabled = !isImporting) {
                                     onPickSfFolder.invoke()
                                 }
-                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                                .padding(horizontal = 7.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "PASTA SF2",
-                                fontSize = 9.sp,
+                                fontSize = 8.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
                                 color = MontageGreen
@@ -289,17 +347,19 @@ fun TimbreSelectorModal(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(MontageCyan)
+                            .background(MontageCardActive)
+                            .border(1.dp, MontageCyan, RoundedCornerShape(6.dp))
                             .clickable(enabled = !isImporting) {
                                 onImportSf?.invoke()
                             }
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .padding(horizontal = 7.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = "+ SF2",
-                            fontSize = 9.sp,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = MontageInk
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageCyan
                         )
                     }
 
@@ -308,7 +368,7 @@ fun TimbreSelectorModal(
                         onValueChange = { searchQuery = it },
                         enabled = !isImporting,
                         singleLine = true,
-                        placeholder = { Text("Buscar...", fontSize = 10.sp, color = MontageMuted) },
+                        placeholder = { Text("Buscar...", fontSize = 9.sp, color = MontageMuted) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = MontageText,
                             unfocusedTextColor = MontageText,
@@ -318,8 +378,8 @@ fun TimbreSelectorModal(
                             unfocusedContainerColor = MontageCard
                         ),
                         modifier = Modifier
-                            .width(105.dp)
-                            .height(40.dp)
+                            .width(92.dp)
+                            .height(35.dp)
                     )
                 }
 
@@ -330,8 +390,8 @@ fun TimbreSelectorModal(
                         .clip(RoundedCornerShape(10.dp))
                         .background(MontageCard)
                         .border(1.dp, MontageBorder, RoundedCornerShape(10.dp))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (isImporting) {
                         Column(
@@ -343,7 +403,7 @@ fun TimbreSelectorModal(
                             verticalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = "IMPORTANDO E CARREGANDO TIMBRE...",
+                                text = "LENDO E ORGANIZANDO TIMBRES...",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
@@ -352,7 +412,7 @@ fun TimbreSelectorModal(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Aguarde concluir e guardar na biblioteca.",
+                                text = "Separando automaticamente por categoria.",
                                 fontSize = 10.sp,
                                 color = MontageMuted,
                                 textAlign = TextAlign.Center
@@ -364,10 +424,10 @@ fun TimbreSelectorModal(
                                 .fillMaxWidth()
                                 .weight(1f)
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            if (viewingLibraryRoot) {
-                                if (rowsOfThreeLibrary.isEmpty()) {
+                            if (viewingCategoriesRoot) {
+                                if (categoryRows.isEmpty()) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -376,7 +436,7 @@ fun TimbreSelectorModal(
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
-                                            text = "Nenhum ficheiro SoundFont (.sf2) importado ainda.",
+                                            text = "Nenhum timbre encontrado ainda.",
                                             fontSize = 12.sp,
                                             color = MontageMuted,
                                             textAlign = TextAlign.Center
@@ -415,72 +475,52 @@ fun TimbreSelectorModal(
                                         }
                                     }
                                 } else {
-                                    rowsOfThreeLibrary.forEach { rowItems ->
+                                    categoryRows.forEach { rowItems ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            rowItems.forEach { (groupName, groupPresets, firstOption) ->
-                                                val isSingleSound = groupPresets.size <= 1
-                                                val isSelectedGroup = pendingOption.sfLabel == groupName
-                                                Column(
+                                            rowItems.forEach { (catName, catItems) ->
+                                                val isActiveCat = catName == activeCategory
+                                                Box(
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .clip(RoundedCornerShape(6.dp))
-                                                        .background(if (isSelectedGroup) MontageCardActive else MontageWell)
+                                                        .background(if (isActiveCat) MontageCardActive else MontageWell)
                                                         .border(
-                                                            width = if (isSelectedGroup) 1.5.dp else 1.dp,
-                                                            color = if (isSelectedGroup) MontageCyan else MontageBorder,
+                                                            width = if (isActiveCat) 1.5.dp else 1.dp,
+                                                            color = if (isActiveCat) MontageCyan else MontageAmber.copy(alpha = 0.65f),
                                                             shape = RoundedCornerShape(6.dp)
                                                         )
                                                         .clickable {
-                                                            if (isSingleSound) {
-                                                                pendingOption = firstOption
-                                                                onSelectPreset(firstOption)
-                                                            } else {
-                                                                activeGroupLabel = groupName
-                                                                viewingLibraryRoot = false
-                                                                searchQuery = ""
-                                                            }
+                                                            activeCategory = catName
+                                                            viewingCategoriesRoot = false
+                                                            searchQuery = ""
                                                         }
-                                                        .padding(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                                                    contentAlignment = Alignment.CenterStart
                                                 ) {
                                                     Text(
-                                                        text = if (isSingleSound) {
-                                                            "🎵 ${firstOption.presetName.ifBlank { groupName.substringAfterLast("/").substringBeforeLast(".") }}"
-                                                        } else {
-                                                            "📁 ${groupName.substringAfterLast("/").substringBeforeLast(".")}"
-                                                        },
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (isSelectedGroup) MontageCyan else MontageText,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = if (isSingleSound) {
-                                                            "Som único · tocar"
-                                                        } else {
-                                                            "${groupPresets.size} sons · abrir"
-                                                        },
-                                                        fontSize = 9.sp,
-                                                        color = if (isSingleSound) MontageGreen else MontageAmber,
+                                                        text = "📁 $catName (${catItems.size})",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        color = if (isActiveCat) MontageCyan else MontageText,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
-                                            repeat(3 - rowItems.size) {
+                                            repeat(4 - rowItems.size) {
                                                 Spacer(modifier = Modifier.weight(1f))
                                             }
                                         }
                                     }
                                 }
                             } else {
-                                if (rowsOfThreePresets.isEmpty()) {
+                                if (presetRows.isEmpty()) {
                                     Text(
-                                        text = "Nenhum timbre encontrado nesta pasta.",
+                                        text = "Nenhum timbre nesta categoria.",
                                         fontSize = 12.sp,
                                         color = MontageMuted,
                                         modifier = Modifier
@@ -489,15 +529,17 @@ fun TimbreSelectorModal(
                                         textAlign = TextAlign.Center
                                     )
                                 } else {
-                                    rowsOfThreePresets.forEach { rowItems ->
+                                    presetRows.forEach { rowItems ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             rowItems.forEach { option ->
                                                 val isChosen = option.presetIndex == pendingOption.presetIndex &&
-                                                    option.sfLabel == pendingOption.sfLabel
-                                                Column(
+                                                    option.sfLabel == pendingOption.sfLabel &&
+                                                    option.presetName == pendingOption.presetName
+                                                val singleName = cleanSingleTimbreTitle(option)
+                                                Box(
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .clip(RoundedCornerShape(6.dp))
@@ -511,107 +553,26 @@ fun TimbreSelectorModal(
                                                             pendingOption = option
                                                             onSelectPreset(option)
                                                         }
-                                                        .padding(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                        .padding(horizontal = 7.dp, vertical = 8.dp),
+                                                    contentAlignment = Alignment.CenterStart
                                                 ) {
                                                     Text(
-                                                        text = option.presetName.ifBlank { option.sfLabel },
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
+                                                        text = singleName,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = if (isChosen) FontWeight.ExtraBold else FontWeight.Bold,
                                                         color = if (isChosen) MontageCyan else MontageText,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
-                                                    if (option.sfLabel.isNotBlank()) {
-                                                        Text(
-                                                            text = option.sfLabel.substringAfterLast("/").substringBeforeLast("."),
-                                                            fontSize = 9.sp,
-                                                            color = MontageGreen,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
                                                 }
                                             }
-                                            repeat(3 - rowItems.size) {
+                                            repeat(4 - rowItems.size) {
                                                 Spacer(modifier = Modifier.weight(1f))
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MontageWell)
-                            .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = pendingOption.presetName.ifBlank { pendingOption.sfLabel },
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MontageText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (pendingOption.sfLabel.isNotBlank()) {
-                                Text(
-                                    text = pendingOption.sfLabel,
-                                    fontSize = 9.sp,
-                                    color = MontageMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MontageWell)
-                                .border(1.dp, MontageBorder, RoundedCornerShape(6.dp))
-                                .clickable(enabled = !isImporting) {
-                                    if (!viewingLibraryRoot) {
-                                        viewingLibraryRoot = true
-                                        searchQuery = ""
-                                    } else {
-                                        onDismiss()
-                                    }
-                                }
-                                .padding(horizontal = 9.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = if (!viewingLibraryRoot) "VOLTAR" else "FECHAR",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MontageMuted
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MontageCyan)
-                                .clickable(enabled = !isImporting) {
-                                    onSelectPreset(pendingOption)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "CONCLUIR",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MontageInk
-                            )
                         }
                     }
                 }
@@ -1878,11 +1839,7 @@ fun FadersTab(
             }
             soloChannelIdx = targetIdx
             layers.forEach { layer ->
-                val shouldBeEnabled = if (layer.index == targetIdx) {
-                    true
-                } else {
-                    false
-                }
+                val shouldBeEnabled = layer.index == targetIdx
                 if (layer.enabled != shouldBeEnabled) {
                     onLayerChanged(layer.copy(enabled = shouldBeEnabled))
                 }
