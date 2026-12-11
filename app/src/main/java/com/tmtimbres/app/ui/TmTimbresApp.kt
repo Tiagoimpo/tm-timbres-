@@ -1276,6 +1276,16 @@ fun TmTimbresApp(
                     state.slotIdx = activeSlot
                     sfFolderPicker.launch(null)
                 },
+                onRescanSfFolder = {
+                    if (sfFolderUriStr.isNotBlank()) {
+                        state.slotIdx = activeSlot
+                        isImportingSf = true
+                        loadLocalSavedSfLibrary(activeSlot, scanFolderNow = true, showBanner = true)
+                    } else {
+                        state.slotIdx = activeSlot
+                        sfFolderPicker.launch(null)
+                    }
+                },
                 onSelectPreset = { chosen ->
                     val matchedSf = sfItems.firstOrNull {
                         "${it.category}/${it.name}" == chosen.sfLabel
