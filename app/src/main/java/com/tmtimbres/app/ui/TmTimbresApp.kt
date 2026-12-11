@@ -60,6 +60,7 @@ import com.tmtimbres.app.ui.tabs.StudyAiTab
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
 import kotlinx.coroutines.launch
+import java.io.File
 
 private fun noteName(midi: Int): String {
     val n = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -264,11 +265,14 @@ fun TmTimbresApp(
         onSustain(down)
         playback.setSustainPedal(down)
         if (!down) {
-            val toRelease = state.pendingRelease.filter { !state.pressed.contains(it) }
+            val toRelease = state.pendingRelease.filter { !state.pressed.contains(it) }.toList()
             state.pendingRelease.removeAll(toRelease.toSet())
             toRelease.forEach { note ->
                 playback.noteOff(note)
                 onNoteOff(note)
+            }
+            if (state.pressed.isEmpty()) {
+                onAllNotesOff()
             }
         }
     }
@@ -470,6 +474,7 @@ fun TmTimbresApp(
                             if (!state.pendingRelease.contains(n)) state.pendingRelease.add(n)
                         } else {
                             state.pendingRelease.remove(n)
+                            onNoteOff(n)
                         }
                     }
                 }
@@ -1234,9 +1239,8 @@ fun TmTimbresApp(
                         "${it.category}/${it.name}" == chosen.sfLabel
                     }
                     val activeLayerNow = state.layers[activeSlot]
-                    val alreadySameSfLoaded = matchedSf != null &&
-                        activeLayerNow.sfPath == matchedSf.path &&
-                        activeLayerNow.sfPath.isNotBlank()
+                    val sfFileExists = matchedSf?.path?.isNotBlank() == true && File(matchedSf.path).exists()
+                    val alreadySameSfLoaded = sfFileExists && activeLayerNow.sfPath == matchedSf!!.path
 
                     if (alreadySameSfLoaded) {
                         val updated = activeLayerNow.copy(
@@ -1246,9 +1250,8 @@ fun TmTimbresApp(
                         )
                         state.layers[activeSlot] = updated
                         onLayerChanged(updated)
-                        saveAll()
-                    } else if (matchedSf != null) {
-                        onLoadLayerSfPath(activeSlot, matchedSf.path, chosen.sfLabel) { r ->
+                    } else if (sfFileExists) {
+                        onLoadLayerSfPath(activeSlot, matchedSf!!.path, chosen.sfLabel) { r ->
                             val targetPresetIdx = if (r.ok && r.presets.indices.contains(chosen.presetIndex)) {
                                 chosen.presetIndex
                             } else {
@@ -1268,7 +1271,6 @@ fun TmTimbresApp(
                             )
                             state.layers[activeSlot] = updated
                             onLayerChanged(updated)
-                            saveAll()
                         }
                     } else {
                         val updated = activeLayerNow.copy(
@@ -1278,11 +1280,11 @@ fun TmTimbresApp(
                         )
                         state.layers[activeSlot] = updated
                         onLayerChanged(updated)
-                        saveAll()
                     }
                 },
                 onDismiss = {
                     if (!isImportingSf) {
+                        saveAll()
                         startSelectorInsideGroup = false
                         state.dialog = null
                     }
