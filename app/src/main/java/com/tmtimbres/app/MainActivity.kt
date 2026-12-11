@@ -231,6 +231,11 @@ class MainActivity : ComponentActivity() {
                 onRegisterMidiHandler = { onMidiCode = it },
                 onRefreshMidi = { refreshMidi(notify = true, autoConnectOnStart = false) },
                 onPickSoundFontForLayer = ::importSf,
+                onImportSoundFontsBatch = ::importSfBatch,
+                onStartInfinitePad = ::startInfinitePad,
+                onSetInfinitePadNote = ::setInfinitePadNote,
+                onSetInfinitePadVolume = ::setInfinitePadVolume,
+                onStopInfinitePad = ::stopInfinitePad,
                 onLayerChanged = ::applySingleLayerNative,
                 onApplyFullLayers = ::applyLayersNative,
                 onSaveAllConfig = { layers, vol, oct, map, profs, actProf, scns, actScn ->
@@ -427,21 +432,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun detectCategory(lowerName: String): String = when {
+        listOf("piano", "rhodes", "upright", "grand").any { lowerName.contains(it) } -> "pianos"
+        listOf("string", "viol", "cello", "orch").any { lowerName.contains(it) } -> "strings"
+        listOf("pad", "ambient", "synth", "choir").any { lowerName.contains(it) } -> "pad"
+        else -> "outros"
+    }
+
+    private fun resolveDisplayName(uri: Uri): String =
+        contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (i >= 0 && c.moveToFirst()) c.getString(i) else null
+        } ?: (uri.lastPathSegment ?: "soundfont_${System.currentTimeMillis()}.sf2")
+
     private fun importSf(layerIdx: Int, uri: Uri, onResult: (LayerSfLoadResult) -> Unit) {
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val name = contentResolver.query(uri, null, null, null, null)?.use { c ->
-                        val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (i >= 0 && c.moveToFirst()) c.getString(i) else null
-                    } ?: (uri.lastPathSegment ?: "soundfont.sf2")
-                    val lower = name.lowercase()
-                    val cat = when {
-                        listOf("piano", "rhodes", "upright", "grand").any { lower.contains(it) } -> "pianos"
-                        listOf("string", "viol", "cello", "orch").any { lower.contains(it) } -> "strings"
-                        listOf("pad", "ambient", "synth", "choir").any { lower.contains(it) } -> "pad"
-                        else -> "outros"
-                    }
+                    val name = resolveDisplayName(uri)
+                    val cat = detectCategory(name.lowercase())
                     val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
                     contentResolver.openInputStream(uri)?.use { inp -> FileOutputStream(out).use { inp.copyTo(it) } }
                         ?: return@withContext LayerSfLoadResult(false, "", name, emptyList())
@@ -454,6 +463,69 @@ class MainActivity : ComponentActivity() {
                         LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
                     }
                 }.getOrElse { LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList()) }
+            }
+            onResult(res)
+        }
+    }
+
+    private fun importSfBatch(layerIdx: Int, uris: List<Uri>, onResult: (LayerSfLoadResult) -> Unit) {
+        if (uris.isEmpty()) {
+            onResult(LayerSfLoadResult(false, "", "", emptyList()))
+            return
+        }
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val importedItems = mutableListOf<SavedSfItem>()
+                    val cacheUpdates = mutableMapOf<String, List<String>>()
+                    var lastLoaded: LayerSfLoadResult? = null
+
+                    uris.forEachIndexed { idx, uri ->
+                        runCatching {
+                            val name = resolveDisplayName(uri)
+                            val cat = detectCategory(name.lowercase())
+                            val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
+                            contentResolver.openInputStream(uri)?.use { inp ->
+                                FileOutputStream(out).use { inp.copyTo(it) }
+                            }
+                            if (out.exists() && out.length() > 0L) {
+                                val item = SavedSfItem(cat, name, out.absolutePath)
+                                importedItems.add(item)
+                                if (idx == uris.lastIndex && nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) {
+                                    val presets = readPresets(layerIdx)
+                                    cacheUpdates[out.absolutePath] = presets
+                                    lastLoaded = LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
+                                }
+                            }
+                        }
+                    }
+
+                    if (importedItems.isNotEmpty()) {
+                        val updatedSf = (prefsRepo.getSavedSoundFonts() + importedItems).distinctBy { it.path }
+                        prefsRepo.saveSavedSoundFonts(updatedSf)
+                        if (cacheUpdates.isNotEmpty()) {
+                            prefsRepo.savePresetCache(prefsRepo.getPresetCache() + cacheUpdates)
+                        }
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (importedItems.isNotEmpty()) "${importedItems.size} arquivo(s) salvo(s) na biblioteca!"
+                            else "Nenhum arquivo válido importado.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
+                    lastLoaded ?: LayerSfLoadResult(
+                        ok = importedItems.isNotEmpty(),
+                        path = importedItems.lastOrNull()?.path.orEmpty(),
+                        label = importedItems.lastOrNull()?.let { "${it.category}/${it.name}" }.orEmpty(),
+                        presets = emptyList()
+                    )
+                }.getOrElse {
+                    LayerSfLoadResult(false, "", "Erro ao importar arquivos", emptyList())
+                }
             }
             onResult(res)
         }
