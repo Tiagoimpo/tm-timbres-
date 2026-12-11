@@ -12,6 +12,7 @@ constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
 
 TmTimbresEngine::TmTimbresEngine() {
     sustainDown_ = false;
+    mixScratchBuffer_.reserve(4096);
 
     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
         layers_[ch].enabled = false;
@@ -346,6 +347,7 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
                     sustainedLayerNotes_[ch][k] = false;
                 }
             }
+            tsf_note_off_all(cfg.sf);
         }
     }
 
@@ -353,6 +355,19 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
         remapActiveNotesForOctaveChangeOnAudioThread(ch, oldOctave, cfg);
     }
     stopNotesOutsideRangeOnAudioThread(ch, cfg.minKey, cfg.maxKey, cfg.octaveOffset, cfg.enabled);
+}
+
+void TmTimbresEngine::flushPendingSoundFontsOnAudioThread() {
+    if (pendingDeleteSf_) {
+        tsf_close(pendingDeleteSf_);
+        pendingDeleteSf_ = nullptr;
+    }
+    for (tsf* sf : pendingDeleteLayerSfs_) {
+        if (sf) {
+            tsf_close(sf);
+        }
+    }
+    pendingDeleteLayerSfs_.clear();
 }
 
 void TmTimbresEngine::processCommandsOnAudioThread() {
@@ -463,6 +478,9 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                                 }
                             }
                         }
+                        if (cfg.sf) {
+                            tsf_note_off_all(cfg.sf);
+                        }
                     }
                     if (audioThreadSf_) {
                         tsf_note_off_all(audioThreadSf_);
@@ -507,6 +525,7 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
             }
         }
     }
+    flushPendingSoundFontsOnAudioThread();
 }
 
 oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
@@ -524,25 +543,27 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
     const size_t totalSamples = static_cast<size_t>(numFrames) * 2;
     std::memset(out, 0, totalSamples * sizeof(float));
 
-    std::vector<float> tempBuffer(totalSamples, 0.0f);
+    if (mixScratchBuffer_.size() < totalSamples) {
+        mixScratchBuffer_.resize(totalSamples, 0.0f);
+    }
 
     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
         const LayerConfig& cfg = layers_[ch];
         if (!cfg.enabled || !cfg.sf || cfg.volume01 <= 0.0001f) continue;
 
-        std::fill(tempBuffer.begin(), tempBuffer.end(), 0.0f);
-        tsf_render_float(cfg.sf, tempBuffer.data(), numFrames, 0);
+        std::fill(mixScratchBuffer_.begin(), mixScratchBuffer_.begin() + totalSamples, 0.0f);
+        tsf_render_float(cfg.sf, mixScratchBuffer_.data(), numFrames, 0);
 
         for (size_t i = 0; i < totalSamples; ++i) {
-            out[i] += tempBuffer[i];
+            out[i] += mixScratchBuffer_[i];
         }
     }
 
     if (audioThreadSf_) {
-        std::fill(tempBuffer.begin(), tempBuffer.end(), 0.0f);
-        tsf_render_float(audioThreadSf_, tempBuffer.data(), numFrames, 0);
+        std::fill(mixScratchBuffer_.begin(), mixScratchBuffer_.begin() + totalSamples, 0.0f);
+        tsf_render_float(audioThreadSf_, mixScratchBuffer_.data(), numFrames, 0);
         for (size_t i = 0; i < totalSamples; ++i) {
-            out[i] += tempBuffer[i];
+            out[i] += mixScratchBuffer_[i];
         }
     }
 
