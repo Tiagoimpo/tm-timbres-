@@ -103,12 +103,15 @@ private:
     bool activeLayerNotes_[kMaxLayers][128]{};
     bool sustainedLayerNotes_[kMaxLayers][128]{};
     float lastLayerVelocity_[kMaxLayers][128]{};
+    int layerCrossfadeRemaining_[kMaxLayers]{};
+    int layerCrossfadeTotal_[kMaxLayers]{};
     bool sustainDown_ = false;
     float masterGain_ = 1.0f;
     int sampleRate_ = 48000;
     int32_t targetDeviceId_ = 0;
     int32_t bufferBursts_ = 2;
 
+    void triggerLayerSmoothTransitionOnAudioThread(int ch);
     void processCommandsOnAudioThread();
     void flushPendingSoundFontsOnAudioThread();
     void applyLayerConfigOnAudioThread(const LayerParams& params);
