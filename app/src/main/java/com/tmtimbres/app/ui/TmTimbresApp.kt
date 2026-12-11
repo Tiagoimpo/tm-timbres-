@@ -21,6 +21,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AiChatMessage
 import com.tmtimbres.app.model.AudioDeviceEntry
@@ -167,7 +167,7 @@ fun TmTimbresApp(
     val players = remember { mutableMapOf<Int, MediaPlayer>() }
     var pickStemIdx by remember { mutableIntStateOf(0) }
     var sfItems by remember { mutableStateOf(runCatching { onListSavedSfs() }.getOrDefault(emptyList())) }
-    var sfPresetsByPath by remember { mutableStateOf>>(emptyMap()) }
+    val sfPresetsByPath = remember { mutableStateMapOf<String, List<String>>() }
 
     fun refreshSavedSfLibrary(targetSlotForScan: Int) {
         val items = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
@@ -177,7 +177,7 @@ fun TmTimbresApp(
             if (item.path.isNotBlank() && !sfPresetsByPath.containsKey(item.path)) {
                 onLoadLayerSfPath(targetSlotForScan, item.path, lbl) { r ->
                     if (r.ok && r.presets.isNotEmpty()) {
-                        sfPresetsByPath = sfPresetsByPath + (item.path to r.presets)
+                        sfPresetsByPath[item.path] = r.presets
                     }
                 }
             }
@@ -345,7 +345,7 @@ fun TmTimbresApp(
                 if (r.ok) {
                     state.presetsCache[safeSlot] = r.presets
                     if (r.presets.isNotEmpty()) {
-                        sfPresetsByPath = sfPresetsByPath + (layer.sfPath to r.presets)
+                        sfPresetsByPath[layer.sfPath] = r.presets
                     }
                 }
             }
@@ -513,7 +513,7 @@ fun TmTimbresApp(
                 if (res.ok && target in state.layers.indices && res.path.isNotBlank()) {
                     if (res.presets.isNotEmpty()) {
                         state.presetsCache[target] = res.presets
-                        sfPresetsByPath = sfPresetsByPath + (res.path to res.presets)
+                        sfPresetsByPath[res.path] = res.presets
                     }
                     state.layers[target] = state.layers[target].copy(
                         sfPath = res.path,
@@ -539,7 +539,7 @@ fun TmTimbresApp(
                     refreshSavedSfLibrary(target)
                     state.presetsCache[target] = res.presets
                     if (res.path.isNotBlank() && res.presets.isNotEmpty()) {
-                        sfPresetsByPath = sfPresetsByPath + (res.path to res.presets)
+                        sfPresetsByPath[res.path] = res.presets
                     }
                     state.layers[target] = state.layers[target].copy(
                         sfPath = res.path,
@@ -1080,7 +1080,7 @@ fun TmTimbresApp(
                         if (r.ok && idx in state.layers.indices) {
                             state.presetsCache[idx] = r.presets
                             if (r.presets.isNotEmpty()) {
-                                sfPresetsByPath = sfPresetsByPath + (item.path to r.presets)
+                                sfPresetsByPath[item.path] = r.presets
                             }
                             val updated = state.layers[idx].copy(
                                 sfPath = item.path,
@@ -1143,7 +1143,7 @@ fun TmTimbresApp(
             val currentLayer = state.layers[activeSlot]
             val cachedPresets = state.presetsCache[activeSlot].orEmpty()
 
-            val timbreOptions = remember(activeSlot, cachedPresets, sfItems, sfPresetsByPath, currentLayer.sfLabel, currentLayer.sfPath) {
+            val timbreOptions = remember(activeSlot, cachedPresets, sfItems, sfPresetsByPath.size, currentLayer.sfLabel, currentLayer.sfPath) {
                 val combined = mutableListOf<TimbrePresetOption>()
                 val seenKeys = mutableSetOf<String>()
 
