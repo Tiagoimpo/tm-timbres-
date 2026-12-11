@@ -58,20 +58,25 @@ private fun noteLabel(midi: Int): String {
 @Composable
 fun PianoTab(
     layers: List<LayerUiState>,
-    baseOctave: Int,
-    sustainOn: Boolean,
-    onOctaveChange: (Int) -> Unit,
-    onToggleSustain: () -> Unit,
-    onPanic: () -> Unit,
-    onToggleLayer: (Int, Boolean) -> Unit,
-    onOpenTimbresForSlot: (Int) -> Unit,
-    onImportSf: () -> Unit,
-    onPressNote: (Int, Float) -> Unit,
-    onReleaseNote: (Int) -> Unit,
+    visibleFaders: Int = 4,
+    octave: Int = 3,
+    sustain: Boolean = false,
+    rhythm: String = "Adoração 4/4",
+    rhythmOn: Boolean = false,
+    bpm: Int = 72,
+    pressedNotes: List<Int> = emptyList(),
+    onSelectRhythm: (String, Int) -> Unit = { _, _ -> },
+    onToggleRhythm: () -> Unit = {},
+    onExecControl: (String) -> Unit = {},
+    onToggleLayerEnabled: (Int, Boolean) -> Unit = { _, _ -> },
+    onOpenSfSelector: (Int) -> Unit = {},
+    onImportSf: (() -> Unit)? = null,
+    onPressNote: (Int, Float) -> Unit = { _, _ -> },
+    onReleaseNote: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val slotCount = 4
-    val visibleLayers = remember(layers) {
+    val slotCount = visibleFaders.coerceIn(1, 8)
+    val visibleLayers = remember(layers, slotCount) {
         (0 until slotCount).map { idx ->
             layers.getOrNull(idx) ?: LayerUiState(index = idx, enabled = false, presetIndex = -1)
         }
@@ -80,7 +85,8 @@ fun PianoTab(
     var activeSlotIndex by remember { mutableStateOf(0) }
     var showExtrasMenu by remember { mutableStateOf(false) }
     val activeLayersCount = visibleLayers.count { it.enabled }
-    val pressedNotes = remember { mutableStateListOf<Int>() }
+    val localPressedNotes = remember { mutableStateListOf<Int>() }
+    val allPressed = if (pressedNotes.isNotEmpty()) pressedNotes else localPressedNotes
 
     Column(
         modifier = modifier
@@ -89,7 +95,7 @@ fun PianoTab(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Barra superior limpa: oitava, sustain, panic e menu discreto com funções secundárias
+        // Barra superior limpa: oitava, sustain, panic e menu discreto para funções extras
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -105,14 +111,14 @@ fun PianoTab(
                     .clip(RoundedCornerShape(6.dp))
                     .background(PianoWell)
                     .border(1.dp, PianoBorder, RoundedCornerShape(6.dp))
-                    .clickable { onOctaveChange((baseOctave - 1).coerceIn(1, 6)) }
+                    .clickable { onExecControl("octave_down") }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text("-Oit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PianoText)
             }
 
             Text(
-                text = "OIT $baseOctave",
+                text = "OIT $octave",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
@@ -125,7 +131,7 @@ fun PianoTab(
                     .clip(RoundedCornerShape(6.dp))
                     .background(PianoWell)
                     .border(1.dp, PianoBorder, RoundedCornerShape(6.dp))
-                    .clickable { onOctaveChange((baseOctave + 1).coerceIn(1, 6)) }
+                    .clickable { onExecControl("octave_up") }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text("+Oit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PianoText)
@@ -134,26 +140,26 @@ fun PianoTab(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (sustainOn) PianoAmber else PianoWell)
+                    .background(if (sustain) PianoAmber else PianoWell)
                     .border(
                         1.dp,
-                        if (sustainOn) PianoAmber else PianoBorder,
+                        if (sustain) PianoAmber else PianoBorder,
                         RoundedCornerShape(6.dp)
                     )
-                    .clickable(onClick = onToggleSustain)
+                    .clickable { onExecControl("sustain") }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
-                    text = if (sustainOn) "SUSTAIN ON" else "SUSTAIN OFF",
+                    text = if (sustain) "SUSTAIN ON" else "SUSTAIN OFF",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (sustainOn) Color.Black else PianoText
+                    color = if (sustain) Color.Black else PianoText
                 )
             }
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Funções secundárias escondidas num menu para manter a tela limpa sem perder nada
+            // Funções secundárias continuam funcionando aqui dentro sem poluir o meio da tela
             Box {
                 Box(
                     modifier = Modifier
@@ -164,10 +170,10 @@ fun PianoTab(
                         .padding(horizontal = 9.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = "Mais",
+                        text = if (rhythmOn) "Mais · $rhythm ($bpm)" else "Mais",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = PianoMuted
+                        color = if (rhythmOn) PianoAmber else PianoMuted
                     )
                 }
 
@@ -178,19 +184,51 @@ fun PianoTab(
                         .background(PianoCard)
                         .border(1.dp, PianoBorder, RoundedCornerShape(8.dp))
                 ) {
+                    if (onImportSf != null) {
+                        DropdownMenuItem(
+                            text = { Text("Importar SoundFont (.sf2)", fontSize = 12.sp, color = PianoCyan) },
+                            onClick = {
+                                showExtrasMenu = false
+                                onImportSf()
+                            },
+                            colors = MenuDefaults.itemColors()
+                        )
+                    }
                     DropdownMenuItem(
-                        text = { Text("Importar SoundFont (.sf2)", fontSize = 12.sp, color = PianoCyan) },
+                        text = { Text("Abrir Timbres do Canal", fontSize = 12.sp, color = PianoText) },
                         onClick = {
                             showExtrasMenu = false
-                            onImportSf()
+                            onOpenSfSelector(activeSlotIndex)
                         },
                         colors = MenuDefaults.itemColors()
                     )
                     DropdownMenuItem(
-                        text = { Text("Abrir Lista de Timbres", fontSize = 12.sp, color = PianoText) },
+                        text = {
+                            Text(
+                                text = if (rhythmOn) "Parar Ritmo ($rhythm)" else "Iniciar Ritmo ($rhythm · ${bpm} BPM)",
+                                fontSize = 12.sp,
+                                color = PianoAmber
+                            )
+                        },
                         onClick = {
                             showExtrasMenu = false
-                            onOpenTimbresForSlot(activeSlotIndex)
+                            onToggleRhythm()
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Ritmo: Adoração 4/4 (72 BPM)", fontSize = 11.sp, color = PianoMuted) },
+                        onClick = {
+                            showExtrasMenu = false
+                            onSelectRhythm("Adoração 4/4", 72)
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Ritmo: Pentecostal 6/8 (110 BPM)", fontSize = 11.sp, color = PianoMuted) },
+                        onClick = {
+                            showExtrasMenu = false
+                            onSelectRhythm("Pentecostal 6/8", 110)
                         },
                         colors = MenuDefaults.itemColors()
                     )
@@ -201,7 +239,7 @@ fun PianoTab(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(PianoRed)
-                    .clickable(onClick = onPanic)
+                    .clickable { onExecControl("panic") }
                     .padding(horizontal = 11.dp, vertical = 5.dp)
             ) {
                 Text(
@@ -213,7 +251,7 @@ fun PianoTab(
             }
         }
 
-        // Faixa de instrumentos: clicar no nome liga/desliga na hora; botões diretos para Timbres e Importar SF2
+        // Faixa de timbres: clicar no nome liga/desliga na hora; acesso direto a Timbres e Importar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -247,7 +285,7 @@ fun PianoTab(
                         )
                         .clickable {
                             activeSlotIndex = idx
-                            onToggleLayer(idx, !layer.enabled)
+                            onToggleLayerEnabled(idx, !layer.enabled)
                         }
                         .padding(horizontal = 8.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
@@ -268,7 +306,7 @@ fun PianoTab(
                     .clip(RoundedCornerShape(8.dp))
                     .background(PianoCard)
                     .border(1.dp, PianoCyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                    .clickable { onOpenTimbresForSlot(activeSlotIndex) }
+                    .clickable { onOpenSfSelector(activeSlotIndex) }
                     .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
                 Text(
@@ -279,23 +317,25 @@ fun PianoTab(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(PianoAmber)
-                    .clickable(onClick = onImportSf)
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-            ) {
-                Text(
-                    text = "+ Importar",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.Black
-                )
+            if (onImportSf != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PianoAmber)
+                        .clickable(onClick = onImportSf)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "+ Importar",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.Black
+                    )
+                }
             }
         }
 
-        // Linha discreta de status
+        // Status discreto
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -310,10 +350,10 @@ fun PianoTab(
                 color = PianoMuted
             )
             Text(
-                text = if (pressedNotes.isEmpty()) {
+                text = if (allPressed.isEmpty()) {
                     "Notas: —"
                 } else {
-                    "Notas: ${pressedNotes.takeLast(4).joinToString(" ") { noteLabel(it) }}"
+                    "Notas: ${allPressed.takeLast(4).joinToString(" ") { noteLabel(it) }}"
                 },
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -321,8 +361,8 @@ fun PianoTab(
             )
         }
 
-        // Teclado principal
-        val startMidi = (baseOctave + 1) * 12
+        // Teclado
+        val startMidi = (octave + 1) * 12
         val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23)
         val blackSpecs = listOf(
             0 to 1,
@@ -356,7 +396,7 @@ fun PianoTab(
             ) {
                 whiteOffsets.forEach { offset ->
                     val midi = (startMidi + offset).coerceIn(0, 127)
-                    val isDown = pressedNotes.contains(midi)
+                    val isDown = allPressed.contains(midi)
                     val isC = (midi % 12) == 0
 
                     Box(
@@ -372,10 +412,10 @@ fun PianoTab(
                             )
                             .clickable {
                                 if (isDown) {
-                                    pressedNotes.remove(midi)
+                                    localPressedNotes.remove(midi)
                                     onReleaseNote(midi)
                                 } else {
-                                    pressedNotes.add(midi)
+                                    localPressedNotes.add(midi)
                                     onPressNote(midi, 0.88f)
                                 }
                             },
@@ -394,7 +434,7 @@ fun PianoTab(
 
             blackSpecs.forEach { (wIdx, bOffset) ->
                 val midi = (startMidi + bOffset).coerceIn(0, 127)
-                val isDown = pressedNotes.contains(midi)
+                val isDown = allPressed.contains(midi)
                 val leftOffset = (whiteWidth * (wIdx + 1)) - (blackWidth / 2f)
 
                 Box(
@@ -412,10 +452,10 @@ fun PianoTab(
                         )
                         .clickable {
                             if (isDown) {
-                                pressedNotes.remove(midi)
+                                localPressedNotes.remove(midi)
                                 onReleaseNote(midi)
                             } else {
-                                pressedNotes.add(midi)
+                                localPressedNotes.add(midi)
                                 onPressNote(midi, 0.90f)
                             }
                         },
