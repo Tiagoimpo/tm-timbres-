@@ -573,36 +573,63 @@ private fun FaderAudioPlateModal(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.94f),
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.92f),
             shape = RoundedCornerShape(12.dp),
             color = MontageBg
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .border(1.5.dp, MontageCyan, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "PLACA DE ÁUDIO & CONTROLES DO FADER",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = MontageCyan
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MontageCardActive)
+                                .border(1.dp, MontageCyan, RoundedCornerShape(6.dp))
+                                .clickable(onClick = onDismiss)
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "< VOLTAR",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageCyan
+                            )
+                        }
+
+                        Text(
+                            text = "PLACA DE ÁUDIO & CONTROLES",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(MontageWell)
-                            .border(1.dp, MontageBorder, RoundedCornerShape(6.dp))
+                            .border(1.dp, MontageAmber, RoundedCornerShape(6.dp))
                             .clickable(onClick = onRefreshAudio)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
                             text = "ATUALIZAR",
@@ -617,178 +644,168 @@ private fun FaderAudioPlateModal(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MontageCard)
-                        .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "SAÍDA DE ÁUDIO (PLACA USB / DISPOSITIVO)",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = MontageMuted
-                    )
-
-                    if (audioDevices.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MontageCard)
+                            .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
-                            text = "Nenhuma saída listada. Toque em ATUALIZAR.",
-                            fontSize = 10.sp,
+                            text = "SAÍDA DE ÁUDIO (PLACA USB / DISPOSITIVO)",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
                             color = MontageMuted
                         )
-                    } else {
-                        audioDevices.forEach { dev ->
-                            val isSelected = dev.id == selectedAudioId
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isSelected) MontageCardActive else MontageWell)
-                                    .border(
-                                        width = if (isSelected) 1.2.dp else 1.dp,
-                                        color = if (isSelected) MontageCyan else MontageBorder,
-                                        shape = RoundedCornerShape(6.dp)
+
+                        if (audioDevices.isEmpty()) {
+                            Text(
+                                text = "Nenhuma saída listada. Toque em ATUALIZAR.",
+                                fontSize = 10.sp,
+                                color = MontageMuted
+                            )
+                        } else {
+                            audioDevices.forEach { dev ->
+                                val isSelected = dev.id == selectedAudioId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSelected) MontageCardActive else MontageWell)
+                                        .border(
+                                            width = if (isSelected) 1.2.dp else 1.dp,
+                                            color = if (isSelected) MontageCyan else MontageBorder,
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .clickable { onSelectAudioDevice(dev.id, bufferBursts) }
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (dev.isUsbPlate) "🔌 ${dev.label}" else dev.label,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) MontageCyan else MontageText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    .clickable { onSelectAudioDevice(dev.id, bufferBursts) }
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (dev.isUsbPlate) "🔌 ${dev.label}" else dev.label,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) MontageCyan else MontageText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (isSelected) "ATIVO" else "USAR",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = if (isSelected) MontageGreen else MontageMuted
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MontageCard)
-                        .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "BUFFER (${bufferBursts}x)",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageMuted
-                        )
-                        Text(
-                            text = "LATÊNCIA: ${String.format("%.1f", latencyMs)} ms",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageGreen
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        (1..6).forEach { b ->
-                            val active = b == bufferBursts
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (active) MontageCyan else MontageWell)
-                                    .border(1.dp, if (active) MontageCyan else MontageBorder, RoundedCornerShape(6.dp))
-                                    .clickable { onSelectAudioDevice(selectedAudioId, b) }
-                                    .padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${b}x",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = if (active) MontageInk else MontageText
-                                )
+                                    Text(
+                                        text = if (isSelected) "ATIVO" else "USAR",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (isSelected) MontageGreen else MontageMuted
+                                    )
+                                }
                             }
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MontageCard)
+                            .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "MASTER: ${(masterVol * 100f).roundToInt()}%",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageText
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (muted) MontageRed else MontageWell)
-                                .border(1.dp, if (muted) MontageRed else MontageAmber, RoundedCornerShape(5.dp))
-                                .clickable(onClick = onToggleMute)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (muted) "DESMUTAR" else "MUTE MASTER",
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                text = "BUFFER (${bufferBursts}x)",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
-                                color = if (muted) MontageText else MontageAmber
+                                color = MontageMuted
+                            )
+                            Text(
+                                text = "LATÊNCIA: ${String.format("%.1f", latencyMs)} ms",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageGreen
                             )
                         }
-                    }
 
-                    Slider(
-                        value = masterVol.coerceIn(0f, 1f),
-                        onValueChange = onChangeMasterVol,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MontageCyan,
-                            activeTrackColor = MontageCyan,
-                            inactiveTrackColor = MontageWell
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            (1..6).forEach { b ->
+                                val active = b == bufferBursts
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (active) MontageCyan else MontageWell)
+                                        .border(1.dp, if (active) MontageCyan else MontageBorder, RoundedCornerShape(6.dp))
+                                        .clickable { onSelectAudioDevice(selectedAudioId, b) }
+                                        .padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${b}x",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (active) MontageInk else MontageText
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "MASTER: ${(masterVol * 100f).roundToInt()}%",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageText
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (muted) MontageRed else MontageWell)
+                                    .border(1.dp, if (muted) MontageRed else MontageAmber, RoundedCornerShape(5.dp))
+                                    .clickable(onClick = onToggleMute)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = if (muted) "DESMUTAR" else "MUTE MASTER",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (muted) MontageText else MontageAmber
+                                )
+                            }
+                        }
+
+                        Slider(
+                            value = masterVol.coerceIn(0f, 1f),
+                            onValueChange = onChangeMasterVol,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MontageCyan,
+                                activeTrackColor = MontageCyan,
+                                inactiveTrackColor = MontageWell
+                            )
                         )
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MontageCyan)
-                        .clickable(onClick = onDismiss)
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "VOLTAR AO FADER",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = MontageInk
-                    )
+                    }
                 }
             }
         }
