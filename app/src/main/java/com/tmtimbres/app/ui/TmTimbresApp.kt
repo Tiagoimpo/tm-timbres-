@@ -160,7 +160,13 @@ fun TmTimbresApp(
     var pendingEffectTarget by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
     val players = remember { mutableMapOf<Int, MediaPlayer>() }
     var pickStemIdx by remember { mutableIntStateOf(0) }
-    var sfItems by remember { mutableStateOf(runCatching { onListSavedSfs() }.getOrDefault(emptyList())) }
+    var sfItems by remember {
+        mutableStateOf(
+            runCatching { onListSavedSfs() }
+                .getOrDefault(emptyList())
+                .filter { it.path.isNotBlank() && it.name.isNotBlank() }
+        )
+    }
     val sfPresetsByPath = remember { mutableStateMapOf<String, List<String>>() }
     var isImportingSf by remember { mutableStateOf(false) }
     var startSelectorInsideGroup by remember { mutableStateOf(false) }
@@ -190,11 +196,13 @@ fun TmTimbresApp(
     }
 
     fun refreshSavedSfLibrary(targetSlotForScan: Int) {
-        val items = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
+        val items = runCatching { onListSavedSfs() }
+            .getOrDefault(emptyList())
+            .filter { it.path.isNotBlank() && it.name.isNotBlank() }
         sfItems = items
         items.forEach { item ->
             val lbl = "${item.category}/${item.name}"
-            if (item.path.isNotBlank() && !sfPresetsByPath.containsKey(item.path)) {
+            if (!sfPresetsByPath.containsKey(item.path)) {
                 onLoadLayerSfPath(targetSlotForScan, item.path, lbl) { r ->
                     if (r.ok && r.presets.isNotEmpty()) {
                         sfPresetsByPath[item.path] = r.presets
