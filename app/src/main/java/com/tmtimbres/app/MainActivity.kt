@@ -34,6 +34,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.tmtimbres.app.audio.DawWavExporter
+import com.tmtimbres.app.audio.InfinitePadController
 import com.tmtimbres.app.data.PrefsRepository
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerSfLoadResult
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var prefsRepo: PrefsRepository
     private lateinit var wavExporter: DawWavExporter
+    private val infinitePad = InfinitePadController()
 
     private var midiManager: MidiManager? = null
     private var deviceCallback: MidiManager.DeviceCallback? = null
@@ -247,7 +249,10 @@ class MainActivity : ComponentActivity() {
                 onPitchBend = { bend -> runCatching { nativeSetPitchBend(bend) } },
                 onSustain = { down -> runCatching { nativeSetSustain(down) } },
                 onMasterGain = { gain -> runCatching { nativeSetMasterGain(gain) } },
-                onAllNotesOff = { runCatching { nativeAllNotesOff() } },
+                onAllNotesOff = {
+                    runCatching { infinitePad.stop() }
+                    runCatching { nativeAllNotesOff() }
+                },
                 onSaveChords = { txt -> runCatching { prefsRepo.saveChordsText(txt) } },
                 onStartMicCapture = { runCatching { wavExporter.startMicCapture() } },
                 onStopMicCapture = {
@@ -281,6 +286,22 @@ class MainActivity : ComponentActivity() {
                 runCatching { setupMidi() }
             }
         }
+    }
+
+    fun startInfinitePad(noteName: String = "C", volume01: Float = 0.75f) {
+        runCatching { infinitePad.start(noteName = noteName, volume01 = volume01) }
+    }
+
+    fun setInfinitePadNote(noteName: String) {
+        runCatching { infinitePad.setRootNote(noteName) }
+    }
+
+    fun setInfinitePadVolume(volume01: Float) {
+        runCatching { infinitePad.setVolume01(volume01) }
+    }
+
+    fun stopInfinitePad() {
+        runCatching { infinitePad.stop() }
     }
 
     private fun applySingleLayerNative(l: LayerUiState) {
@@ -588,11 +609,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        runCatching { infinitePad.stop() }
         runCatching { nativeSetSustain(false) }
         runCatching { nativeAllNotesOff() }
     }
 
     override fun onDestroy() {
+        runCatching { infinitePad.stop() }
         runCatching { wavExporter.stopMicCapture() }
         runCatching { nativeSetSustain(false) }
         runCatching { nativeAllNotesOff() }
