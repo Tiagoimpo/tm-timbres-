@@ -1,16 +1,18 @@
 package com.tmtimbres.app.ui.tabs
 
+import androidx.compose.foundation.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,10 +21,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -55,19 +61,21 @@ import com.tmtimbres.app.model.LayerUiState
 import kotlin.math.log10
 import kotlin.math.roundToInt
 
-private val DigiBg = Color(0xFF05080D)
-private val DigiCard = Color(0xFF0B111A)
-private val DigiCardActive = Color(0xFF081726)
-private val DigiWell = Color(0xFF101926)
-private val DigiBorder = Color(0xFF1F2D40)
-private val DigiCyan = Color(0xFF00E5FF)
-private val DigiCyanSoft = Color(0xFF38BDF8)
-private val DigiAmber = Color(0xFFFFB300)
-private val DigiGreen = Color(0xFF22C55E)
-private val DigiRed = Color(0xFFEF4444)
-private val DigiText = Color(0xFFF8FAFC)
-private val DigiMuted = Color(0xFF8FA3BA)
-private val DigiInk = Color(0xFF05080D)
+// Paleta de cores inspirada no Yamaha MONTAGE (obsidian, ciano neon, âmbar quente, verde LED)
+private val MontageBg = Color(0xFF04070C)
+private val MontagePanel = Color(0xFF090E16)
+private val MontageCard = Color(0xFF0E1420)
+private val MontageCardActive = Color(0xFF0C1B2C)
+private val MontageWell = Color(0xFF080D15)
+private val MontageBorder = Color(0xFF1B2738)
+private val MontageCyan = Color(0xFF00E5FF)
+private val MontageCyanDim = Color(0xFF008394)
+private val MontageAmber = Color(0xFFFFB300)
+private val MontageGreen = Color(0xFF00E676)
+private val MontageRed = Color(0xFFFF1744)
+private val MontageText = Color(0xFFE2E8F0)
+private val MontageMuted = Color(0xFF64748B)
+private val MontageInk = Color(0xFF04070C)
 
 data class TimbrePresetOption(
     val presetIndex: Int,
@@ -117,15 +125,15 @@ fun TimbreSelectorModal(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.88f),
-            shape = RoundedCornerShape(14.dp),
-            color = DigiBg,
+            shape = RoundedCornerShape(12.dp),
+            color = MontageBg,
             tonalElevation = 8.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(1.5.dp, DigiBorder, RoundedCornerShape(14.dp))
-                    .padding(10.dp),
+                    .border(1.5.dp, MontageBorder, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -134,26 +142,26 @@ fun TimbreSelectorModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "C${channelIndex + 1}",
-                        fontSize = 14.sp,
+                        text = "PART ${channelIndex + 1} · TIMBRES",
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = DigiAmber
+                        color = MontageCyan
                     )
 
                     if (onImportSf != null) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(DigiCyan)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MontageCyan)
                                 .clickable { onImportSf() }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "IMPORTAR",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = DigiInk
+                                color = MontageInk
                             )
                         }
                     }
@@ -162,14 +170,14 @@ fun TimbreSelectorModal(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         singleLine = true,
-                        placeholder = { Text("Buscar...", fontSize = 11.sp, color = DigiMuted) },
+                        placeholder = { Text("Procurar som...", fontSize = 11.sp, color = MontageMuted) },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = DigiText,
-                            unfocusedTextColor = DigiText,
-                            focusedBorderColor = DigiCyan,
-                            unfocusedBorderColor = DigiBorder,
-                            focusedContainerColor = DigiCard,
-                            unfocusedContainerColor = DigiCard
+                            focusedTextColor = MontageText,
+                            unfocusedTextColor = MontageText,
+                            focusedBorderColor = MontageCyan,
+                            unfocusedBorderColor = MontageBorder,
+                            focusedContainerColor = MontageCard,
+                            unfocusedContainerColor = MontageCard
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -178,13 +186,13 @@ fun TimbreSelectorModal(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(DigiWell)
-                            .border(1.dp, DigiBorder, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MontageWell)
+                            .border(1.dp, MontageBorder, RoundedCornerShape(6.dp))
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
-                        Text("FECHAR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = DigiMuted)
+                        Text("FECHAR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MontageMuted)
                     }
                 }
 
@@ -193,8 +201,8 @@ fun TimbreSelectorModal(
                         .fillMaxWidth()
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(DigiCard)
-                        .border(1.5.dp, DigiBorder, RoundedCornerShape(10.dp))
+                        .background(MontageCard)
+                        .border(1.dp, MontageBorder, RoundedCornerShape(10.dp))
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -213,12 +221,12 @@ fun TimbreSelectorModal(
                             ) {
                                 Text(
                                     text = if (onImportSf != null) {
-                                        "Nenhum arquivo carregado. Toque em IMPORTAR."
+                                        "Nenhum som importado. Clique em IMPORTAR."
                                     } else {
-                                        "Nenhum item disponível."
+                                        "Nenhum som carregado."
                                     },
-                                    fontSize = 12.sp,
-                                    color = DigiMuted,
+                                    fontSize = 11.sp,
+                                    color = MontageMuted,
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -236,12 +244,12 @@ fun TimbreSelectorModal(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isChosen) DigiCardActive else DigiWell)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isChosen) MontageCardActive else MontageWell)
                                             .border(
                                                 width = if (isChosen) 1.5.dp else 1.dp,
-                                                color = if (isChosen) DigiCyan else DigiBorder,
-                                                shape = RoundedCornerShape(8.dp)
+                                                color = if (isChosen) MontageCyan else MontageBorder,
+                                                shape = RoundedCornerShape(6.dp)
                                             )
                                             .clickable { pendingOption = option }
                                             .padding(8.dp),
@@ -251,7 +259,7 @@ fun TimbreSelectorModal(
                                             text = option.presetName.ifBlank { option.sfLabel },
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isChosen) DigiCyan else DigiText,
+                                            color = if (isChosen) MontageCyan else MontageText,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -259,7 +267,7 @@ fun TimbreSelectorModal(
                                             Text(
                                                 text = option.sfLabel,
                                                 fontSize = 9.sp,
-                                                color = DigiGreen,
+                                                color = MontageGreen,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -274,8 +282,8 @@ fun TimbreSelectorModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(DigiWell)
-                            .border(1.dp, DigiBorder, RoundedCornerShape(8.dp))
+                            .background(MontageWell)
+                            .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -283,9 +291,9 @@ fun TimbreSelectorModal(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = pendingOption.presetName.ifBlank { pendingOption.sfLabel },
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = DigiText,
+                                color = MontageText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -293,7 +301,7 @@ fun TimbreSelectorModal(
                                 Text(
                                     text = pendingOption.sfLabel,
                                     fontSize = 9.sp,
-                                    color = DigiMuted,
+                                    color = MontageMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -302,8 +310,8 @@ fun TimbreSelectorModal(
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(DigiCyan)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MontageCyan)
                                 .clickable {
                                     onSelectPreset(pendingOption)
                                     onDismiss()
@@ -314,7 +322,7 @@ fun TimbreSelectorModal(
                                 text = "OK",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = DigiInk
+                                color = MontageInk
                             )
                         }
                     }
@@ -332,7 +340,7 @@ private fun formatDb(vol01: Float): String {
 }
 
 @Composable
-private fun DigitalSlimFader(
+private fun SlimMontageFader(
     value01: Float,
     active: Boolean,
     faderHeight: Dp,
@@ -343,8 +351,8 @@ private fun DigitalSlimFader(
     val clamped = value01.coerceIn(0f, 1f)
     var trackHeightPx by remember { mutableIntStateOf(1) }
     val density = LocalDensity.current
-    val safeHeight = faderHeight.coerceAtLeast(90.dp)
-    val thumbHeightDp = 24.dp
+    val safeHeight = faderHeight.coerceAtLeast(80.dp)
+    val thumbHeightDp = 22.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
 
     fun updateFromY(y: Float) {
@@ -355,12 +363,12 @@ private fun DigitalSlimFader(
 
     Row(
         modifier = modifier.height(safeHeight),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .width(34.dp)
+                .width(28.dp)
                 .fillMaxHeight()
                 .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
                 .pointerInput(active) {
@@ -378,26 +386,26 @@ private fun DigitalSlimFader(
         ) {
             Box(
                 modifier = Modifier
-                    .padding(vertical = 8.dp)
-                    .width(5.dp)
+                    .padding(vertical = 6.dp)
+                    .width(4.dp)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(DigiWell)
-                    .border(0.5.dp, DigiBorder, RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MontageWell)
+                    .border(0.5.dp, MontageBorder, RoundedCornerShape(2.dp))
             )
 
             Box(
                 modifier = Modifier
-                    .padding(vertical = 8.dp)
-                    .width(5.dp)
+                    .padding(vertical = 6.dp)
+                    .width(4.dp)
                     .fillMaxHeight(clamped)
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(2.dp))
                     .background(
                         Brush.verticalGradient(
                             colors = if (active) {
-                                listOf(DigiCyan, DigiCyanSoft)
+                                listOf(MontageCyan, MontageCyanDim)
                             } else {
-                                listOf(DigiMuted, Color(0xFF334155))
+                                listOf(MontageMuted, Color(0xFF2C394B))
                             }
                         )
                     )
@@ -412,25 +420,25 @@ private fun DigitalSlimFader(
                     .offset { IntOffset(0, topOffsetPx) }
                     .fillMaxWidth()
                     .height(thumbHeightDp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(5.dp))
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color(0xFF1E293B), Color(0xFF0A0F18))
+                            colors = listOf(Color(0xFF212E3D), Color(0xFF090E16))
                         )
                     )
                     .border(
                         width = 1.2.dp,
-                        color = if (active) DigiCyan else DigiMuted,
-                        shape = RoundedCornerShape(6.dp)
+                        color = if (active) MontageCyan else MontageMuted,
+                        shape = RoundedCornerShape(5.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.72f)
+                        .fillMaxWidth(0.68f)
                         .height(2.dp)
                         .clip(RoundedCornerShape(1.dp))
-                        .background(if (active) DigiCyan else DigiMuted)
+                        .background(if (active) MontageCyan else MontageMuted)
                 )
             }
         }
@@ -438,26 +446,26 @@ private fun DigitalSlimFader(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(vertical = 6.dp),
+                .padding(vertical = 5.dp),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.Start
         ) {
             listOf("+6", "0", "-12", "-24").forEach { mark ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(4.dp)
+                            .width(3.dp)
                             .height(1.dp)
-                            .background(DigiMuted.copy(alpha = 0.7f))
+                            .background(MontageMuted.copy(alpha = 0.6f))
                     )
                     Text(
                         text = mark,
-                        fontSize = 8.sp,
+                        fontSize = 7.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = DigiMuted
+                        color = MontageMuted
                     )
                 }
             }
@@ -466,7 +474,7 @@ private fun DigitalSlimFader(
 }
 
 @Composable
-private fun FullScreenDigitalFaderCard(
+private fun MontageChannelStrip(
     layer: LayerUiState,
     midiMap: Map<String, String>,
     cardWidth: Dp,
@@ -485,143 +493,109 @@ private fun FullScreenDigitalFaderCard(
     val dbText = formatDb(layer.volume01)
     val volKey = "slot_${chNum}_vol"
     val ccTag = midiMap[volKey]?.takeIf { it.isNotBlank() } ?: "CC:${10 + chNum}"
+    val timbreName = layer.presetName.ifBlank { layer.sfLabel.ifBlank { "Sem Timbre" } }
+
+    var showHoldMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .width(cardWidth)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (layer.enabled) DigiCardActive else DigiCard)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (layer.enabled) MontageCardActive else MontageCard)
             .border(
-                width = if (layer.enabled) 1.5.dp else 1.dp,
-                color = if (layer.enabled) DigiCyan else DigiBorder,
-                shape = RoundedCornerShape(12.dp)
+                width = if (layer.enabled) 1.2.dp else 1.dp,
+                color = if (layer.enabled) MontageCyan else MontageBorder,
+                shape = RoundedCornerShape(10.dp)
             )
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = 5.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Topo interno: Canal + Config + Liga/Desliga
+        // Cabeçalho: Part + CFG + ON/OFF
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "C$chNum",
-                fontSize = 13.sp,
+                text = "P$chNum",
+                fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
-                color = if (layer.enabled) DigiCyan else DigiText
+                color = if (layer.enabled) MontageCyan else MontageText
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(DigiWell)
-                        .border(0.8.dp, DigiBorder, RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MontageWell)
+                        .border(0.8.dp, MontageBorder, RoundedCornerShape(4.dp))
                         .clickable { onOpenConfig(layer.index) }
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "CFG",
-                        fontSize = 8.sp,
+                        fontSize = 7.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
-                        color = DigiAmber
+                        color = MontageAmber
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (layer.enabled) DigiGreen else DigiRed.copy(alpha = 0.22f))
-                        .border(0.8.dp, if (layer.enabled) DigiGreen else DigiRed, RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (layer.enabled) MontageGreen else MontageRed.copy(alpha = 0.22f))
+                        .border(0.8.dp, if (layer.enabled) MontageGreen else MontageRed, RoundedCornerShape(4.dp))
                         .clickable { onToggleEnabled(layer) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = if (layer.enabled) "ON" else "OFF",
-                        fontSize = 8.sp,
+                        fontSize = 7.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = if (layer.enabled) DigiInk else DigiRed
+                        color = if (layer.enabled) MontageInk else MontageRed
                     )
                 }
             }
         }
 
-        // Fader fino centralizado ocupando o espaço útil
-        DigitalSlimFader(
-            value01 = layer.volume01,
-            active = layer.enabled,
-            faderHeight = faderHeight,
-            onValueChange = { newVol -> onChangeVolume(layer, newVol) },
-            onValueChangeFinished = onSaveVolume
-        )
-
-        // Leitura digital + MIDI CC
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .background(DigiWell)
-                .border(0.8.dp, DigiBorder, RoundedCornerShape(6.dp))
-                .clickable { onLearnMidi(volKey, "Volume C$chNum") }
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "$volPct% · $dbText · $ccTag",
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = if (layer.enabled) DigiCyan else DigiMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        // Seletor de timbres na base do próprio fader
+        // Seletor de som logo acima do volume (estilo MONTAGE)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(DigiWell)
-                .border(0.8.dp, DigiBorder, RoundedCornerShape(7.dp)),
+                .height(24.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(MontageWell)
+                .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp)),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(24.dp)
+                    .width(18.dp)
                     .fillMaxHeight()
                     .clickable { onStepPreset(layer, -1) },
                 contentAlignment = Alignment.Center
             ) {
-                Text("<", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DigiText)
+                Text("<", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
             }
-
-            Box(
-                modifier = Modifier
-                    .height(14.dp)
-                    .width(0.8.dp)
-                    .background(DigiBorder)
-            )
 
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clickable { onOpenTimbre(layer.index) },
+                    .clickable { onOpenTimbre(layer.index) }
+                    .padding(horizontal = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Timbres",
-                    fontSize = 9.sp,
+                    text = timbreName,
+                    fontSize = 8.sp,
                     fontWeight = FontWeight.Bold,
-                    color = DigiText,
+                    color = MontageText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
@@ -630,19 +604,92 @@ private fun FullScreenDigitalFaderCard(
 
             Box(
                 modifier = Modifier
-                    .height(14.dp)
-                    .width(0.8.dp)
-                    .background(DigiBorder)
-            )
-
-            Box(
-                modifier = Modifier
-                    .width(24.dp)
+                    .width(18.dp)
                     .fillMaxHeight()
                     .clickable { onStepPreset(layer, 1) },
                 contentAlignment = Alignment.Center
             ) {
-                Text(">", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DigiText)
+                Text(">", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
+            }
+        }
+
+        // Fader slim centralizado
+        SlimMontageFader(
+            value01 = layer.volume01,
+            active = layer.enabled,
+            faderHeight = faderHeight,
+            onValueChange = { newVol -> onChangeVolume(layer, newVol) },
+            onValueChangeFinished = onSaveVolume
+        )
+
+        // Readout digital com suporte a segurar (long press) para funções
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(5.dp))
+                .background(MontageWell)
+                .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = { showHoldMenu = true },
+                        onTap = { onLearnMidi(volKey, "Volume P$chNum") }
+                    )
+                }
+                .padding(vertical = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "$volPct% · $dbText · $ccTag",
+                fontSize = 7.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = if (layer.enabled) MontageCyan else MontageMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            DropdownMenu(
+                expanded = showHoldMenu,
+                onDismissRequest = { showHoldMenu = false },
+                modifier = Modifier
+                    .background(MontageCard)
+                    .border(1.dp, MontageCyan, RoundedCornerShape(6.dp))
+            ) {
+                DropdownMenuItem(
+                    text = { Text("0 dB (100%)", fontSize = 11.sp, color = MontageText) },
+                    onClick = {
+                        onChangeVolume(layer, 1.0f)
+                        onSaveVolume()
+                        showHoldMenu = false
+                    },
+                    colors = MenuDefaults.itemColors()
+                )
+                DropdownMenuItem(
+                    text = { Text("Mudo / Zero", fontSize = 11.sp, color = MontageRed) },
+                    onClick = {
+                        onChangeVolume(layer, 0.0f)
+                        onSaveVolume()
+                        showHoldMenu = false
+                    },
+                    colors = MenuDefaults.itemColors()
+                )
+                DropdownMenuItem(
+                    text = { Text("MIDI Learn", fontSize = 11.sp, color = MontageCyan) },
+                    onClick = {
+                        onLearnMidi(volKey, "Volume P$chNum")
+                        showHoldMenu = false
+                    },
+                    colors = MenuDefaults.itemColors()
+                )
+                DropdownMenuItem(
+                    text = { Text("Reset (Default)", fontSize = 11.sp, color = MontageAmber) },
+                    onClick = {
+                        onChangeVolume(layer, 0.75f)
+                        onSaveVolume()
+                        showHoldMenu = false
+                    },
+                    colors = MenuDefaults.itemColors()
+                )
             }
         }
     }
@@ -673,21 +720,20 @@ fun FadersTab(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val maxLayers = layers.size.coerceAtLeast(1)
-    val shownCount = visibleFaders.coerceIn(1, maxLayers)
-    val visibleList = remember(layers, shownCount) { layers.take(shownCount) }
+    // Forçamos 8 partes visíveis simultâneas para o autêntico layout MONTAGE
+    val shownCount = 8
+    val visibleList = remember(layers) { layers.take(shownCount) }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(DigiBg)
-            .padding(6.dp)
+            .background(MontageBg)
+            .padding(4.dp)
     ) {
-        val spacingDp = 6.dp
-        val columnsVisible = shownCount.coerceIn(1, 5)
-        val availableWidth = maxWidth - (spacingDp * (columnsVisible - 1))
-        val calculatedWidth = (availableWidth / columnsVisible.toFloat()).coerceAtLeast(108.dp)
-        val faderHeight = (maxHeight - 86.dp).coerceIn(96.dp, 260.dp)
+        val spacingDp = 4.dp
+        val availableWidth = maxWidth - (spacingDp * (shownCount - 1))
+        val cardWidth = (availableWidth / shownCount.toFloat()).coerceIn(40.dp, 120.dp)
+        val faderHeight = (maxHeight - 74.dp).coerceAtLeast(80.dp)
 
         Row(
             modifier = Modifier
@@ -697,21 +743,17 @@ fun FadersTab(
             verticalAlignment = Alignment.CenterVertically
         ) {
             visibleList.forEach { layer ->
-                FullScreenDigitalFaderCard(
+                MontageChannelStrip(
                     layer = layer,
                     midiMap = midiMap,
-                    cardWidth = calculatedWidth,
+                    cardWidth = cardWidth,
                     faderHeight = faderHeight,
                     onToggleEnabled = { current ->
                         onLayerChanged(current.copy(enabled = !current.enabled))
                         onSaveAll()
                     },
-                    onOpenConfig = { idx ->
-                        onOpenSlotConfig(idx)
-                    },
-                    onOpenTimbre = { idx ->
-                        onOpenSfSelector(idx)
-                    },
+                    onOpenConfig = onOpenSlotConfig,
+                    onOpenTimbre = onOpenSfSelector,
                     onStepPreset = { current, delta ->
                         val nextIdx = (current.presetIndex + delta).coerceAtLeast(0)
                         onLayerChanged(
