@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -146,7 +147,6 @@ fun PianoTab(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Barra superior: Oitava, Sustain, Ritmo, Panic
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -204,7 +204,6 @@ fun PianoTab(
             }
         }
 
-        // Linha de ritmos
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -223,7 +222,6 @@ fun PianoTab(
             }
         }
 
-        // Linha de camadas / timbres rápidos
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -246,7 +244,6 @@ fun PianoTab(
             }
         }
 
-        // Status compacto de camadas e notas ativas
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -268,7 +265,6 @@ fun PianoTab(
             )
         }
 
-        // Teclado com suporte a glissando e velocidade por altura do toque
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
