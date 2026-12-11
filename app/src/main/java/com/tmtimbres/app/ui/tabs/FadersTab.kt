@@ -71,10 +71,8 @@ private val FaderCyanMid = Color(0xFF0EA5E9)
 private val FaderCapTop = Color(0xFF334155)
 private val FaderCapBot = Color(0xFF111827)
 private val FaderAmber = Color(0xFFFFB300)
-private val FaderAmberSoft = Color(0xFFFFD54F)
 private val FaderGreen = Color(0xFF22C55E)
 private val FaderRed = Color(0xFFDC2626)
-private val FaderRedDark = Color(0xFF7F1D1D)
 private val FaderText = Color(0xFFF8FAFC)
 private val FaderMuted = Color(0xFF94A3B8)
 private val FaderInkDark = Color(0xFF070B10)
@@ -82,41 +80,8 @@ private val FaderInkDark = Color(0xFF070B10)
 data class TimbrePresetOption(
     val presetIndex: Int,
     val presetName: String,
-    val sfLabel: String,
-    val category: String = "Geral"
+    val sfLabel: String
 )
-
-private val StudioCategories = listOf(
-    "Todos",
-    "Piano",
-    "Keyboard",
-    "Organ",
-    "Vintage",
-    "Acoustic",
-    "Strings",
-    "Brass",
-    "Synth",
-    "Lead",
-    "Pad"
-)
-
-private fun inferCategory(name: String, explicit: String): String {
-    if (explicit.isNotBlank() && explicit != "Geral") return explicit
-    val lower = name.lowercase()
-    return when {
-        "piano" in lower || "grand" in lower || "cfx" in lower || "ep " in lower -> "Piano"
-        "rhodes" in lower || "wurli" in lower || "dx7" in lower || "key" in lower -> "Keyboard"
-        "organ" in lower || "hammond" in lower || "bars" in lower || "church" in lower || "shorgan" in lower -> "Organ"
-        "vintage" in lower || "cassotto" in lower || "tango" in lower || "musette" in lower || "sanfona" in lower -> "Vintage"
-        "guitar" in lower || "violao" in lower || "acoustic" in lower || "pluck" in lower -> "Acoustic"
-        "string" in lower || "violin" in lower || "cello" in lower || "ensemble" in lower -> "Strings"
-        "brass" in lower || "trumpet" in lower || "sax" in lower || "horn" in lower -> "Brass"
-        "pad" in lower || "shine" in lower || "warm" in lower || "choir" in lower -> "Pad"
-        "lead" in lower || "solo" in lower -> "Lead"
-        "synth" in lower || "saw" in lower || "sub" in lower || "arp" in lower -> "Synth"
-        else -> "Todos"
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -126,47 +91,29 @@ fun TimbreSelectorModal(
     currentPresetName: String,
     currentSfLabel: String,
     options: List<TimbrePresetOption>,
+    onImportSf: (() -> Unit)? = null,
     onSelectPreset: (TimbrePresetOption) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedCategory by remember { mutableStateOf("Todos") }
     var searchQuery by remember { mutableStateOf("") }
     var pendingOption by remember(channelIndex, currentPresetIndex, currentPresetName, currentSfLabel, options) {
         mutableStateOf(
             options.find { it.presetIndex == currentPresetIndex }
+                ?: options.firstOrNull()
                 ?: TimbrePresetOption(
                     presetIndex = currentPresetIndex.coerceAtLeast(0),
-                    presetName = currentPresetName.ifBlank { "Timbre ${currentPresetIndex + 1}" },
+                    presetName = currentPresetName,
                     sfLabel = currentSfLabel
                 )
         )
     }
 
-    val effectiveOptions = remember(options, currentPresetIndex, currentPresetName, currentSfLabel) {
-        if (options.isNotEmpty()) options
-        else (0 until 16).map { idx ->
-            TimbrePresetOption(
-                presetIndex = idx,
-                presetName = if (idx == currentPresetIndex && currentPresetName.isNotBlank()) {
-                    currentPresetName
-                } else {
-                    "Timbre ${idx + 1}"
-                },
-                sfLabel = currentSfLabel
-            )
-        }
-    }
-
-    val filteredOptions = remember(effectiveOptions, selectedCategory, searchQuery) {
-        effectiveOptions.filter { item ->
-            val cat = inferCategory(item.presetName, item.category)
-            val matchesCategory = selectedCategory == "Todos" || cat.equals(selectedCategory, ignoreCase = true)
-            val q = searchQuery.trim().lowercase()
-            val matchesQuery = q.isEmpty() ||
+    val filteredOptions = remember(options, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        options.filter { item ->
+            q.isEmpty() ||
                 item.presetName.lowercase().contains(q) ||
-                item.sfLabel.lowercase().contains(q) ||
-                "${item.presetIndex + 1}".contains(q)
-            matchesCategory && matchesQuery
+                item.sfLabel.lowercase().contains(q)
         }
     }
 
@@ -177,7 +124,7 @@ fun TimbreSelectorModal(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.90f),
+                .fillMaxHeight(0.88f),
             shape = RoundedCornerShape(14.dp),
             color = FaderBgDark,
             tonalElevation = 8.dp
@@ -195,18 +142,35 @@ fun TimbreSelectorModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "C${channelIndex + 1} · TIMBRES",
-                        fontSize = 13.sp,
+                        text = "C${channelIndex + 1}",
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = FaderAmber
                     )
+
+                    if (onImportSf != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(FaderCyanBright)
+                                .clickable { onImportSf() }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "IMPORTAR",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = FaderInkDark
+                            )
+                        }
+                    }
 
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         singleLine = true,
                         placeholder = {
-                            Text("Buscar timbre ou SF2...", fontSize = 11.sp, color = FaderMuted)
+                            Text("Buscar...", fontSize = 11.sp, color = FaderMuted)
                         },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = FaderText,
@@ -243,80 +207,73 @@ fun TimbreSelectorModal(
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StudioCategories.forEach { category ->
-                            val isSelected = selectedCategory == category
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (isSelected) FaderAmber else FaderControlDark)
-                                    .border(
-                                        1.dp,
-                                        if (isSelected) FaderAmberSoft else FaderBorderIdle,
-                                        RoundedCornerShape(7.dp)
-                                    )
-                                    .clickable { selectedCategory = category }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = category,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) FaderInkDark else FaderText
-                                )
-                            }
-                        }
-                    }
-
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .verticalScroll(rememberScrollState())
                     ) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            maxItemsInEachRow = 4
-                        ) {
-                            filteredOptions.forEach { option ->
-                                val isChosen = option.presetIndex == pendingOption.presetIndex &&
-                                    option.presetName == pendingOption.presetName
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isChosen) FaderCardActiveBg else FaderControlDark)
-                                        .border(
-                                            width = if (isChosen) 1.5.dp else 1.dp,
-                                            color = if (isChosen) FaderCyanBright else FaderBorderIdle,
-                                            shape = RoundedCornerShape(8.dp)
+                        if (filteredOptions.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (onImportSf != null) {
+                                        "Nenhum arquivo carregado. Toque em IMPORTAR."
+                                    } else {
+                                        "Nenhum item disponível."
+                                    },
+                                    fontSize = 12.sp,
+                                    color = FaderMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                maxItemsInEachRow = 3
+                            ) {
+                                filteredOptions.forEach { option ->
+                                    val isChosen = option.presetIndex == pendingOption.presetIndex &&
+                                        option.presetName == pendingOption.presetName &&
+                                        option.sfLabel == pendingOption.sfLabel
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isChosen) FaderCardActiveBg else FaderControlDark)
+                                            .border(
+                                                width = if (isChosen) 1.5.dp else 1.dp,
+                                                color = if (isChosen) FaderCyanBright else FaderBorderIdle,
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable { pendingOption = option }
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = option.presetName.ifBlank { option.sfLabel },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isChosen) FaderCyanBright else FaderText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        .clickable { pendingOption = option }
-                                        .padding(7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = "${option.presetIndex + 1}: ${option.presetName}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isChosen) FaderCyanBright else FaderText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = option.sfLabel.ifBlank { "SoundFont" },
-                                        fontSize = 9.sp,
-                                        color = FaderGreen,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                        if (option.sfLabel.isNotBlank()) {
+                                            Text(
+                                                text = option.sfLabel,
+                                                fontSize = 9.sp,
+                                                color = FaderGreen,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -334,7 +291,7 @@ fun TimbreSelectorModal(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${pendingOption.presetIndex + 1}: ${pendingOption.presetName}",
+                                text = pendingOption.presetName.ifBlank { pendingOption.sfLabel },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = FaderText,
@@ -368,48 +325,6 @@ fun TimbreSelectorModal(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = FaderInkDark
                             )
-                        }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    for (rowStart in listOf(0, 8)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            for (offset in 0 until 8) {
-                                val padIndex = rowStart + offset
-                                val option = effectiveOptions.getOrNull(padIndex)
-                                val isActivePad = option != null &&
-                                    option.presetIndex == pendingOption.presetIndex &&
-                                    option.presetName == pendingOption.presetName
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(30.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isActivePad) FaderCyanBright else FaderControlDark)
-                                        .border(
-                                            1.dp,
-                                            if (isActivePad) FaderCyanBright else FaderBorderIdle,
-                                            RoundedCornerShape(6.dp)
-                                        )
-                                        .clickable(enabled = option != null) {
-                                            if (option != null) {
-                                                pendingOption = option
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "${padIndex + 1}",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isActivePad) FaderInkDark else FaderText
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -459,7 +374,7 @@ private fun MidiMiniPill(
 }
 
 @Composable
-private fun ReferenceStyleVerticalFader(
+private fun CleanVerticalFader(
     value01: Float,
     active: Boolean,
     onValueChange: (Float) -> Unit,
@@ -469,7 +384,7 @@ private fun ReferenceStyleVerticalFader(
     val clamped = value01.coerceIn(0f, 1f)
     var trackHeightPx by remember { mutableIntStateOf(1) }
     val density = LocalDensity.current
-    val faderHeightDp = 156.dp
+    val faderHeightDp = 168.dp
     val thumbHeightDp = 30.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
 
@@ -486,7 +401,7 @@ private fun ReferenceStyleVerticalFader(
     ) {
         Box(
             modifier = Modifier
-                .width(48.dp)
+                .width(50.dp)
                 .fillMaxHeight()
                 .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
                 .pointerInput(active) {
@@ -592,118 +507,58 @@ private fun ReferenceStyleVerticalFader(
 }
 
 @Composable
-private fun ReferenceChannelCard(
+private fun OnlyFaderChannelCard(
     layer: LayerUiState,
-    soloIndex: Int?,
     midiMap: Map<String, String>,
-    onToggleSolo: (Int) -> Unit,
     onToggleEnabled: (LayerUiState) -> Unit,
     onOpenTimbre: (Int) -> Unit,
     onStepPreset: (LayerUiState, Int) -> Unit,
-    onChangeOctave: (LayerUiState, Int) -> Unit,
-    onFullRange: (LayerUiState) -> Unit,
-    onOpenConfig: (Int) -> Unit,
     onChangeVolume: (LayerUiState, Float) -> Unit,
     onSaveVolume: () -> Unit,
     onLearnMidi: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val chNum = layer.index + 1
-    val isSolo = soloIndex == layer.index
-    val effectivelyActive = layer.enabled && (soloIndex == null || isSolo)
     val volPct = (layer.volume01.coerceIn(0f, 1f) * 100f).roundToInt()
     val dbLabel = volumeToDbLabel(layer.volume01)
-    val octText = if (layer.octaveOffset > 0) "+${layer.octaveOffset}" else "${layer.octaveOffset}"
-    val timbreTitle = layer.presetName.ifBlank {
-        layer.sfLabel.ifBlank { "Vazio" }
-    }
-    val hasTimbre = layer.presetName.isNotBlank() || layer.sfLabel.isNotBlank()
-    val rangeShort = if (layer.minKey <= 0 && layer.maxKey >= 127) {
-        "FULL"
-    } else {
-        "${midiKeyToName(layer.minKey)}..${midiKeyToName(layer.maxKey)}"
-    }
-
-    val onOffKey = "slot_${chNum}_enabled"
-    val presetKey = "slot_${chNum}_preset"
-    val soloKey = "slot_${chNum}_solo"
-    val octKey = "slot_${chNum}_octave"
-    val splitKey = "slot_${chNum}_split"
     val volKey = "slot_${chNum}_vol"
-
-    val onOffTag = midiMap[onOffKey]?.takeIf { it.isNotBlank() } ?: "CC:${19 + chNum}"
-    val pcTag = midiMap[presetKey]?.takeIf { it.isNotBlank() } ?: "PC:$chNum"
-    val soloTag = midiMap[soloKey]?.takeIf { it.isNotBlank() } ?: "CC:${29 + chNum}"
-    val octTag = midiMap[octKey]?.takeIf { it.isNotBlank() } ?: "CC:${39 + chNum}"
-    val splitTag = midiMap[splitKey]?.takeIf { it.isNotBlank() } ?: "CC:${49 + chNum}"
     val volTag = midiMap[volKey]?.takeIf { it.isNotBlank() } ?: "CC:${10 + chNum}"
 
     Column(
         modifier = modifier
-            .width(282.dp)
+            .width(168.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (effectivelyActive) FaderCardActiveBg else FaderCardDark)
+            .background(if (layer.enabled) FaderCardActiveBg else FaderCardDark)
             .border(
-                width = if (effectivelyActive) 2.dp else 1.5.dp,
-                color = if (effectivelyActive) FaderCyanBright else FaderBorderIdle,
+                width = if (layer.enabled) 2.dp else 1.5.dp,
+                color = if (layer.enabled) FaderCyanBright else FaderBorderIdle,
                 shape = RoundedCornerShape(14.dp)
             )
             .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "C$chNum",
-                fontSize = 17.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (effectivelyActive) FaderCyanBright else FaderText
+                color = if (layer.enabled) FaderCyanBright else FaderText
             )
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (hasTimbre) FaderControlDark else FaderRedDark.copy(alpha = 0.65f))
-                    .border(
-                        width = 1.dp,
-                        color = if (hasTimbre) FaderBorderIdle else FaderRed,
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    .clickable { onOpenTimbre(layer.index) }
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = timbreTitle,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = FaderText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "▾",
-                    fontSize = 11.sp,
-                    color = FaderMuted
-                )
-            }
 
             Box(
                 modifier = Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
                     .background(if (layer.enabled) FaderGreen else FaderRed.copy(alpha = 0.25f))
                     .border(
                         width = 1.dp,
                         color = if (layer.enabled) FaderGreen else FaderRed,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(7.dp)
                     )
                     .clickable { onToggleEnabled(layer) }
                     .padding(horizontal = 9.dp),
@@ -718,192 +573,17 @@ private fun ReferenceChannelCard(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                ReferenceStyleVerticalFader(
-                    value01 = layer.volume01,
-                    active = effectivelyActive,
-                    onValueChange = { newVol -> onChangeVolume(layer, newVol) },
-                    onValueChangeFinished = onSaveVolume
-                )
-                MidiMiniPill(
-                    text = "$volPct% · $dbLabel · $volTag",
-                    onClick = { onLearnMidi(volKey, "Volume C$chNum") }
-                )
-            }
+        CleanVerticalFader(
+            value01 = layer.volume01,
+            active = layer.enabled,
+            onValueChange = { newVol -> onChangeVolume(layer, newVol) },
+            onValueChangeFinished = onSaveVolume
+        )
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(FaderControlDark)
-                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(9.dp))
-                        .clickable { onOpenConfig(layer.index) }
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("✂", fontSize = 12.sp, color = FaderCyanBright)
-                        Column {
-                            Text(
-                                text = "Corte · $rangeShort",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FaderText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Toque p/ SPLIT",
-                                fontSize = 8.sp,
-                                color = FaderMuted
-                            )
-                        }
-                    }
-                    MidiMiniPill(
-                        text = splitTag,
-                        onClick = { onLearnMidi(splitKey, "Split/Faixa C$chNum") }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (isSolo) FaderAmber.copy(alpha = 0.22f) else FaderControlDark)
-                        .border(
-                            width = 1.dp,
-                            color = if (isSolo) FaderAmber else FaderBorderIdle,
-                            shape = RoundedCornerShape(9.dp)
-                        )
-                        .clickable { onToggleSolo(layer.index) }
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "🎧",
-                            fontSize = 12.sp,
-                            color = if (isSolo) FaderAmberSoft else FaderCyanBright
-                        )
-                        Text(
-                            text = if (isSolo) "Solo ON" else "Solo",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSolo) FaderAmberSoft else FaderText
-                        )
-                    }
-                    MidiMiniPill(
-                        text = soloTag,
-                        tint = if (isSolo) FaderAmberSoft else FaderCyanBright,
-                        onClick = { onLearnMidi(soloKey, "Solo C$chNum") }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(FaderControlDark)
-                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(9.dp))
-                        .padding(horizontal = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("∿", fontSize = 12.sp, color = FaderCyanBright)
-                        Text(
-                            text = "Oit $octText",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = FaderText
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(FaderCardDark)
-                                .border(1.dp, FaderBorderIdle, RoundedCornerShape(5.dp))
-                                .clickable { onChangeOctave(layer, (layer.octaveOffset - 1).coerceIn(-3, 3)) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("-", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = FaderText)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(FaderCardDark)
-                                .border(1.dp, FaderBorderIdle, RoundedCornerShape(5.dp))
-                                .clickable { onChangeOctave(layer, (layer.octaveOffset + 1).coerceIn(-3, 3)) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("+", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = FaderText)
-                        }
-                    }
-                    MidiMiniPill(
-                        text = octTag,
-                        onClick = { onLearnMidi(octKey, "Oitava C$chNum") }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(FaderControlDark)
-                        .border(1.dp, FaderBorderIdle, RoundedCornerShape(9.dp))
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(FaderCardDark)
-                            .border(1.dp, FaderBorderIdle, RoundedCornerShape(6.dp))
-                            .clickable { onFullRange(layer) }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    ) {
-                        Text("FULL", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = FaderText)
-                    }
-                    MidiMiniPill(
-                        text = onOffTag,
-                        onClick = { onLearnMidi(onOffKey, "Ligar/Desligar C$chNum") }
-                    )
-                    MidiMiniPill(
-                        text = pcTag,
-                        onClick = { onLearnMidi(presetKey, "Timbre/PC C$chNum") }
-                    )
-                }
-            }
-        }
+        MidiMiniPill(
+            text = "$volPct% · $dbLabel · $volTag",
+            onClick = { onLearnMidi(volKey, "Volume C$chNum") }
+        )
 
         Row(
             modifier = Modifier
@@ -916,7 +596,7 @@ private fun ReferenceChannelCard(
         ) {
             Box(
                 modifier = Modifier
-                    .width(42.dp)
+                    .width(34.dp)
                     .fillMaxHeight()
                     .clickable { onStepPreset(layer, -1) },
                 contentAlignment = Alignment.Center
@@ -926,7 +606,7 @@ private fun ReferenceChannelCard(
 
             Box(
                 modifier = Modifier
-                    .height(20.dp)
+                    .height(18.dp)
                     .width(1.dp)
                     .background(FaderBorderIdle)
             )
@@ -939,7 +619,7 @@ private fun ReferenceChannelCard(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Timbre",
+                    text = "Timbres",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = FaderText,
@@ -949,14 +629,14 @@ private fun ReferenceChannelCard(
 
             Box(
                 modifier = Modifier
-                    .height(20.dp)
+                    .height(18.dp)
                     .width(1.dp)
                     .background(FaderBorderIdle)
             )
 
             Box(
                 modifier = Modifier
-                    .width(42.dp)
+                    .width(34.dp)
                     .fillMaxHeight()
                     .clickable { onStepPreset(layer, 1) },
                 contentAlignment = Alignment.Center
@@ -992,10 +672,8 @@ fun FadersTab(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var soloIndex by remember { mutableIntStateOf(-1) }
     var focusedSlot by remember { mutableIntStateOf(0) }
     val savedVolumesBeforeSolo = remember { mutableStateMapOf<Int, Float>() }
-    val activeSolo: Int? = soloIndex.takeIf { it in layers.indices }
     val maxLayers = layers.size.coerceAtLeast(1)
     val shownCount = visibleFaders.coerceIn(1, maxLayers)
     val visibleList = remember(layers, shownCount) { layers.take(shownCount) }
@@ -1049,7 +727,7 @@ fun FadersTab(
                     .padding(horizontal = 9.dp, vertical = 5.dp)
             ) {
                 Text(
-                    text = "+ Timbre",
+                    text = "Timbres",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = FaderCyanBright
@@ -1092,14 +770,7 @@ fun FadersTab(
 
             Button(
                 onClick = {
-                    if (soloIndex != -1 && savedVolumesBeforeSolo.isNotEmpty()) {
-                        layers.forEach { l ->
-                            val prev = savedVolumesBeforeSolo[l.index]
-                            if (prev != null) onLayerChanged(l.copy(volume01 = prev))
-                        }
-                        savedVolumesBeforeSolo.clear()
-                    }
-                    soloIndex = -1
+                    savedVolumesBeforeSolo.clear()
                     onExecControl("panic")
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = FaderRed),
@@ -1154,7 +825,6 @@ fun FadersTab(
                                 shape = RoundedCornerShape(7.dp)
                             )
                             .clickable {
-                                soloIndex = -1
                                 savedVolumesBeforeSolo.clear()
                                 onApplyScene(sceneName)
                             }
@@ -1181,40 +851,9 @@ fun FadersTab(
             verticalAlignment = Alignment.Top
         ) {
             visibleList.forEach { layer ->
-                ReferenceChannelCard(
+                OnlyFaderChannelCard(
                     layer = layer,
-                    soloIndex = activeSolo,
                     midiMap = midiMap,
-                    onToggleSolo = { idx ->
-                        focusedSlot = idx
-                        if (soloIndex == idx) {
-                            layers.forEach { l ->
-                                val prev = savedVolumesBeforeSolo[l.index]
-                                if (prev != null) onLayerChanged(l.copy(volume01 = prev))
-                            }
-                            savedVolumesBeforeSolo.clear()
-                            soloIndex = -1
-                        } else {
-                            if (soloIndex == -1) {
-                                savedVolumesBeforeSolo.clear()
-                                layers.forEach { savedVolumesBeforeSolo[it.index] = it.volume01 }
-                            }
-                            soloIndex = idx
-                            layers.forEach { l ->
-                                val targetVol = if (l.index == idx) {
-                                    (savedVolumesBeforeSolo[l.index] ?: l.volume01).coerceAtLeast(0.85f)
-                                } else {
-                                    0f
-                                }
-                                onLayerChanged(
-                                    l.copy(
-                                        volume01 = targetVol,
-                                        enabled = if (l.index == idx) true else l.enabled
-                                    )
-                                )
-                            }
-                        }
-                    },
                     onToggleEnabled = { current ->
                         focusedSlot = current.index
                         onLayerChanged(current.copy(enabled = !current.enabled))
@@ -1234,20 +873,6 @@ fun FadersTab(
                             )
                         )
                         onSaveAll()
-                    },
-                    onChangeOctave = { current, nextOct ->
-                        focusedSlot = current.index
-                        onLayerChanged(current.copy(octaveOffset = nextOct))
-                        onSaveAll()
-                    },
-                    onFullRange = { current ->
-                        focusedSlot = current.index
-                        onLayerChanged(current.copy(minKey = 0, maxKey = 127))
-                        onSaveAll()
-                    },
-                    onOpenConfig = { idx ->
-                        focusedSlot = idx
-                        onOpenSlotConfig(idx)
                     },
                     onChangeVolume = { current, newVol ->
                         focusedSlot = current.index
