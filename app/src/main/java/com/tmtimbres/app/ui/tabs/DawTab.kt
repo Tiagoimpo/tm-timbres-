@@ -34,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
@@ -42,8 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tmtimbres.app.model.DawRecordedEvent
-import com.tmtimbres.app.model.DawSavedTake
 import com.tmtimbres.app.model.DawTrackState
 import com.tmtimbres.app.model.LayerUiState
 import java.util.Locale
@@ -73,7 +70,7 @@ private fun formatClockMs(ms: Long): String {
 @Composable
 fun DawTab(
     tracks: List<DawTrackState> = emptyList(),
-    savedTakes: List<DawSavedTake> = emptyList(),
+    savedTakes: List<Any> = emptyList(),
     projectTitle: String = "Musica_Louvor_01",
     onProjectTitleChange: (String) -> Unit = {},
     recording: Boolean = false,
@@ -88,7 +85,7 @@ fun DawTab(
     onToggleTrackSource: (Int) -> Unit = {},
     onToggleTrackArmed: (Int) -> Unit = {},
     onToggleTrackMuted: (Int) -> Unit = {},
-    onPlayTake: (DawSavedTake) -> Unit = {},
+    onPlayTake: (Any) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTrackId by remember { mutableStateOf(tracks.firstOrNull()?.id ?: 1) }
@@ -279,10 +276,10 @@ fun DawTab(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "${tr.events.size} ev",
+                                text = "PISTA ${tr.id}",
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = if (tr.events.isNotEmpty()) DawCyan else DawAmber
+                                color = DawCyan
                             )
                         }
 
@@ -345,10 +342,10 @@ fun DawTab(
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = if (tr.isMic) "MIC / VOZ" else "FADERS: $activeTimbreNames",
+                                text = "FONTE · $activeTimbreNames",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (tr.isMic) DawCyan else DawAmber,
+                                color = DawAmber,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -388,24 +385,6 @@ fun DawTab(
                                 end = Offset(size.width, size.height / 2f),
                                 strokeWidth = 1f
                             )
-
-                            val noteEvents: List<DawRecordedEvent> = tr.events.filter { it.isNoteOn }
-                            noteEvents.forEach { ev ->
-                                val x = ((ev.timeMs.toFloat() / totalWindowMs) * size.width)
-                                    .coerceIn(0f, size.width - 10f)
-                                val barH = (ev.velocity.coerceIn(0.2f, 1f) * (size.height - 24f))
-                                drawRect(
-                                    color = DawCyan.copy(alpha = 0.25f),
-                                    topLeft = Offset(x, (size.height - barH) / 2f),
-                                    size = Size(12f, barH)
-                                )
-                                drawLine(
-                                    color = DawCyan,
-                                    start = Offset(x + 6f, (size.height - barH) / 2f),
-                                    end = Offset(x + 6f, (size.height + barH) / 2f),
-                                    strokeWidth = 2.5f
-                                )
-                            }
 
                             val playheadX = ((positionMs.toFloat() / totalWindowMs) * size.width)
                                 .coerceIn(0f, size.width)
