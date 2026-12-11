@@ -92,28 +92,18 @@ fun TimbreSelectorModal(
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
-    // Agrupa por arquivo/pasta (.sfLabel) para diferenciar bancos com vários sons vs som único
     val groupedBySf = remember(options) {
-        options.groupBy { it.sfLabel.ifBlank { "Biblioteca" } }
+        options.groupBy { it.sfLabel.ifBlank { "Importados" } }
     }
 
-    val hasMultiplePresetsInCurrentSf = remember(groupedBySf, currentSfLabel, options) {
-        val countInCurrent = currentSfLabel.takeIf { it.isNotBlank() }?.let { groupedBySf[it]?.size } ?: 0
-        countInCurrent > 1 || (countInCurrent == 0 && options.size > 1)
-    }
-
-    // Começa na lista de arquivos/pastas quando houver grupos variados ou quando o usuário clicar em "< BIBLIOTECA"
-    var viewingLibraryRoot by remember(channelIndex, currentSfLabel, options) {
-        mutableStateOf(groupedBySf.size > 1 || !hasMultiplePresetsInCurrentSf)
+    // Abre sempre mostrando tudo o que já foi importado na visão geral
+    var viewingLibraryRoot by remember(channelIndex, options) {
+        mutableStateOf(true)
     }
 
     var activeGroupLabel by remember(channelIndex, currentSfLabel, options) {
         mutableStateOf(
-            if (hasMultiplePresetsInCurrentSf) {
-                currentSfLabel.ifBlank { groupedBySf.keys.firstOrNull().orEmpty() }
-            } else {
-                ""
-            }
+            currentSfLabel.ifBlank { groupedBySf.keys.firstOrNull().orEmpty() }
         )
     }
 
@@ -234,7 +224,7 @@ fun TimbreSelectorModal(
                         text = if (!viewingLibraryRoot && activeGroupLabel.isNotBlank()) {
                             "P${channelIndex + 1} · ${activeGroupLabel.substringAfterLast("/")}"
                         } else {
-                            "P${channelIndex + 1} · BIBLIOTECA"
+                            "P${channelIndex + 1} · IMPORTADOS (${libraryEntries.size})"
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -308,7 +298,7 @@ fun TimbreSelectorModal(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        text = "Nenhum arquivo SoundFont (.sf2) salvo na biblioteca ainda.",
+                                        text = "Nenhum arquivo SoundFont (.sf2) importado ainda.",
                                         fontSize = 12.sp,
                                         color = MontageMuted,
                                         textAlign = TextAlign.Center
@@ -979,7 +969,6 @@ private fun CompactVerticalPiano(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 10 teclas brancas (C a E da próxima oitava) para visual equilibrado na vertical
     val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16)
     val blackSpecs = listOf(
         0 to 1,
