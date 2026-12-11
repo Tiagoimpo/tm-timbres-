@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AiChatMessage
 import com.tmtimbres.app.model.AudioDeviceEntry
@@ -1149,7 +1150,7 @@ fun TmTimbresApp(
 
                 sfItems.forEachIndexed { idx, sf ->
                     val lbl = "${sf.category}/${sf.name}"
-                    val presetsForSf = sfPresetsByPath[sf.path].orEmpty()
+                    val presetsForSf = sfPresetsByPath[sf.path].orEmpty().toList()
                     if (presetsForSf.isNotEmpty()) {
                         presetsForSf.forEachIndexed { pIdx, pName ->
                             val k = "$lbl#$pIdx#$pName"
