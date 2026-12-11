@@ -9,6 +9,7 @@ import android.os.Looper
 import com.tmtimbres.app.model.DawTrackState
 import com.tmtimbres.app.model.GospelRhythm
 import com.tmtimbres.app.model.PadPresetItem
+import com.tmtimbres.app.model.RecordedEvent
 import com.tmtimbres.app.model.StemTrackUi
 import com.tmtimbres.app.ui.tabs.DrumEffectPadItem
 import java.io.File
@@ -64,12 +65,13 @@ class TmPlaybackController(
     }
 
     fun setSustainPedal(pressed: Boolean) {
-        if (sustainActive == pressed) return
         sustainActive = pressed
         if (!pressed) {
-            val toRelease = sustainedNotes.filter { it !in heldKeys }
+            val toRelease = (sustainedNotes + heldKeys).toList()
             sustainedNotes.clear()
+            heldKeys.clear()
             toRelease.forEach { n -> onNoteOff(n) }
+            onAllNotesOff()
         }
     }
 
@@ -87,9 +89,14 @@ class TmPlaybackController(
     }
 
     fun releaseActivePads() {
-        activePadNotes.toList().forEach { n -> noteOff(n) }
+        val notesToStop = activePadNotes.toList()
         activePadNotes.clear()
         activePadKey = null
+        notesToStop.forEach { n ->
+            heldKeys.remove(n)
+            sustainedNotes.remove(n)
+            onNoteOff(n)
+        }
         runCatching {
             effectPlayer?.stop()
             effectPlayer?.release()
@@ -266,7 +273,7 @@ class TmPlaybackController(
         dawHandler.postDelayed({ if (playingDaw) stopDaw() }, maxT + 250L)
     }
 
-    fun playTake(events: List<com.tmtimbres.app.model.RecordedEvent>) {
+    fun playTake(events: List<RecordedEvent>) {
         stopDaw()
         playingDaw = true
         var maxT = 0L
