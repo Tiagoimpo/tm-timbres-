@@ -5,7 +5,6 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import com.tmtimbres.app.model.DawTrackState
-import com.tmtimbres.app.model.StemTrackState
 import kotlin.math.roundToInt
 
 class TmPlaybackController(
@@ -30,7 +29,6 @@ class TmPlaybackController(
         val n = note.coerceIn(0, 127)
         val vel = velocity.coerceIn(0.05f, 1f)
 
-        // Evita sobrepor a mesma nota em cima dela mesma (principal causa de embaçar repetindo tecla)
         if (activeNotes.contains(n) || sustainedNotes.contains(n)) {
             onNoteOff(n)
             sustainedNotes.remove(n)
@@ -119,10 +117,10 @@ class TmPlaybackController(
         // Gancho reservado para parar reprodução de faixas/DAW quando necessário
     }
 
-    fun syncStems(stems: List<StemTrackState>, players: Map<Int, MediaPlayer>) {
-        stems.forEachIndexed { idx, stem ->
+    fun syncStems(tracks: List<DawTrackState>, players: Map<Int, MediaPlayer>) {
+        tracks.forEachIndexed { idx, track ->
             val mp = players[idx] ?: return@forEachIndexed
-            val vol = if (stem.muted) 0f else stem.volume.coerceIn(0f, 1f)
+            val vol = if (track.muted) 0f else track.volume.coerceIn(0f, 1f)
             runCatching { mp.setVolume(vol, vol) }
         }
     }
