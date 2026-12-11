@@ -564,6 +564,7 @@ private fun SlimMontageFader(
     value01: Float,
     active: Boolean,
     faderHeight: Dp,
+    onActivateChannel: () -> Unit,
     onDraggingChange: (Boolean) -> Unit,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
@@ -589,12 +590,22 @@ private fun SlimMontageFader(
     ) {
         Box(
             modifier = Modifier
-                .width(28.dp)
+                .width(30.dp)
                 .fillMaxHeight()
                 .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
-                .pointerInput(active) {
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { offset ->
+                            onActivateChannel()
+                            updateFromY(offset.y)
+                            onValueChangeFinished()
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { offset ->
+                            onActivateChannel()
                             onDraggingChange(true)
                             updateFromY(offset.y)
                         },
@@ -709,11 +720,12 @@ private fun MontageChannelStrip(
     midiMap: Map<String, String>,
     cardWidth: Dp,
     faderHeight: Dp,
+    canAddMoreFaders: Boolean,
+    onAddNextFader: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onOpenConfig: (Int) -> Unit,
     onOpenTimbre: (Int) -> Unit,
     onImportSlotSf: (Int) -> Unit,
-    onStepPreset: (Int, String) -> Unit,
     onChangeVolume: (Float) -> Unit,
     onSaveVolume: () -> Unit,
     onLearnMidi: (String, String) -> Unit,
@@ -729,9 +741,8 @@ private fun MontageChannelStrip(
         }
     }
 
-    var localPresetIdx by remember(layer.index, layer.presetIndex) { mutableIntStateOf(layer.presetIndex) }
-    var localPresetName by remember(layer.index, layer.presetName, layer.sfLabel) {
-        mutableStateOf(layer.presetName.ifBlank { layer.sfLabel.ifBlank { "Sem Timbre" } })
+    val localPresetName = remember(layer.index, layer.presetName, layer.sfLabel) {
+        layer.presetName.ifBlank { layer.sfLabel.ifBlank { "Sem Timbre" } }
     }
 
     val chNum = layer.index + 1
@@ -771,21 +782,23 @@ private fun MontageChannelStrip(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(MontageAmber.copy(alpha = 0.20f))
-                        .border(0.8.dp, MontageAmber, RoundedCornerShape(4.dp))
-                        .clickable { onImportSlotSf(layer.index) }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "IMP",
-                        fontSize = 7.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = MontageAmber
-                    )
+                if (canAddMoreFaders) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MontageCyan.copy(alpha = 0.22f))
+                            .border(0.8.dp, MontageCyan, RoundedCornerShape(4.dp))
+                            .clickable { onAddNextFader() }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "+F",
+                            fontSize = 7.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageCyan
+                        )
+                    }
                 }
 
                 Box(
@@ -832,6 +845,12 @@ private fun MontageChannelStrip(
             value01 = localVolume,
             active = localEnabled,
             faderHeight = faderHeight,
+            onActivateChannel = {
+                if (!localEnabled) {
+                    localEnabled = true
+                    onToggleEnabled(true)
+                }
+            },
             onDraggingChange = { isDragging = it },
             onValueChange = { newVol ->
                 val clampedVol = newVol.coerceIn(0f, 1f)
@@ -857,11 +876,13 @@ private fun MontageChannelStrip(
                         shape = RoundedCornerShape(7.dp)
                     )
                     .clickable {
-                        val next = !localEnabled
-                        localEnabled = next
-                        onToggleEnabled(next)
+                        if (!localEnabled) {
+                            localEnabled = true
+                            onToggleEnabled(true)
+                        }
+                        onOpenTimbre(layer.index)
                     }
-                    .padding(horizontal = 5.dp, vertical = 5.dp),
+                    .padding(horizontal = 5.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(
@@ -885,66 +906,6 @@ private fun MontageChannelStrip(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(MontageWell)
-                    .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp)),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(15.dp)
-                        .fillMaxHeight()
-                        .clickable {
-                            val nextIdx = (localPresetIdx - 1).coerceAtLeast(0)
-                            val nextName = "Timbre ${nextIdx + 1}"
-                            localPresetIdx = nextIdx
-                            localPresetName = nextName
-                            onStepPreset(nextIdx, nextName)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("<", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MontageText)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable { onOpenTimbre(layer.index) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "TIMBRES",
-                        fontSize = 7.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = MontageAmber,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .width(15.dp)
-                        .fillMaxHeight()
-                        .clickable {
-                            val nextIdx = (localPresetIdx + 1).coerceAtLeast(0)
-                            val nextName = "Timbre ${nextIdx + 1}"
-                            localPresetIdx = nextIdx
-                            localPresetName = nextName
-                            onStepPreset(nextIdx, nextName)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(">", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MontageText)
                 }
             }
 
@@ -1192,8 +1153,9 @@ fun FadersTab(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shownCount = 8
-    val visibleList = remember(layers) { layers.take(shownCount) }
+    val maxFaders = layers.size.coerceAtLeast(1)
+    val shownCount = visibleFaders.coerceIn(4, maxFaders)
+    val visibleList = remember(layers, shownCount) { layers.take(shownCount) }
     var pianoOctave by remember { mutableIntStateOf(3) }
 
     BoxWithConstraints(
@@ -1206,7 +1168,7 @@ fun FadersTab(
 
         if (isPortrait) {
             val topAreaHeight = maxHeight * 0.58f
-            val faderHeight = (topAreaHeight - 112.dp).coerceIn(72.dp, 175.dp)
+            val faderHeight = (topAreaHeight - 104.dp).coerceIn(72.dp, 175.dp)
             val cardWidth = ((maxWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
 
             Column(
@@ -1227,6 +1189,12 @@ fun FadersTab(
                             midiMap = midiMap,
                             cardWidth = cardWidth,
                             faderHeight = faderHeight,
+                            canAddMoreFaders = shownCount < maxFaders,
+                            onAddNextFader = {
+                                if (shownCount < maxFaders) {
+                                    onUpdateVisibleFaders(shownCount + 1)
+                                }
+                            },
                             onToggleEnabled = { nextEnabled ->
                                 onLayerChanged(layer.copy(enabled = nextEnabled))
                             },
@@ -1234,14 +1202,6 @@ fun FadersTab(
                             onOpenTimbre = onOpenSfSelector,
                             onImportSlotSf = { slot ->
                                 onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
-                            },
-                            onStepPreset = { nextIdx, nextName ->
-                                onLayerChanged(
-                                    layer.copy(
-                                        presetIndex = nextIdx,
-                                        presetName = nextName
-                                    )
-                                )
                             },
                             onChangeVolume = { newVol ->
                                 onLayerChanged(layer.copy(volume01 = newVol))
@@ -1369,9 +1329,10 @@ fun FadersTab(
             }
         } else {
             val spacingDp = 4.dp
-            val availableWidth = maxWidth - (spacingDp * (shownCount - 1))
-            val cardWidth = (availableWidth / shownCount.toFloat()).coerceIn(64.dp, 120.dp)
-            val faderHeight = (maxHeight - 112.dp).coerceIn(72.dp, 210.dp)
+            val cols = shownCount.coerceAtMost(4)
+            val availableWidth = maxWidth - (spacingDp * (cols - 1))
+            val cardWidth = (availableWidth / cols.toFloat()).coerceIn(68.dp, 130.dp)
+            val faderHeight = (maxHeight - 104.dp).coerceIn(72.dp, 210.dp)
 
             Row(
                 modifier = Modifier
@@ -1386,6 +1347,12 @@ fun FadersTab(
                         midiMap = midiMap,
                         cardWidth = cardWidth,
                         faderHeight = faderHeight,
+                        canAddMoreFaders = shownCount < maxFaders,
+                        onAddNextFader = {
+                            if (shownCount < maxFaders) {
+                                onUpdateVisibleFaders(shownCount + 1)
+                            }
+                        },
                         onToggleEnabled = { nextEnabled ->
                             onLayerChanged(layer.copy(enabled = nextEnabled))
                         },
@@ -1393,14 +1360,6 @@ fun FadersTab(
                         onOpenTimbre = onOpenSfSelector,
                         onImportSlotSf = { slot ->
                             onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
-                        },
-                        onStepPreset = { nextIdx, nextName ->
-                            onLayerChanged(
-                                layer.copy(
-                                    presetIndex = nextIdx,
-                                    presetName = nextName
-                                )
-                            )
                         },
                         onChangeVolume = { newVol ->
                             onLayerChanged(layer.copy(volume01 = newVol))
