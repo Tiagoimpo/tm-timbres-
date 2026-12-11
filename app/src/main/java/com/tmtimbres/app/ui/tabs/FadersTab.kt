@@ -873,8 +873,8 @@ private fun SlimMontageFader(
     val clamped = value01.coerceIn(0f, 1f)
     var trackHeightPx by remember { mutableIntStateOf(1) }
     val density = LocalDensity.current
-    val safeHeight = faderHeight.coerceIn(68.dp, 240.dp)
-    val thumbHeightDp = 20.dp
+    val safeHeight = faderHeight.coerceIn(48.dp, 220.dp)
+    val thumbHeightDp = 18.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
 
     fun updateFromY(y: Float) {
@@ -890,7 +890,7 @@ private fun SlimMontageFader(
     ) {
         Box(
             modifier = Modifier
-                .width(30.dp)
+                .width(28.dp)
                 .fillMaxHeight()
                 .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
                 .pointerInput(Unit) {
@@ -927,7 +927,7 @@ private fun SlimMontageFader(
         ) {
             Box(
                 modifier = Modifier
-                    .padding(vertical = 6.dp)
+                    .padding(vertical = 4.dp)
                     .width(4.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(2.dp))
@@ -937,7 +937,7 @@ private fun SlimMontageFader(
 
             Box(
                 modifier = Modifier
-                    .padding(vertical = 6.dp)
+                    .padding(vertical = 4.dp)
                     .width(4.dp)
                     .fillMaxHeight(clamped)
                     .clip(RoundedCornerShape(2.dp))
@@ -987,7 +987,7 @@ private fun SlimMontageFader(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(vertical = 5.dp),
+                .padding(vertical = 3.dp),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.Start
         ) {
@@ -1064,7 +1064,7 @@ private fun MontageChannelStrip(
                 color = if (isEnabled) MontageCyan else MontageBorder,
                 shape = RoundedCornerShape(10.dp)
             )
-            .padding(horizontal = 5.dp, vertical = 5.dp),
+            .padding(horizontal = 5.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1081,33 +1081,14 @@ private fun MontageChannelStrip(
                 color = if (isEnabled) MontageCyan else MontageText
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (canAddMoreFaders) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MontageCyan.copy(alpha = 0.22f))
-                            .border(0.8.dp, MontageCyan, RoundedCornerShape(4.dp))
-                            .clickable { onAddNextFader() }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "+F",
-                            fontSize = 7.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageCyan
-                        )
-                    }
-                }
-
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(MontageWell)
-                        .border(0.8.dp, MontageBorder, RoundedCornerShape(4.dp))
+                        .border(0.8.dp, MontageCyan.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
                         .clickable { onOpenConfig(layer.index) }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "CFG",
@@ -1124,7 +1105,7 @@ private fun MontageChannelStrip(
                         .background(if (isEnabled) MontageGreen else MontageRed.copy(alpha = 0.22f))
                         .border(0.8.dp, if (isEnabled) MontageGreen else MontageRed, RoundedCornerShape(4.dp))
                         .clickable { onToggleEnabled(!isEnabled) }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = if (isEnabled) "ON" else "OFF",
@@ -1157,7 +1138,7 @@ private fun MontageChannelStrip(
 
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -1176,7 +1157,7 @@ private fun MontageChannelStrip(
                         }
                         onOpenTimbre(layer.index)
                     }
-                    .padding(horizontal = 5.dp, vertical = 6.dp),
+                    .padding(horizontal = 5.dp, vertical = 5.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(
@@ -1215,7 +1196,7 @@ private fun MontageChannelStrip(
                             onTap = { onLearnMidi(volKey, "Volume P$chNum") }
                         )
                     }
-                    .padding(vertical = 3.dp),
+                    .padding(vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1236,7 +1217,25 @@ private fun MontageChannelStrip(
                         .border(1.dp, MontageCyan, RoundedCornerShape(6.dp))
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Mapear MIDI", fontSize = 11.sp, color = MontageCyan) },
+                        text = { Text("Configurações do Canal (CFG)", fontSize = 11.sp, color = MontageCyan) },
+                        onClick = {
+                            showHoldMenu = false
+                            onOpenConfig(layer.index)
+                        },
+                        colors = MenuDefaults.itemColors()
+                    )
+                    if (canAddMoreFaders) {
+                        DropdownMenuItem(
+                            text = { Text("Adicionar Próximo Fader (+F)", fontSize = 11.sp, color = MontageGreen) },
+                            onClick = {
+                                showHoldMenu = false
+                                onAddNextFader()
+                            },
+                            colors = MenuDefaults.itemColors()
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Mapear MIDI", fontSize = 11.sp, color = MontageAmber) },
                         onClick = {
                             onLearnMidi(volKey, "Volume P$chNum")
                             showHoldMenu = false
@@ -1244,15 +1243,7 @@ private fun MontageChannelStrip(
                         colors = MenuDefaults.itemColors()
                     )
                     DropdownMenuItem(
-                        text = { Text("Biblioteca de Timbres", fontSize = 11.sp, color = MontageAmber) },
-                        onClick = {
-                            showHoldMenu = false
-                            onOpenTimbre(layer.index)
-                        },
-                        colors = MenuDefaults.itemColors()
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Importar SF2", fontSize = 11.sp, color = MontageGreen) },
+                        text = { Text("Importar SF2", fontSize = 11.sp, color = MontageText) },
                         onClick = {
                             showHoldMenu = false
                             onImportSlotSf(layer.index)
@@ -1279,16 +1270,6 @@ private fun MontageChannelStrip(
                         },
                         colors = MenuDefaults.itemColors()
                     )
-                    DropdownMenuItem(
-                        text = { Text("Reset (Default)", fontSize = 11.sp, color = MontageAmber) },
-                        onClick = {
-                            localVolume = 0.75f
-                            onChangeVolume(0.75f)
-                            onSaveVolume()
-                            showHoldMenu = false
-                        },
-                        colors = MenuDefaults.itemColors()
-                    )
                 }
             }
         }
@@ -1296,14 +1277,14 @@ private fun MontageChannelStrip(
 }
 
 @Composable
-private fun CompactVerticalPiano(
+private fun FullWidthPianoStrip(
     baseMidi: Int,
     pressedNotes: List<Int>,
     onPressNote: (Int, Float) -> Unit,
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16)
+    val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24)
     val blackSpecs = listOf(
         0 to 1,
         1 to 3,
@@ -1311,28 +1292,31 @@ private fun CompactVerticalPiano(
         4 to 8,
         5 to 10,
         7 to 13,
-        8 to 15
+        8 to 15,
+        10 to 18,
+        11 to 20,
+        12 to 22
     )
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(Color(0xFF0A101A), Color(0xFF05080F))
                 )
             )
-            .border(1.dp, MontageBorder, RoundedCornerShape(10.dp))
-            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+            .padding(horizontal = 3.dp, vertical = 3.dp)
     ) {
         val whiteWidth = maxWidth / whiteOffsets.size
         val blackWidth = whiteWidth * 0.56f
-        val blackHeight = maxHeight * 0.56f
+        val blackHeight = maxHeight * 0.58f
 
         Row(
             modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(1.5.dp)
         ) {
             whiteOffsets.forEach { offset ->
                 val note = (baseMidi + offset).coerceIn(0, 127)
@@ -1341,7 +1325,7 @@ private fun CompactVerticalPiano(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp))
+                        .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
                         .background(
                             if (isPressed) {
                                 Brush.verticalGradient(listOf(MontageCyan, MontageCyanDim))
@@ -1352,7 +1336,7 @@ private fun CompactVerticalPiano(
                         .border(
                             width = 1.dp,
                             color = if (isPressed) MontageCyan else Color(0xFF94A3B8),
-                            shape = RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
+                            shape = RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
                         )
                         .pointerInput(note) {
                             detectTapGestures(
@@ -1366,13 +1350,13 @@ private fun CompactVerticalPiano(
                                 }
                             )
                         }
-                        .padding(bottom = 5.dp),
+                        .padding(bottom = 3.dp),
                     contentAlignment = Alignment.BottomCenter
                 ) {
                     if (offset % 12 == 0) {
                         Text(
                             text = "C${(note / 12) - 1}",
-                            fontSize = 8.sp,
+                            fontSize = 7.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
                             color = if (isPressed) MontageInk else Color(0xFF334155)
@@ -1391,7 +1375,7 @@ private fun CompactVerticalPiano(
                     .offset(x = leftOffset)
                     .width(blackWidth)
                     .height(blackHeight)
-                    .clip(RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
+                    .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
                     .background(
                         if (isPressed) {
                             Brush.verticalGradient(listOf(MontageAmber, Color(0xFFD97706)))
@@ -1402,7 +1386,7 @@ private fun CompactVerticalPiano(
                     .border(
                         width = 1.dp,
                         color = if (isPressed) MontageAmber else Color(0xFF020408),
-                        shape = RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                        shape = RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
                     )
                     .pointerInput(note) {
                         detectTapGestures(
@@ -1479,7 +1463,7 @@ fun FadersTab(
 
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -1487,7 +1471,7 @@ fun FadersTab(
                     .clip(RoundedCornerShape(8.dp))
                     .background(MontageCard)
                     .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1501,7 +1485,7 @@ fun FadersTab(
                             onRefreshAudio?.invoke()
                             showAudioModal = true
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = "🔊 $activeAudioLabel · ${String.format("%.0f", latencyMs)}ms",
@@ -1523,27 +1507,10 @@ fun FadersTab(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
-                            .background(MontageWell)
-                            .border(1.dp, MontageAmber, RoundedCornerShape(5.dp))
-                            .clickable { onStartMidiLearn("slot_1_vol", "Fader P1") }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "MIDI",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageAmber
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
                             .background(if (sustain) MontageGreen else MontageWell)
                             .border(1.dp, if (sustain) MontageGreen else MontageBorder, RoundedCornerShape(5.dp))
                             .clickable { onToggleSustain?.invoke() ?: onExecControl("sustain_toggle") }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "SUST",
@@ -1560,7 +1527,7 @@ fun FadersTab(
                             .background(if (muted) MontageRed else MontageWell)
                             .border(1.dp, if (muted) MontageRed else MontageAmber, RoundedCornerShape(5.dp))
                             .clickable { onToggleMute() }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "MUTE",
@@ -1570,35 +1537,18 @@ fun FadersTab(
                             color = if (muted) MontageText else MontageAmber
                         )
                     }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(MontageRed.copy(alpha = 0.22f))
-                            .border(1.dp, MontageRed, RoundedCornerShape(5.dp))
-                            .clickable { onExecControl("panic") }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "PANIC",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageRed
-                        )
-                    }
                 }
             }
 
             if (isPortrait) {
-                val topAreaHeight = screenHeight * 0.54f
-                val faderHeight = (topAreaHeight - 104.dp).coerceIn(72.dp, 175.dp)
+                val topAreaHeight = screenHeight * 0.56f
+                val faderHeight = (topAreaHeight - 96.dp).coerceIn(64.dp, 165.dp)
                 val cardWidth = ((screenWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.56f)
+                        .weight(0.62f)
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1635,12 +1585,12 @@ fun FadersTab(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.44f)
-                        .clip(RoundedCornerShape(10.dp))
+                        .weight(0.38f)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(MontageCard)
-                        .border(1.dp, MontageBorder, RoundedCornerShape(10.dp))
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                        .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+                        .padding(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1653,53 +1603,43 @@ fun FadersTab(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(RoundedCornerShape(4.dp))
                                     .background(MontageWell)
-                                    .border(1.dp, MontageBorder, RoundedCornerShape(5.dp))
+                                    .border(1.dp, MontageBorder, RoundedCornerShape(4.dp))
                                     .clickable { pianoOctave = (pianoOctave - 1).coerceIn(1, 6) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
-                                Text("OIT -", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                                Text("OIT -", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MontageText)
                             }
                             Text(
                                 text = "C$pianoOctave",
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
                                 color = MontageCyan
                             )
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(RoundedCornerShape(4.dp))
                                     .background(MontageWell)
-                                    .border(1.dp, MontageBorder, RoundedCornerShape(5.dp))
+                                    .border(1.dp, MontageBorder, RoundedCornerShape(4.dp))
                                     .clickable { pianoOctave = (pianoOctave + 1).coerceIn(1, 6) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
-                                Text("OIT +", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                                Text("OIT +", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MontageText)
                             }
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(MontageCyan.copy(alpha = 0.16f))
-                                .border(1.dp, MontageCyan, RoundedCornerShape(5.dp))
-                                .clickable {
-                                    onImportSfForSlot?.invoke(0) ?: onOpenSfSelector(0)
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "+ IMPORTAR SF2",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MontageCyan
-                            )
-                        }
+                        Text(
+                            text = "TECLADO",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageMuted
+                        )
                     }
 
-                    CompactVerticalPiano(
+                    FullWidthPianoStrip(
                         baseMidi = (pianoOctave + 1) * 12,
                         pressedNotes = pressedNotes,
                         onPressNote = onPressNote,
@@ -1710,19 +1650,21 @@ fun FadersTab(
                     )
                 }
             } else {
+                // Paisagem: ~70% faders (deslocados mais para cima) + ~30% piano de ponta a ponta embaixo
                 val spacingDp = 4.dp
                 val cols = shownCount.coerceAtMost(4)
                 val availableWidth = screenWidth - (spacingDp * (cols - 1))
                 val cardWidth = (availableWidth / cols.toFloat()).coerceIn(68.dp, 130.dp)
-                val faderHeight = (screenHeight - 134.dp).coerceIn(72.dp, 210.dp)
+                val faderSectionHeight = screenHeight * 0.64f
+                val faderHeight = (faderSectionHeight - 54.dp).coerceIn(52.dp, 155.dp)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .weight(0.68f)
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(spacingDp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
                     visibleList.forEach { layer ->
                         MontageChannelStrip(
@@ -1751,6 +1693,73 @@ fun FadersTab(
                             onLearnMidi = onStartMidiLearn
                         )
                     }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.32f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MontageCard)
+                        .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MontageWell)
+                                    .border(1.dp, MontageBorder, RoundedCornerShape(4.dp))
+                                    .clickable { pianoOctave = (pianoOctave - 1).coerceIn(1, 6) }
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                Text("OIT -", fontSize = 7.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                            }
+                            Text(
+                                text = "C$pianoOctave",
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageCyan
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MontageWell)
+                                    .border(1.dp, MontageBorder, RoundedCornerShape(4.dp))
+                                    .clickable { pianoOctave = (pianoOctave + 1).coerceIn(1, 6) }
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                Text("OIT +", fontSize = 7.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                            }
+                        }
+
+                        Text(
+                            text = "SEGURE FADER → MENU",
+                            fontSize = 7.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageMuted
+                        )
+                    }
+
+                    FullWidthPianoStrip(
+                        baseMidi = (pianoOctave + 1) * 12,
+                        pressedNotes = pressedNotes,
+                        onPressNote = onPressNote,
+                        onReleaseNote = onReleaseNote,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
                 }
             }
         }
