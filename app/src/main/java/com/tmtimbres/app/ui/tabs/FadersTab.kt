@@ -86,6 +86,8 @@ fun TimbreSelectorModal(
     currentPresetName: String,
     currentSfLabel: String,
     options: List<TimbrePresetOption>,
+    isImporting: Boolean = false,
+    startInsideGroup: Boolean = false,
     onImportSf: (() -> Unit)? = null,
     onSelectPreset: (TimbrePresetOption) -> Unit,
     onDismiss: () -> Unit
@@ -96,12 +98,11 @@ fun TimbreSelectorModal(
         options.groupBy { it.sfLabel.ifBlank { "Importados" } }
     }
 
-    // Abre sempre mostrando tudo o que já foi importado na visão geral
-    var viewingLibraryRoot by remember(channelIndex, options) {
-        mutableStateOf(true)
+    var viewingLibraryRoot by remember(channelIndex, startInsideGroup) {
+        mutableStateOf(!startInsideGroup)
     }
 
-    var activeGroupLabel by remember(channelIndex, currentSfLabel, options) {
+    var activeGroupLabel by remember(channelIndex, currentSfLabel, groupedBySf) {
         mutableStateOf(
             currentSfLabel.ifBlank { groupedBySf.keys.firstOrNull().orEmpty() }
         )
@@ -158,7 +159,7 @@ fun TimbreSelectorModal(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isImporting) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -187,7 +188,7 @@ fun TimbreSelectorModal(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(MontageCardActive)
                                 .border(1.dp, MontageAmber, RoundedCornerShape(6.dp))
-                                .clickable {
+                                .clickable(enabled = !isImporting) {
                                     viewingLibraryRoot = true
                                     searchQuery = ""
                                 }
@@ -208,7 +209,7 @@ fun TimbreSelectorModal(
                             .clip(RoundedCornerShape(6.dp))
                             .background(MontageWell)
                             .border(1.dp, MontageCyan.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
-                            .clickable(onClick = onDismiss)
+                            .clickable(enabled = !isImporting, onClick = onDismiss)
                             .padding(horizontal = 8.dp, vertical = 7.dp)
                     ) {
                         Text(
@@ -239,7 +240,7 @@ fun TimbreSelectorModal(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(MontageCyan)
-                            .clickable {
+                            .clickable(enabled = !isImporting) {
                                 onImportSf?.invoke()
                             }
                             .padding(horizontal = 8.dp, vertical = 7.dp)
@@ -255,6 +256,7 @@ fun TimbreSelectorModal(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
+                        enabled = !isImporting,
                         singleLine = true,
                         placeholder = { Text("Buscar...", fontSize = 10.sp, color = MontageMuted) },
                         colors = OutlinedTextFieldDefaults.colors(
@@ -281,162 +283,192 @@ fun TimbreSelectorModal(
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (viewingLibraryRoot) {
-                            if (rowsOfThreeLibrary.isEmpty()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = "Nenhum arquivo SoundFont (.sf2) importado ainda.",
-                                        fontSize = 12.sp,
-                                        color = MontageMuted,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Box(
+                    if (isImporting) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "IMPORTANDO E CARREGANDO TIMBRE...",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageAmber,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Aguarde concluir para escolher ou tocar.",
+                                fontSize = 10.sp,
+                                color = MontageMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (viewingLibraryRoot) {
+                                if (rowsOfThreeLibrary.isEmpty()) {
+                                    Column(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(MontageCyan)
-                                            .clickable { onImportSf?.invoke() }
-                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            .fillMaxWidth()
+                                            .padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
-                                            text = "IMPORTAR VÁRIOS .SF2",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = MontageInk
+                                            text = "Nenhum arquivo SoundFont (.sf2) importado ainda.",
+                                            fontSize = 12.sp,
+                                            color = MontageMuted,
+                                            textAlign = TextAlign.Center
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MontageCyan)
+                                                .clickable { onImportSf?.invoke() }
+                                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = "IMPORTAR VÁRIOS .SF2",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MontageInk
+                                            )
+                                        }
                                     }
-                                }
-                            } else {
-                                rowsOfThreeLibrary.forEach { rowItems ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        rowItems.forEach { (groupName, groupPresets, firstOption) ->
-                                            val isFolder = groupPresets.size > 1
-                                            val isSelectedGroup = pendingOption.sfLabel == groupName
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(if (isSelectedGroup) MontageCardActive else MontageWell)
-                                                    .border(
-                                                        width = if (isSelectedGroup) 1.5.dp else 1.dp,
-                                                        color = if (isSelectedGroup) MontageCyan else MontageBorder,
-                                                        shape = RoundedCornerShape(6.dp)
-                                                    )
-                                                    .clickable {
-                                                        if (isFolder) {
-                                                            activeGroupLabel = groupName
-                                                            viewingLibraryRoot = false
-                                                            searchQuery = ""
-                                                        } else {
-                                                            onSelectPreset(firstOption)
-                                                            onDismiss()
+                                } else {
+                                    rowsOfThreeLibrary.forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            rowItems.forEach { (groupName, groupPresets, firstOption) ->
+                                                val isFolder = groupPresets.size > 1
+                                                val isSelectedGroup = pendingOption.sfLabel == groupName
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(if (isSelectedGroup) MontageCardActive else MontageWell)
+                                                        .border(
+                                                            width = if (isSelectedGroup) 1.5.dp else 1.dp,
+                                                            color = if (isSelectedGroup) MontageCyan else MontageBorder,
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        )
+                                                        .clickable {
+                                                            if (isFolder) {
+                                                                activeGroupLabel = groupName
+                                                                viewingLibraryRoot = false
+                                                                searchQuery = ""
+                                                            } else {
+                                                                pendingOption = firstOption
+                                                                onSelectPreset(firstOption)
+                                                            }
                                                         }
-                                                    }
-                                                    .padding(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (isFolder) {
-                                                        "📁 ${groupName.substringAfterLast("/").substringBeforeLast(".")}"
-                                                    } else {
-                                                        "🎵 ${firstOption.presetName.ifBlank { groupName.substringAfterLast("/").substringBeforeLast(".") }}"
-                                                    },
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isSelectedGroup) MontageCyan else MontageText,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = if (isFolder) {
-                                                        "${groupPresets.size} sons · abrir"
-                                                    } else {
-                                                        "Som único · tocar"
-                                                    },
-                                                    fontSize = 9.sp,
-                                                    color = if (isFolder) MontageAmber else MontageGreen,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        repeat(3 - rowItems.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            if (rowsOfThreePresets.isEmpty()) {
-                                Text(
-                                    text = "Nenhum timbre encontrado neste banco.",
-                                    fontSize = 12.sp,
-                                    color = MontageMuted,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(20.dp),
-                                    textAlign = TextAlign.Center
-                                )
-                            } else {
-                                rowsOfThreePresets.forEach { rowItems ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        rowItems.forEach { option ->
-                                            val isChosen = option.presetIndex == pendingOption.presetIndex &&
-                                                option.presetName == pendingOption.presetName &&
-                                                option.sfLabel == pendingOption.sfLabel
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(if (isChosen) MontageCardActive else MontageWell)
-                                                    .border(
-                                                        width = if (isChosen) 1.5.dp else 1.dp,
-                                                        color = if (isChosen) MontageCyan else MontageBorder,
-                                                        shape = RoundedCornerShape(6.dp)
-                                                    )
-                                                    .clickable { pendingOption = option }
-                                                    .padding(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = option.presetName.ifBlank { option.sfLabel },
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isChosen) MontageCyan else MontageText,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (option.sfLabel.isNotBlank()) {
+                                                        .padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
                                                     Text(
-                                                        text = option.sfLabel,
+                                                        text = if (isFolder) {
+                                                            "📁 ${groupName.substringAfterLast("/").substringBeforeLast(".")}"
+                                                        } else {
+                                                            "🎵 ${firstOption.presetName.ifBlank { groupName.substringAfterLast("/").substringBeforeLast(".") }}"
+                                                        },
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isSelectedGroup) MontageCyan else MontageText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (isFolder) {
+                                                            "${groupPresets.size} sons · abrir"
+                                                        } else {
+                                                            "Som único · testar"
+                                                        },
                                                         fontSize = 9.sp,
-                                                        color = MontageGreen,
+                                                        color = if (isFolder) MontageAmber else MontageGreen,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
+                                            repeat(3 - rowItems.size) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
                                         }
-                                        repeat(3 - rowItems.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            } else {
+                                if (rowsOfThreePresets.isEmpty()) {
+                                    Text(
+                                        text = "Nenhum timbre encontrado neste banco.",
+                                        fontSize = 12.sp,
+                                        color = MontageMuted,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(20.dp),
+                                        textAlign = TextAlign.Center
+                                    )
+                                } else {
+                                    rowsOfThreePresets.forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            rowItems.forEach { option ->
+                                                val isChosen = option.presetIndex == pendingOption.presetIndex &&
+                                                    option.presetName == pendingOption.presetName &&
+                                                    option.sfLabel == pendingOption.sfLabel
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(if (isChosen) MontageCardActive else MontageWell)
+                                                        .border(
+                                                            width = if (isChosen) 1.5.dp else 1.dp,
+                                                            color = if (isChosen) MontageCyan else MontageBorder,
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        )
+                                                        .clickable {
+                                                            pendingOption = option
+                                                            onSelectPreset(option)
+                                                        }
+                                                        .padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = option.presetName.ifBlank { option.sfLabel },
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isChosen) MontageCyan else MontageText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (option.sfLabel.isNotBlank()) {
+                                                        Text(
+                                                            text = option.sfLabel,
+                                                            fontSize = 9.sp,
+                                                            color = MontageGreen,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            repeat(3 - rowItems.size) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
@@ -479,7 +511,7 @@ fun TimbreSelectorModal(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(MontageWell)
                                 .border(1.dp, MontageBorder, RoundedCornerShape(6.dp))
-                                .clickable {
+                                .clickable(enabled = !isImporting) {
                                     if (!viewingLibraryRoot && groupedBySf.size > 1) {
                                         viewingLibraryRoot = true
                                     } else {
@@ -500,14 +532,14 @@ fun TimbreSelectorModal(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(MontageCyan)
-                                .clickable {
+                                .clickable(enabled = !isImporting) {
                                     onSelectPreset(pendingOption)
                                     onDismiss()
                                 }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "CONFIRMAR",
+                                text = "CONCLUIR",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MontageInk
@@ -1150,7 +1182,6 @@ fun FadersTab(
                             faderHeight = faderHeight,
                             onToggleEnabled = { nextEnabled ->
                                 onLayerChanged(layer.copy(enabled = nextEnabled))
-                                onSaveAll()
                             },
                             onOpenConfig = onOpenSlotConfig,
                             onOpenTimbre = onOpenSfSelector,
@@ -1164,7 +1195,6 @@ fun FadersTab(
                                         presetName = nextName
                                     )
                                 )
-                                onSaveAll()
                             },
                             onChangeVolume = { newVol ->
                                 onLayerChanged(layer.copy(volume01 = newVol))
@@ -1311,7 +1341,6 @@ fun FadersTab(
                         faderHeight = faderHeight,
                         onToggleEnabled = { nextEnabled ->
                             onLayerChanged(layer.copy(enabled = nextEnabled))
-                            onSaveAll()
                         },
                         onOpenConfig = onOpenSlotConfig,
                         onOpenTimbre = onOpenSfSelector,
@@ -1325,7 +1354,6 @@ fun FadersTab(
                                     presetName = nextName
                                 )
                             )
-                            onSaveAll()
                         },
                         onChangeVolume = { newVol ->
                             onLayerChanged(layer.copy(volume01 = newVol))
