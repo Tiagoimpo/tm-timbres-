@@ -97,6 +97,11 @@ fun TmTimbresApp(
     onRegisterMidiHandler: (((String, Int) -> Unit)?) -> Unit,
     onRefreshMidi: () -> Unit,
     onPickSoundFontForLayer: (Int, Uri, (LayerSfLoadResult) -> Unit) -> Unit,
+    onImportSoundFontsBatch: (Int, List<Uri>, (LayerSfLoadResult) -> Unit) -> Unit = { _, _, _ -> },
+    onStartInfinitePad: (String, Float) -> Unit = { _, _ -> },
+    onSetInfinitePadNote: (String) -> Unit = {},
+    onSetInfinitePadVolume: (Float) -> Unit = {},
+    onStopInfinitePad: () -> Unit = {},
     onLayerChanged: (LayerUiState) -> Unit,
     onApplyFullLayers: (List<LayerUiState>) -> Unit,
     onSaveAllConfig: (List<LayerUiState>, Float, Int, Map<String, String>, Map<String, Map<String, String>>, String, Map<String, List<LayerUiState>>, String) -> Unit,
@@ -378,6 +383,7 @@ fun TmTimbresApp(
             "panic" -> if (ccVal >= 64) {
                 state.pressed.clear()
                 state.pendingRelease.clear()
+                onStopInfinitePad()
                 playback.releaseActivePads()
                 playback.stopDaw()
                 playback.stopRhythm()
@@ -430,6 +436,7 @@ fun TmTimbresApp(
                 code == "PANIC" -> {
                     state.pressed.clear()
                     state.pendingRelease.clear()
+                    onStopInfinitePad()
                     playback.panicNotes()
                 }
                 else -> {
@@ -453,8 +460,32 @@ fun TmTimbresApp(
             onRegisterMidiDetected(null)
             onRegisterMidiDisconnected(null)
             onRegisterMidiHandler(null)
+            onStopInfinitePad()
             playback.releaseAll(players)
             onAllNotesOff()
+        }
+    }
+
+    val batchSfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
+            onImportSoundFontsBatch(target, uris) { res ->
+                sfItems = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
+                if (res.ok && target in state.layers.indices && res.path.isNotBlank()) {
+                    if (res.presets.isNotEmpty()) state.presetsCache[target] = res.presets
+                    state.layers[target] = state.layers[target].copy(
+                        sfPath = res.path,
+                        sfLabel = res.label,
+                        presetIndex = 0,
+                        presetName = res.presets.firstOrNull() ?: res.label.substringAfterLast("/").substringBeforeLast("."),
+                        enabled = true
+                    ).also(onLayerChanged)
+                    saveAll()
+                }
+                state.dialog = "pick_sf"
+            }
+        } else {
+            state.dialog = "pick_sf"
         }
     }
 
@@ -663,6 +694,10 @@ fun TmTimbresApp(
                             }
                         },
                         onOpenSfSelector = ::openSfSelectorFor,
+                        onImportSf = { batchSfPicker.launch(arrayOf("*/*")) },
+                        onStartPad = { note, vol -> onStartInfinitePad(note, vol) },
+                        onChangePadNote = { note -> onSetInfinitePadNote(note) },
+                        onStopPad = { onStopInfinitePad() },
                         onPressNote = ::noteDown,
                         onReleaseNote = ::noteUp,
                         modifier = Modifier.weight(1f)
@@ -931,7 +966,7 @@ fun TmTimbresApp(
                 onSelectSfGroup = { grp: String? -> state.selectedSfGroup = grp },
                 insideSfPresets = state.insideSfPresets,
                 onSetInsideSfPresets = { inside: Boolean -> state.insideSfPresets = inside },
-                onLaunchSfPicker = { sfPicker.launch(arrayOf("*/*")) },
+                onLaunchSfPicker = { batchSfPicker.launch(arrayOf("*/*")) },
                 onLoadLayerSfPath = onLoadLayerSfPath,
                 onLayerChanged = { updated ->
                     if (updated.index in state.layers.indices) {
@@ -988,7 +1023,7 @@ fun TmTimbresApp(
                 onApplyScene = ::applyScene,
                 onPickSfForLayer = { target: Int ->
                     state.slotIdx = target
-                    sfPicker.launch(arrayOf("*/*"))
+                    batchSfPicker.launch(arrayOf("*/*"))
                 },
                 onSelectSfItemForLayer = { idx: Int, item: SavedSfItem ->
                     val lbl = "${item.category}/${item.name}"
