@@ -332,12 +332,20 @@ fun TmTimbresApp(
         state.dialog = "pick_sf"
     }
 
+    fun setLayerVolumeRealtime(slotIndex: Int, vol01: Float) {
+        if (slotIndex !in state.layers.indices) return
+        val clamped = vol01.coerceIn(0f, 1f)
+        val current = state.layers[slotIndex]
+        val updated = current.copy(volume01 = clamped)
+        state.layers[slotIndex] = updated
+        onLayerChanged(updated)
+    }
+
     fun execControl(id: String, ccVal: Int = 127) {
         if (id.startsWith("slot_") && id.endsWith("_vol")) {
             val i = id.removePrefix("slot_").removeSuffix("_vol").toIntOrNull()?.minus(1)
             if (i != null && i in state.layers.indices) {
-                val v = ccVal.coerceIn(0, 127) / 127f
-                state.layers[i] = state.layers[i].copy(volume01 = v).also(onLayerChanged)
+                setLayerVolumeRealtime(i, ccVal.coerceIn(0, 127) / 127f)
             }
             return
         }
@@ -450,7 +458,17 @@ fun TmTimbresApp(
                     } else if (code == "CC:64" || code == sustainMapped) {
                         setSust(cc >= 64)
                     } else {
-                        state.midiMap.entries.firstOrNull { it.value == code }?.key?.let { execControl(it, cc) }
+                        val mappedKey = state.midiMap.entries.firstOrNull { it.value == code }?.key
+                        if (mappedKey != null) {
+                            execControl(mappedKey, cc)
+                        } else if (code.startsWith("CC:")) {
+                            val ccNum = code.removePrefix("CC:").toIntOrNull()
+                            if (ccNum != null && ccNum in 11..18) {
+                                setLayerVolumeRealtime(ccNum - 11, cc.coerceIn(0, 127) / 127f)
+                            } else if (ccNum != null && ccNum in 21..28) {
+                                setLayerVolumeRealtime(ccNum - 21, cc.coerceIn(0, 127) / 127f)
+                            }
+                        }
                     }
                 }
             }
@@ -910,6 +928,10 @@ fun TmTimbresApp(
                             state.dialog = "slot_config"
                         },
                         onOpenSfSelector = ::openSfSelectorFor,
+                        onImportSfForSlot = { target ->
+                            state.slotIdx = target.coerceIn(0, state.layers.lastIndex)
+                            batchSfPicker.launch(arrayOf("*/*"))
+                        },
                         onStartMidiLearn = { id, lbl ->
                             state.learnId = id
                             state.learnLabel = lbl
@@ -1119,6 +1141,10 @@ fun TmTimbresApp(
                 currentPresetName = currentLayer.presetName,
                 currentSfLabel = currentLayer.sfLabel,
                 options = timbreOptions,
+                onImportSf = {
+                    state.slotIdx = activeSlot
+                    batchSfPicker.launch(arrayOf("*/*"))
+                },
                 onSelectPreset = { chosen ->
                     val matchedSf = sfItems.firstOrNull {
                         "${it.category}/${it.name}" == chosen.sfLabel
