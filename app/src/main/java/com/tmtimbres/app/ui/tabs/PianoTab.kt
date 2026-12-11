@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.tmtimbres.app.model.GospelRhythm
 import com.tmtimbres.app.model.LayerUiState
 
 private val PianoBg = Color(0xFF04070C)
@@ -48,6 +49,8 @@ private val PianoAmber = Color(0xFFFFB300)
 private val PianoRed = Color(0xFFFF1744)
 private val PianoText = Color(0xFFE2E8F0)
 private val PianoMuted = Color(0xFF64748B)
+
+private val PadNotes = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 private fun noteLabel(midi: Int): String {
     val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -61,16 +64,20 @@ fun PianoTab(
     visibleFaders: Int = 4,
     octave: Int = 3,
     sustain: Boolean = false,
-    rhythm: String = "Adoração 4/4",
+    rhythm: GospelRhythm = GospelRhythm.ADORACAO_4_4,
     rhythmOn: Boolean = false,
     bpm: Int = 72,
     pressedNotes: List<Int> = emptyList(),
-    onSelectRhythm: (String, Int) -> Unit = { _, _ -> },
+    onSelectRhythm: (GospelRhythm) -> Unit = {},
+    onBpmChange: (Int) -> Unit = {},
     onToggleRhythm: () -> Unit = {},
     onExecControl: (String) -> Unit = {},
-    onToggleLayerEnabled: (Int, Boolean) -> Unit = { _, _ -> },
+    onToggleLayerEnabled: (Int) -> Unit = {},
     onOpenSfSelector: (Int) -> Unit = {},
     onImportSf: (() -> Unit)? = null,
+    onStartPad: ((String, Float) -> Unit)? = null,
+    onChangePadNote: ((String) -> Unit)? = null,
+    onStopPad: (() -> Unit)? = null,
     onPressNote: (Int, Float) -> Unit = { _, _ -> },
     onReleaseNote: (Int) -> Unit = {},
     modifier: Modifier = Modifier
@@ -84,6 +91,10 @@ fun PianoTab(
 
     var activeSlotIndex by remember { mutableStateOf(0) }
     var showExtrasMenu by remember { mutableStateOf(false) }
+    var padActive by remember { mutableStateOf(false) }
+    var padNote by remember { mutableStateOf("C") }
+    var padVolume by remember { mutableStateOf(0.75f) }
+
     val activeLayersCount = visibleLayers.count { it.enabled }
     val localPressedNotes = remember { mutableStateListOf<Int>() }
     val allPressed = if (pressedNotes.isNotEmpty()) pressedNotes else localPressedNotes
@@ -95,7 +106,6 @@ fun PianoTab(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Barra superior limpa: oitava, sustain, panic e menu discreto para funções extras
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -112,7 +122,7 @@ fun PianoTab(
                     .background(PianoWell)
                     .border(1.dp, PianoBorder, RoundedCornerShape(6.dp))
                     .clickable { onExecControl("octave_down") }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
             ) {
                 Text("-Oit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PianoText)
             }
@@ -122,8 +132,7 @@ fun PianoTab(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
-                color = PianoAmber,
-                modifier = Modifier.padding(horizontal = 2.dp)
+                color = PianoAmber
             )
 
             Box(
@@ -132,7 +141,7 @@ fun PianoTab(
                     .background(PianoWell)
                     .border(1.dp, PianoBorder, RoundedCornerShape(6.dp))
                     .clickable { onExecControl("octave_up") }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
             ) {
                 Text("+Oit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PianoText)
             }
@@ -141,25 +150,67 @@ fun PianoTab(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (sustain) PianoAmber else PianoWell)
-                    .border(
-                        1.dp,
-                        if (sustain) PianoAmber else PianoBorder,
-                        RoundedCornerShape(6.dp)
-                    )
+                    .border(1.dp, if (sustain) PianoAmber else PianoBorder, RoundedCornerShape(6.dp))
                     .clickable { onExecControl("sustain") }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = if (sustain) "SUSTAIN ON" else "SUSTAIN OFF",
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = if (sustain) Color.Black else PianoText
                 )
             }
 
+            // Botão Pad Infinito e seletor rápido de tom
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (padActive) PianoCyan else PianoWell)
+                    .border(1.dp, PianoCyan, RoundedCornerShape(6.dp))
+                    .clickable {
+                        val next = !padActive
+                        padActive = next
+                        if (next) {
+                            onStartPad?.invoke(padNote, padVolume)
+                        } else {
+                            onStopPad?.invoke()
+                        }
+                    }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = if (padActive) "PAD: $padNote" else "PAD INF.",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (padActive) Color.Black else PianoCyan
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(PianoWell)
+                    .border(1.dp, PianoBorder, RoundedCornerShape(6.dp))
+                    .clickable {
+                        val nextNote = PadNotes[(PadNotes.indexOf(padNote) + 1) % PadNotes.size]
+                        padNote = nextNote
+                        if (padActive) {
+                            onChangePadNote?.invoke(nextNote)
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "Tom: $padNote",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PianoAmber
+                )
+            }
+
             Spacer(modifier = Modifier.weight(1f))
 
-            // Funções secundárias continuam funcionando aqui dentro sem poluir o meio da tela
             Box {
                 Box(
                     modifier = Modifier
@@ -170,7 +221,7 @@ fun PianoTab(
                         .padding(horizontal = 9.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = if (rhythmOn) "Mais · $rhythm ($bpm)" else "Mais",
+                        text = if (rhythmOn) "Mais · $bpm" else "Mais",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (rhythmOn) PianoAmber else PianoMuted
@@ -205,7 +256,7 @@ fun PianoTab(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = if (rhythmOn) "Parar Ritmo ($rhythm)" else "Iniciar Ritmo ($rhythm · ${bpm} BPM)",
+                                text = if (rhythmOn) "Parar Ritmo ($bpm BPM)" else "Iniciar Ritmo ($bpm BPM)",
                                 fontSize = 12.sp,
                                 color = PianoAmber
                             )
@@ -216,22 +267,23 @@ fun PianoTab(
                         },
                         colors = MenuDefaults.itemColors()
                     )
-                    DropdownMenuItem(
-                        text = { Text("Ritmo: Adoração 4/4 (72 BPM)", fontSize = 11.sp, color = PianoMuted) },
-                        onClick = {
-                            showExtrasMenu = false
-                            onSelectRhythm("Adoração 4/4", 72)
-                        },
-                        colors = MenuDefaults.itemColors()
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Ritmo: Pentecostal 6/8 (110 BPM)", fontSize = 11.sp, color = PianoMuted) },
-                        onClick = {
-                            showExtrasMenu = false
-                            onSelectRhythm("Pentecostal 6/8", 110)
-                        },
-                        colors = MenuDefaults.itemColors()
-                    )
+                    GospelRhythm.entries.forEach { item ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "${item.label} (${item.defaultBpm} BPM)",
+                                    fontSize = 11.sp,
+                                    color = if (item == rhythm) PianoCyan else PianoMuted
+                                )
+                            },
+                            onClick = {
+                                showExtrasMenu = false
+                                onSelectRhythm(item)
+                                onBpmChange(item.defaultBpm)
+                            },
+                            colors = MenuDefaults.itemColors()
+                        )
+                    }
                 }
             }
 
@@ -239,8 +291,12 @@ fun PianoTab(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(PianoRed)
-                    .clickable { onExecControl("panic") }
-                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                    .clickable {
+                        padActive = false
+                        onStopPad?.invoke()
+                        onExecControl("panic")
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = "PANIC",
@@ -251,7 +307,6 @@ fun PianoTab(
             }
         }
 
-        // Faixa de timbres: clicar no nome liga/desliga na hora; acesso direto a Timbres e Importar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -285,7 +340,7 @@ fun PianoTab(
                         )
                         .clickable {
                             activeSlotIndex = idx
-                            onToggleLayerEnabled(idx, !layer.enabled)
+                            onToggleLayerEnabled(idx)
                         }
                         .padding(horizontal = 8.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
@@ -335,7 +390,6 @@ fun PianoTab(
             }
         }
 
-        // Status discreto
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -361,7 +415,6 @@ fun PianoTab(
             )
         }
 
-        // Teclado
         val startMidi = (octave + 1) * 12
         val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23)
         val blackSpecs = listOf(
