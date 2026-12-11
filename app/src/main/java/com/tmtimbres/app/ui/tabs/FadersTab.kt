@@ -92,6 +92,7 @@ fun TimbreSelectorModal(
     isImporting: Boolean = false,
     startInsideGroup: Boolean = false,
     onImportSf: (() -> Unit)? = null,
+    onPickSfFolder: (() -> Unit)? = null,
     onSelectPreset: (TimbrePresetOption) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -237,6 +238,27 @@ fun TimbreSelectorModal(
                         modifier = Modifier.weight(1f, fill = false)
                     )
 
+                    if (onPickSfFolder != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MontageWell)
+                                .border(1.dp, MontageGreen, RoundedCornerShape(6.dp))
+                                .clickable(enabled = !isImporting) {
+                                    onPickSfFolder.invoke()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "PASTA SF2",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageGreen
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -332,19 +354,37 @@ fun TimbreSelectorModal(
                                             color = MontageMuted,
                                             textAlign = TextAlign.Center
                                         )
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(MontageCyan)
-                                                .clickable { onImportSf?.invoke() }
-                                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = "IMPORTAR VÁRIOS .SF2",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = MontageInk
-                                            )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (onPickSfFolder != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(MontageGreen)
+                                                        .clickable { onPickSfFolder.invoke() }
+                                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "ESCOLHER PASTA .SF2",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = MontageInk
+                                                    )
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(MontageCyan)
+                                                    .clickable { onImportSf?.invoke() }
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "IMPORTAR .SF2",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MontageInk
+                                                )
+                                            }
                                         }
                                     }
                                 } else {
