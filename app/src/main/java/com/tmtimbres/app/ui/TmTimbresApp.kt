@@ -11,12 +11,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,19 +24,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.audio.TmPlaybackController
-import com.tmtimbres.app.model.AiChatMessage
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.BackupBundle
 import com.tmtimbres.app.model.DawTrackState
@@ -46,20 +38,14 @@ import com.tmtimbres.app.model.LayerSfLoadResult
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.model.MidiDeviceEntry
 import com.tmtimbres.app.model.RecordedEvent
-import com.tmtimbres.app.model.SavedDawTake
 import com.tmtimbres.app.model.SavedSfItem
 import com.tmtimbres.app.network.AppUpdateInfo
-import com.tmtimbres.app.network.askGemini
 import com.tmtimbres.app.network.checkRemoteUpdate
 import com.tmtimbres.app.network.currentVersionCode
 import com.tmtimbres.app.ui.tabs.ConfigTab
-import com.tmtimbres.app.ui.tabs.DawTab
 import com.tmtimbres.app.ui.tabs.FadersTab
-import com.tmtimbres.app.ui.tabs.PadsTab
-import com.tmtimbres.app.ui.tabs.StudyAiTab
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
-import kotlinx.coroutines.launch
 import java.io.File
 
 private fun noteName(midi: Int): String {
@@ -126,7 +112,6 @@ fun TmTimbresApp(
     onExportWav: (String, List<DawTrackState>, (String?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
 ) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val localVersionCode = remember(ctx) { runCatching { currentVersionCode(ctx) }.getOrDefault(0) }
     var remoteUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var updateDismissed by rememberSaveable { mutableStateOf(false) }
@@ -157,6 +142,7 @@ fun TmTimbresApp(
             while (layers.size < 12) {
                 layers.add(LayerUiState(index = layers.size))
             }
+            tab = 0
             visibleFaders = 4
             bufferBursts = initialBufferBursts.coerceIn(1, 6)
             autoMidi = initialAutoConnectMidi
@@ -272,17 +258,13 @@ fun TmTimbresApp(
 
     fun setSust(down: Boolean) {
         state.sustain = down
-        onSustain(down)
         playback.setSustainPedal(down)
+        onSustain(down)
         if (!down) {
             val toRelease = state.pendingRelease.filter { !state.pressed.contains(it) }.toList()
             state.pendingRelease.removeAll(toRelease.toSet())
             toRelease.forEach { note ->
-                playback.noteOff(note)
                 onNoteOff(note)
-            }
-            if (state.pressed.isEmpty()) {
-                onAllNotesOff()
             }
         }
     }
@@ -310,7 +292,6 @@ fun TmTimbresApp(
         } else {
             state.pendingRelease.remove(note)
             playback.noteOff(note)
-            onNoteOff(note)
         }
         if (state.recording) {
             val t = (System.currentTimeMillis() - state.recStart).coerceAtLeast(0L)
@@ -475,9 +456,10 @@ fun TmTimbresApp(
                         state.pressed.remove(n)
                         if (state.sustain) {
                             if (!state.pendingRelease.contains(n)) state.pendingRelease.add(n)
+                            playback.noteOff(n)
                         } else {
                             state.pendingRelease.remove(n)
-                            onNoteOff(n)
+                            playback.noteOff(n)
                         }
                     }
                 }
@@ -569,49 +551,6 @@ fun TmTimbresApp(
         }
     }
 
-    val sfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
-            isImportingSf = true
-            startSelectorInsideGroup = false
-            state.dialog = "pick_sf"
-            onPickSoundFontForLayer(target, uri) { res ->
-                if (res.ok && target in state.layers.indices) {
-                    refreshSavedSfLibrary(target)
-                    state.presetsCache[target] = res.presets
-                    if (res.path.isNotBlank() && res.presets.isNotEmpty()) {
-                        sfPresetsByPath[res.path] = res.presets
-                    }
-                    val chosenPresetName = res.presets.firstOrNull()
-                        ?: res.label.substringAfterLast("/").substringBeforeLast(".").ifBlank { "Timbre 1" }
-                    updateLayerImmediate(target, persistNow = true) {
-                        it.copy(
-                            sfPath = res.path,
-                            sfLabel = res.label,
-                            presetIndex = 0,
-                            presetName = chosenPresetName,
-                            enabled = true
-                        )
-                    }
-                }
-                isImportingSf = false
-                if (res.ok && res.presets.size > 1) {
-                    state.selectedSfGroup = res.label
-                    state.insideSfPresets = true
-                    startSelectorInsideGroup = true
-                } else {
-                    state.insideSfPresets = false
-                    startSelectorInsideGroup = false
-                }
-                state.dialog = "pick_sf"
-            }
-        } else {
-            isImportingSf = false
-            startSelectorInsideGroup = false
-            state.dialog = "pick_sf"
-        }
-    }
-
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Color(0xFFFFB300),
@@ -627,8 +566,10 @@ fun TmTimbresApp(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             TmTopBar(
-                currentTab = state.tab,
-                onSelectTab = { i -> if (i == 7) openSettings(state.configSection) else state.tab = i },
+                currentTab = if (state.tab == 7) 7 else 0,
+                onSelectTab = { i ->
+                    if (i == 7) openSettings(state.configSection) else state.tab = 0
+                },
                 onSave = {
                     saveAll()
                     Toast.makeText(ctx, "Salvo!", Toast.LENGTH_SHORT).show()
@@ -717,13 +658,11 @@ fun TmTimbresApp(
                         onSearchWeb = { query ->
                             state.webQuery = query
                             state.searchUrl = "https://www.google.com/search?q=${Uri.encode(query.ifBlank { "cifra teclado" })}"
-                            state.studyTab = 2
-                            state.tab = 2
+                            state.tab = 0
                         },
                         onSearchYouTube = { query ->
                             state.ytUrl = "https://m.youtube.com/results?search_query=${Uri.encode(query.ifBlank { "tutorial teclado" })}"
-                            state.studyTab = 0
-                            state.tab = 2
+                            state.tab = 0
                         },
                         latencyMs = state.latencyMs,
                         bufferBursts = state.bufferBursts,
@@ -763,198 +702,6 @@ fun TmTimbresApp(
                     )
                 }
 
-                3 -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .weight(1f)
-                            .background(Color(0xFF090C10)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "PIANO DESATIVADO TEMPORARIAMENTE",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color(0xFF64748B)
-                        )
-                    }
-                }
-
-                6 -> {
-                    val safePadIdx = state.padSlotIndex.coerceIn(0, state.layers.lastIndex)
-                    PadsTab(
-                        padLayer = state.layers[safePadIdx],
-                        padVolume01 = state.padVolume01,
-                        sustain = state.sustain,
-                        activePadKey = playback.activePadKey,
-                        onOpenPadSfSelector = { openSfSelectorFor(safePadIdx) },
-                        onToggleHold = { setSust(!state.sustain) },
-                        onStopPads = playback::releaseActivePads,
-                        onPadVolumeChange = { v ->
-                            state.padVolume01 = v
-                            updateLayerImmediate(safePadIdx) { it.copy(volume01 = v) }
-                        },
-                        onTriggerChromaticNote = { notes, lbl, vel ->
-                            playback.triggerChromaticNotes(notes, lbl, vel)
-                        },
-                        onReleaseChromaticNote = playback::releaseActivePads,
-                        onTriggerDrumEffect = { fx, vol ->
-                            playback.triggerDrumEffectPad(fx, vol, state.customEffectUris)
-                        },
-                        onRequestPickEffectAudio = { effectId, isNew, suggestedTitle ->
-                            pendingEffectTarget = Triple(effectId, isNew, suggestedTitle)
-                            effectAudioPicker.launch(arrayOf("audio/*"))
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                1 -> {
-                    DawTab(
-                        tracks = state.tracks,
-                        savedTakes = state.savedTakes,
-                        projectTitle = state.projectTitle,
-                        onProjectTitleChange = { state.projectTitle = it },
-                        recording = state.recording,
-                        playingDaw = playback.playingDaw,
-                        onToggleRecord = {
-                            if (!state.recording) {
-                                playback.stopDaw()
-                                state.recStart = System.currentTimeMillis()
-                                state.recording = true
-                                if (state.tracks.any { it.armed && it.sourceType == "VOZ / MIC" }) {
-                                    onStartMicCapture()
-                                }
-                            } else {
-                                state.recording = false
-                                val capturedPcm = onStopMicCapture()
-                                if (capturedPcm.isNotEmpty()) {
-                                    state.tracks.indices.filter { state.tracks[it].armed && state.tracks[it].sourceType == "VOZ / MIC" }.forEach { i ->
-                                        state.tracks[i] = state.tracks[i].copy(pcmBytes = capturedPcm)
-                                    }
-                                }
-                                onAllNotesOff()
-                            }
-                        },
-                        onTogglePlay = {
-                            if (playback.playingDaw) playback.stopDaw() else {
-                                state.recording = false
-                                playback.startDaw(state.tracks)
-                            }
-                        },
-                        onStopAll = {
-                            playback.stopDaw()
-                            if (state.recording) {
-                                state.recording = false
-                                val capturedPcm = onStopMicCapture()
-                                if (capturedPcm.isNotEmpty()) {
-                                    state.tracks.indices.filter { state.tracks[it].armed && state.tracks[it].sourceType == "VOZ / MIC" }.forEach { i ->
-                                        state.tracks[i] = state.tracks[i].copy(pcmBytes = capturedPcm)
-                                    }
-                                }
-                            }
-                        },
-                        onSaveExportWav = {
-                            val titleClean = state.projectTitle.trim().ifBlank { "Musica_${state.savedTakes.size + 1}" }
-                            onExportWav(titleClean, state.tracks.toList()) { exportedLocation ->
-                                val allEvents = state.tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.flatMap { it.events }
-                                state.savedTakes.add(0, SavedDawTake(titleClean, exportedLocation ?: "", allEvents))
-                                Toast.makeText(
-                                    ctx,
-                                    if (exportedLocation != null) "WAV salvo em: $exportedLocation" else "Gravação salva na sessão: $titleClean",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        },
-                        onToggleTrackSource = { idx ->
-                            val tr = state.tracks[idx]
-                            val nextType = if (tr.sourceType == "MIDI / TECLADO") "VOZ / MIC" else "MIDI / TECLADO"
-                            state.tracks[idx] = tr.copy(sourceType = nextType)
-                        },
-                        onToggleTrackArmed = { idx ->
-                            state.tracks[idx] = state.tracks[idx].copy(armed = !state.tracks[idx].armed)
-                        },
-                        onToggleTrackMuted = { idx ->
-                            state.tracks[idx] = state.tracks[idx].copy(muted = !state.tracks[idx].muted)
-                        },
-                        onPlayTake = { take ->
-                            val savedTake = take as? SavedDawTake
-                            if (savedTake != null) {
-                                playback.playTake(savedTake.events)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                2 -> {
-                    StudyAiTab(
-                        studyTab = state.studyTab,
-                        onSelectStudyTab = { state.studyTab = it },
-                        webZoom = state.webZoom,
-                        onWebZoomChange = { state.webZoom = it },
-                        desktopMode = state.desktopMode,
-                        onToggleDesktopMode = { state.desktopMode = !state.desktopMode },
-                        ytUrl = state.ytUrl,
-                        webUrl = state.webUrl,
-                        onWebUrlChange = { state.webUrl = it },
-                        searchUrl = state.searchUrl,
-                        apiKey = state.apiKey,
-                        onApiKeyChange = {
-                            state.apiKey = it
-                            onSaveGeminiApiKey(it)
-                        },
-                        onPasteClipboard = onPasteClipboard,
-                        aiMsgs = state.aiMsgs,
-                        aiLoading = state.aiLoading,
-                        aiInput = state.aiInput,
-                        onAiInputChange = { state.aiInput = it },
-                        onSendAiMessage = { q ->
-                            state.aiInput = ""
-                            state.aiMsgs.add(AiChatMessage("user", q))
-                            state.aiLoading = true
-                            scope.launch {
-                                state.aiMsgs.add(AiChatMessage("assistant", askGemini(state.apiKey, q, state.chords)))
-                                state.aiLoading = false
-                            }
-                        },
-                        playingStems = state.playingStems,
-                        onTogglePlayStems = {
-                            if (state.playingStems) {
-                                state.playingStems = false
-                                players.values.forEach {
-                                    runCatching {
-                                        it.pause()
-                                        it.seekTo(0)
-                                    }
-                                }
-                            } else {
-                                playback.syncStems(state.stems, players)
-                                state.playingStems = players.values.any { runCatching { it.start() }.isSuccess }
-                            }
-                        },
-                        stems = state.stems,
-                        onPickStemAudio = { idx ->
-                            pickStemIdx = idx
-                            stemPicker.launch(arrayOf("audio/*"))
-                        },
-                        onStemVolumeChange = { idx, v ->
-                            state.stems[idx] = state.stems[idx].copy(volume01 = v)
-                            playback.syncStems(state.stems, players)
-                        },
-                        onToggleStemMute = { idx ->
-                            state.stems[idx] = state.stems[idx].copy(muted = !state.stems[idx].muted)
-                            playback.syncStems(state.stems, players)
-                        },
-                        onToggleStemSolo = { idx ->
-                            state.stems[idx] = state.stems[idx].copy(solo = !state.stems[idx].solo)
-                            playback.syncStems(state.stems, players)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
                 else -> {
                     FadersTab(
                         layers = state.layers,
@@ -965,6 +712,8 @@ fun TmTimbresApp(
                         onApplyScene = ::applyScene,
                         masterVol = state.masterVol,
                         muted = state.muted,
+                        sustain = state.sustain,
+                        onToggleSustain = { setSust(!state.sustain) },
                         onMasterVolChange = { v ->
                             state.masterVol = v
                             state.muted = v <= 0.01f
@@ -1005,6 +754,20 @@ fun TmTimbresApp(
                         onSaveAll = ::saveAll,
                         onPressNote = ::noteDown,
                         onReleaseNote = ::noteUp,
+                        audioDevices = audioDevices,
+                        selectedAudioId = state.audioId,
+                        bufferBursts = state.bufferBursts,
+                        latencyMs = state.latencyMs,
+                        onRefreshAudio = {
+                            runCatching { onRefreshAudioDevices() }
+                            state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
+                        },
+                        onSelectAudioDevice = { devId, bursts ->
+                            state.audioId = devId
+                            state.bufferBursts = bursts.coerceIn(1, 6)
+                            onSelectAudioDevice(devId, state.bufferBursts, state.autoMidi, state.concurrent)
+                            state.latencyMs = runCatching { onGetLatencyMs() }.getOrDefault(0f)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
