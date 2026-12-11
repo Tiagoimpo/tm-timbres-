@@ -64,7 +64,7 @@ fun PianoTab(
     visibleFaders: Int = 4,
     octave: Int = 3,
     sustain: Boolean = false,
-    rhythm: GospelRhythm = GospelRhythm.ADORACAO_4_4,
+    rhythm: GospelRhythm = GospelRhythm.entries.first(),
     rhythmOn: Boolean = false,
     bpm: Int = 72,
     pressedNotes: List<Int> = emptyList(),
