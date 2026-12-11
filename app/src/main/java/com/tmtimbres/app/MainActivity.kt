@@ -269,13 +269,11 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        // Inicializa o áudio e carrega apenas os SoundFonts ativos fora da thread principal
         scope.launch(Dispatchers.IO) {
             runCatching { CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() } }
             runCatching { nativeStartAudio() }
             runCatching { nativeSetMasterGain(if (volInit <= 0.01f) 0f else volInit) }
 
-            // Carrega primeiro as camadas ativas; deixa as inativas só com config pronta
             layersInit.filter { it.enabled }.forEach { l ->
                 if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
                     runCatching { nativeLoadLayerSoundFont(l.index, l.sfPath) }
@@ -491,10 +489,12 @@ class MainActivity : ComponentActivity() {
                             if (out.exists() && out.length() > 0L) {
                                 val item = SavedSfItem(cat, name, out.absolutePath)
                                 importedItems.add(item)
-                                if (idx == uris.lastIndex && nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) {
+                                if (nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) {
                                     val presets = readPresets(layerIdx)
                                     cacheUpdates[out.absolutePath] = presets
-                                    lastLoaded = LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
+                                    if (idx == uris.lastIndex) {
+                                        lastLoaded = LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
+                                    }
                                 }
                             }
                         }
