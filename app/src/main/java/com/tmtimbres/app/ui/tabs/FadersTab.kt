@@ -98,6 +98,7 @@ fun TimbreSelectorModal(
     startInsideGroup: Boolean = false,
     onImportSf: (() -> Unit)? = null,
     onPickSfFolder: (() -> Unit)? = null,
+    onRescanSfFolder: (() -> Unit)? = null,
     onSelectPreset: (TimbrePresetOption) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -243,6 +244,27 @@ fun TimbreSelectorModal(
                         modifier = Modifier.weight(1f, fill = false)
                     )
 
+                    if (onRescanSfFolder != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MontageWell)
+                                .border(1.dp, MontageAmber, RoundedCornerShape(6.dp))
+                                .clickable(enabled = !isImporting) {
+                                    onRescanSfFolder.invoke()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "LER PASTA",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageAmber
+                            )
+                        }
+                    }
+
                     if (onPickSfFolder != null) {
                         Box(
                             modifier = Modifier
@@ -330,7 +352,7 @@ fun TimbreSelectorModal(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Aguarde concluir e salvar na biblioteca.",
+                                text = "Aguarde concluir e guardar na biblioteca.",
                                 fontSize = 10.sp,
                                 color = MontageMuted,
                                 textAlign = TextAlign.Center
@@ -354,7 +376,7 @@ fun TimbreSelectorModal(
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
-                                            text = "Nenhum arquivo SoundFont (.sf2) importado ainda.",
+                                            text = "Nenhum ficheiro SoundFont (.sf2) importado ainda.",
                                             fontSize = 12.sp,
                                             color = MontageMuted,
                                             textAlign = TextAlign.Center
