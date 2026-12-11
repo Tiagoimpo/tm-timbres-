@@ -261,11 +261,7 @@ fun TmTimbresApp(
         playback.setSustainPedal(down)
         onSustain(down)
         if (!down) {
-            val toRelease = state.pendingRelease.filter { !state.pressed.contains(it) }.toList()
-            state.pendingRelease.removeAll(toRelease.toSet())
-            toRelease.forEach { note ->
-                onNoteOff(note)
-            }
+            state.pendingRelease.clear()
         }
     }
 
@@ -924,13 +920,16 @@ fun TmTimbresApp(
             val currentLayer = state.layers[activeSlot]
             val cachedPresets = state.presetsCache[activeSlot].orEmpty()
 
-            val timbreOptions = remember(activeSlot, cachedPresets, sfItems, sfPresetsByPath.size, currentLayer.sfLabel, currentLayer.sfPath) {
+            val timbreOptions = remember(activeSlot, cachedPresets, sfItems, sfPresetsByPath.size, currentLayer.sfPath) {
                 val combined = mutableListOf<TimbrePresetOption>()
                 val seenKeys = mutableSetOf<String>()
 
                 sfItems.forEachIndexed { idx, sf ->
                     val lbl = "${sf.category}/${sf.name}"
-                    val presetsForSf = sfPresetsByPath[sf.path].orEmpty().toList()
+                    val presetsForSf = sfPresetsByPath[sf.path]
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: if (sf.path == currentLayer.sfPath && cachedPresets.isNotEmpty()) cachedPresets else emptyList()
+
                     if (presetsForSf.isNotEmpty()) {
                         presetsForSf.forEachIndexed { pIdx, pName ->
                             val k = "$lbl#$pIdx#$pName"
@@ -952,21 +951,6 @@ fun TmTimbresApp(
                                     presetIndex = idx,
                                     presetName = sf.name.substringBeforeLast("."),
                                     sfLabel = lbl
-                                )
-                            )
-                        }
-                    }
-                }
-
-                if (cachedPresets.isNotEmpty() && currentLayer.sfLabel.isNotBlank()) {
-                    cachedPresets.forEachIndexed { pIdx, pName ->
-                        val k = "${currentLayer.sfLabel}#$pIdx#$pName"
-                        if (seenKeys.add(k)) {
-                            combined.add(
-                                TimbrePresetOption(
-                                    presetIndex = pIdx,
-                                    presetName = pName,
-                                    sfLabel = currentLayer.sfLabel
                                 )
                             )
                         }
