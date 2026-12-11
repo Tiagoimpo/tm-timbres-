@@ -4,11 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -16,342 +16,255 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tmtimbres.app.model.DawTrackState
-import com.tmtimbres.app.model.SavedDawTake
-import kotlinx.coroutines.delay
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.sin
+import com.tmtimbres.app.model.LayerUiState
+import java.util.Locale
 
-private val DawBg = Color(0xFF090D14)
-private val DawPanel = Color(0xFF111824)
-private val DawTrackBg = Color(0xFF141D2B)
-private val DawLaneBg = Color(0xFF0A0F17)
-private val DawBorder = Color(0xFF233247)
+private val DawBg = Color(0xFF04070C)
+private val DawCard = Color(0xFF0E1420)
+private val DawCardActive = Color(0xFF0D1B2A)
+private val DawWell = Color(0xFF080D15)
+private val DawBorder = Color(0xFF1E2B3D)
+private val DawCyan = Color(0xFF00E5FF)
 private val DawAmber = Color(0xFFFFB300)
-private val DawAmberSoft = Color(0xFFFFD54F)
-private val DawCyan = Color(0xFF29B6F6)
-private val DawGreen = Color(0xFF22C55E)
-private val DawRed = Color(0xFFEF4444)
-private val DawText = Color(0xFFF8FAFC)
-private val DawMuted = Color(0xFF94A3B8)
-private val DawDarkInk = Color(0xFF090C10)
+private val DawGreen = Color(0xFF00E676)
+private val DawRed = Color(0xFFFF1744)
+private val DawText = Color(0xFFE2E8F0)
+private val DawMuted = Color(0xFF64748B)
 
-@Composable
-private fun TrackWaveformLane(
-    track: DawTrackState,
-    isRecording: Boolean,
-    isPlaying: Boolean,
-    liveElapsedMs: Long,
-    soloTrackIdx: Int?,
-    trackIndex: Int,
-    modifier: Modifier = Modifier
-) {
-    val isSoloedOut = soloTrackIdx != null && soloTrackIdx != trackIndex
-    val events = track.events
-    val maxEventTime = remember(events) {
-        events.maxOfOrNull { it.timeMs } ?: 0L
-    }
-    val timelineSpanMs = max(12000L, max(liveElapsedMs + 2000L, maxEventTime + 2000L))
-    val laneWidthDp = max(560, ((timelineSpanMs / 1000L) * 42).toInt().coerceAtMost(3600))
-    val waveColor = when {
-        track.muted || isSoloedOut -> DawMuted.copy(alpha = 0.35f)
-        track.sourceType == "VOZ / MIC" -> DawCyan
-        else -> DawAmber
-    }
+enum class DawSourceMode {
+    TIMBRE_SLOT,
+    MIC_VOICE
+}
 
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .horizontalScroll(rememberScrollState())
-    ) {
-        Box(
-            modifier = Modifier
-                .width(laneWidthDp.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(8.dp))
-                .background(DawLaneBg)
-                .border(1.dp, DawBorder, RoundedCornerShape(8.dp))
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val midY = h / 2f
+data class DawTrackFxState(
+    val reverbEnabled: Boolean = true,
+    val reverbMix: Float = 0.25f,
+    val compressorEnabled: Boolean = true,
+    val compressorAmount: Float = 0.45f
+)
 
-                val gridSteps = 12
-                for (i in 1 until gridSteps) {
-                    val x = (w / gridSteps) * i
-                    drawLine(
-                        color = DawBorder.copy(alpha = 0.32f),
-                        start = Offset(x, 0f),
-                        end = Offset(x, h),
-                        strokeWidth = 1f
-                    )
-                }
+data class DawClipUi(
+    val id: String,
+    val label: String,
+    val startMs: Long,
+    val durationMs: Long,
+    val peaks: List<Float> = listOf(0.3f, 0.8f, 0.5f, 0.9f, 0.4f, 0.7f, 0.2f, 0.6f)
+)
 
-                drawLine(
-                    color = DawBorder.copy(alpha = 0.55f),
-                    start = Offset(0f, midY),
-                    end = Offset(w, midY),
-                    strokeWidth = 1f
-                )
+data class DawChannelUi(
+    val id: Int,
+    val title: String,
+    val sourceMode: DawSourceMode = DawSourceMode.TIMBRE_SLOT,
+    val linkedSlotIndex: Int = 0, // 0..7 -> P1..P8
+    val armed: Boolean = false,
+    val solo: Boolean = false,
+    val muted: Boolean = false,
+    val eventCount: Int = 0,
+    val fx: DawTrackFxState = DawTrackFxState(),
+    val clips: List<DawClipUi> = emptyList()
+)
 
-                events.forEachIndexed { idx, ev ->
-                    val xStart = ((ev.timeMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w - 4f)
-                    val nextEv = events.getOrNull(idx + 1)
-                    val endMs = if (ev.isNoteOn) {
-                        nextEv?.timeMs?.coerceAtLeast(ev.timeMs + 240L) ?: (ev.timeMs + 420L)
-                    } else {
-                        ev.timeMs + 120L
-                    }
-                    val xEnd = ((endMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(xStart + 6f, w)
-                    val segWidth = max(6f, xEnd - xStart)
-                    val ampNorm = (ev.velocity.takeIf { it > 0f } ?: 0.65f).coerceIn(0.2f, 1f)
-                    val pitchFactor = ((ev.key - 36).coerceIn(0, 60) / 60f) * 0.35f + 0.65f
-                    val barHeight = (h * 0.72f) * ampNorm * pitchFactor
-
-                    drawRoundRect(
-                        color = waveColor.copy(alpha = 0.22f),
-                        topLeft = Offset(xStart, midY - barHeight / 2f),
-                        size = Size(segWidth, barHeight),
-                        cornerRadius = CornerRadius(4f, 4f)
-                    )
-
-                    val wavePath = Path()
-                    val samples = max(4, (segWidth / 5f).toInt())
-                    for (s in 0..samples) {
-                        val frac = s.toFloat() / samples.toFloat()
-                        val sx = xStart + frac * segWidth
-                        val env = sin(frac * Math.PI).toFloat().coerceIn(0.25f, 1f)
-                        val osc = sin((sx * 0.28f) + ev.key * 0.7f).toFloat()
-                        val sy = midY + osc * (barHeight * 0.42f) * env
-                        if (s == 0) wavePath.moveTo(sx, sy) else wavePath.lineTo(sx, sy)
-                    }
-                    drawPath(
-                        path = wavePath,
-                        color = waveColor,
-                        style = Stroke(width = 2f, cap = StrokeCap.Round)
-                    )
-                }
-
-                if (isRecording && track.armed && track.sourceType == "VOZ / MIC") {
-                    val activeX = ((liveElapsedMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w)
-                    val startX = max(0f, activeX - (w * 0.22f))
-                    if (activeX > startX) {
-                        val livePath = Path()
-                        val steps = 28
-                        for (i in 0..steps) {
-                            val f = i.toFloat() / steps.toFloat()
-                            val lx = startX + f * (activeX - startX)
-                            val env = sin(f * Math.PI).toFloat()
-                            val mod = abs(sin((liveElapsedMs * 0.014f) + i * 0.65f)).toFloat()
-                            val ly = midY + sin(i * 1.15f + liveElapsedMs * 0.02f).toFloat() * (h * 0.36f) * env * (0.35f + 0.65f * mod)
-                            if (i == 0) livePath.moveTo(lx, ly) else livePath.lineTo(lx, ly)
-                        }
-                        drawPath(
-                            path = livePath,
-                            color = DawCyan,
-                            style = Stroke(width = 2.2f, cap = StrokeCap.Round)
-                        )
-                    }
-                }
-
-                if (isRecording || isPlaying) {
-                    val cursorX = (((liveElapsedMs % timelineSpanMs).toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w)
-                    drawLine(
-                        color = if (isRecording) DawRed else DawGreen,
-                        start = Offset(cursorX, 0f),
-                        end = Offset(cursorX, h),
-                        strokeWidth = 2f
-                    )
-                }
-            }
-        }
-    }
+private fun formatClockMs(ms: Long): String {
+    val safeMs = ms.coerceAtLeast(0L)
+    val totalTenths = safeMs / 100L
+    val tenths = totalTenths % 10L
+    val totalSeconds = totalTenths / 10L
+    val seconds = totalSeconds % 60L
+    val minutes = totalSeconds / 60L
+    return String.format(Locale.US, "%02d:%02d.%d", minutes, seconds, tenths)
 }
 
 @Composable
 fun DawTab(
-    tracks: List<DawTrackState>,
-    savedTakes: List<SavedDawTake>,
-    projectTitle: String,
-    onProjectTitleChange: (String) -> Unit,
-    recording: Boolean,
-    playingDaw: Boolean,
-    onToggleRecord: () -> Unit,
-    onTogglePlay: () -> Unit,
-    onStopAll: () -> Unit,
-    onSaveExportWav: () -> Unit,
-    onToggleTrackSource: (Int) -> Unit,
-    onToggleTrackArmed: (Int) -> Unit,
-    onToggleTrackMuted: (Int) -> Unit,
-    onPlayTake: (SavedDawTake) -> Unit,
+    projectName: String,
+    onProjectNameChange: (String) -> Unit,
+    positionMs: Long,
+    isRecording: Boolean,
+    isPlaying: Boolean,
+    layers: List<LayerUiState>,
+    channels: List<DawChannelUi>,
+    onRecordToggle: () -> Unit,
+    onPlayToggle: () -> Unit,
+    onStop: () -> Unit,
+    onSeekMs: (Long) -> Unit,
+    onSaveProject: () -> Unit,
+    onExportWav: () -> Unit,
+    onToggleArm: (Int) -> Unit,
+    onToggleSolo: (Int) -> Unit,
+    onToggleMute: (Int) -> Unit,
+    onCycleSourceOrSlot: (Int) -> Unit,
+    onUpdateFx: (Int, DawTrackFxState) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var soloTrackIndex by remember { mutableIntStateOf(-1) }
-    var elapsedMs by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(recording, playingDaw) {
-        if (!recording && !playingDaw) {
-            elapsedMs = 0L
-            return@LaunchedEffect
-        }
-        val startAt = System.currentTimeMillis() - elapsedMs
-        while (recording || playingDaw) {
-            elapsedMs = (System.currentTimeMillis() - startAt).coerceAtLeast(0L)
-            delay(50L)
-        }
-    }
-
-    val activeSolo: Int? = soloTrackIndex.takeIf { it in tracks.indices }
-    val totalSeconds = (elapsedMs / 1000L) % 60L
-    val totalMinutes = (elapsedMs / 60000L)
-    val tenths = (elapsedMs / 100L) % 10L
-    val timeFormatted = String.format("%02d:%02d.%d", totalMinutes, totalSeconds, tenths)
+    var selectedChannelId by remember { mutableStateOf(channels.firstOrNull()?.id ?: 1) }
+    var fxEditingChannelId by remember { mutableStateOf<Int?>(null) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(DawBg)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Barra superior de transporte e projeto
+        // Barra superior de transporte, nome do projeto, salvar e exportar WAV
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(DawPanel)
+                .background(DawCard)
                 .border(1.dp, DawBorder, RoundedCornerShape(10.dp))
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            OutlinedTextField(
-                value = projectTitle,
-                onValueChange = onProjectTitleChange,
-                singleLine = true,
-                label = { Text("Projeto / WAV", fontSize = 10.sp) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = DawText,
-                    unfocusedTextColor = DawText,
-                    focusedBorderColor = DawAmber,
-                    unfocusedBorderColor = DawBorder,
-                    focusedLabelColor = DawAmberSoft,
-                    unfocusedLabelColor = DawMuted
-                ),
-                modifier = Modifier.width(170.dp)
-            )
+            Column(
+                modifier = Modifier
+                    .width(150.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DawWell)
+                    .border(1.dp, DawBorder, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "PROJETO / WAV",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DawMuted
+                )
+                Text(
+                    text = projectName,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DawText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(DawLaneBg)
-                    .border(1.dp, DawBorder, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DawWell)
+                    .border(1.dp, DawBorder, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = timeFormatted,
-                    fontSize = 13.sp,
+                    text = formatClockMs(positionMs),
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (recording) DawRed else if (playingDaw) DawGreen else DawCyan
+                    fontFamily = FontFamily.Monospace,
+                    color = if (isRecording) DawRed else DawCyan
                 )
             }
 
-            Button(
-                onClick = onToggleRecord,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (recording) DawAmber else DawRed
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.height(36.dp)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isRecording) Color(0xFF7F1D1D) else DawRed)
+                    .clickable(onClick = onRecordToggle)
+                    .padding(horizontal = 11.dp, vertical = 7.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (recording) DawDarkInk else DawText)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (recording) "GRAVANDO" else "REC",
+                    text = if (isRecording) "● GRAVANDO" else "● REC",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (recording) DawDarkInk else DawText
+                    color = Color.White
                 )
             }
 
-            Button(
-                onClick = onTogglePlay,
-                colors = ButtonDefaults.buttonColors(containerColor = DawGreen),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.height(36.dp)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isPlaying) DawAmber else DawGreen)
+                    .clickable(onClick = onPlayToggle)
+                    .padding(horizontal = 11.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = if (playingDaw) "PAUSAR" else "PLAY",
+                    text = if (isPlaying) "PAUSAR" else "PLAY",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = DawDarkInk
+                    color = Color.Black
                 )
             }
 
-            OutlinedButton(
-                onClick = {
-                    soloTrackIndex = -1
-                    elapsedMs = 0L
-                    onStopAll()
-                },
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.height(36.dp)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DawWell)
+                    .border(1.dp, DawBorder, RoundedCornerShape(6.dp))
+                    .clickable(onClick = onStop)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
-                Text("STOP", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DawText)
+                Text(
+                    text = "STOP",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DawText
+                )
             }
 
-            Button(
-                onClick = onSaveExportWav,
-                colors = ButtonDefaults.buttonColors(containerColor = DawAmber),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.height(36.dp)
+            Spacer(modifier = Modifier.weight(1f))
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DawWell)
+                    .border(1.dp, DawCyan.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                    .clickable(onClick = onSaveProject)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
-                Text("EXPORTAR WAV", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = DawDarkInk)
+                Text(
+                    text = "SALVAR PROJ",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DawCyan
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DawAmber)
+                    .clickable(onClick = onExportWav)
+                    .padding(horizontal = 11.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = "EXPORTAR WAV",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.Black
+                )
             }
         }
 
-        // Lista de pistas + takes salvos
+        // Lista de canais com controles de ligação ao Fader/Mic, FX e linha do tempo com ondas
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -359,27 +272,34 @@ fun DawTab(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            tracks.forEachIndexed { idx, track ->
-                val isSolo = activeSolo == idx
-                val isSilenced = track.muted || (activeSolo != null && !isSolo)
-                val isMic = track.sourceType == "VOZ / MIC"
-                val eventsCount = track.events.size
+            channels.forEach { ch ->
+                val isSelected = ch.id == selectedChannelId
+                val linkedLayer = layers.getOrNull(ch.linkedSlotIndex)
+                val sourceBadge = if (ch.sourceMode == DawSourceMode.MIC_VOICE) {
+                    "MIC / VOZ"
+                } else {
+                    val pName = linkedLayer?.presetName?.takeIf { it.isNotBlank() } ?: "Sem Timbre"
+                    "P${ch.linkedSlotIndex + 1}: $pName"
+                }
+                val fxCount = (if (ch.fx.reverbEnabled) 1 else 0) + (if (ch.fx.compressorEnabled) 1 else 0)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(84.dp)
+                        .height(104.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSilenced) DawTrackBg.copy(alpha = 0.65f) else DawTrackBg)
+                        .background(if (isSelected) DawCardActive else DawCard)
                         .border(
-                            width = if (track.armed) 1.5.dp else 1.dp,
-                            color = if (track.armed) DawAmber else DawBorder,
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) DawAmber else DawBorder,
                             shape = RoundedCornerShape(10.dp)
                         )
-                        .padding(6.dp),
+                        .clickable { selectedChannelId = ch.id }
+                        .padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Coluna esquerda do canal: nome, origem (Fader P1..P8 ou Voz/Mic), ARM/S/M e FX
                     Column(
                         modifier = Modifier
                             .width(235.dp)
@@ -392,164 +312,293 @@ fun DawTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = track.name.ifBlank { "Pista ${idx + 1}" },
+                                text = ch.title,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSilenced) DawMuted else DawText,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DawText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = if (isMic) "MIC" else "$eventsCount ev",
+                                text = "${ch.eventCount} ev",
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isMic) DawCyan else DawAmberSoft
+                                fontFamily = FontFamily.Monospace,
+                                color = if (ch.eventCount > 0) DawCyan else DawAmber
                             )
                         }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (track.armed) DawRed else DawLaneBg)
-                                    .border(1.dp, if (track.armed) DawRed else DawBorder, RoundedCornerShape(6.dp))
-                                    .clickable { onToggleTrackArmed(idx) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (ch.armed) DawRed else DawWell)
+                                    .border(1.dp, if (ch.armed) DawRed else DawBorder, RoundedCornerShape(5.dp))
+                                    .clickable { onToggleArm(ch.id) }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = "ARM",
-                                    fontSize = 10.sp,
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = DawText
+                                    color = if (ch.armed) Color.White else DawMuted
                                 )
                             }
 
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isSolo) DawAmber else DawLaneBg)
-                                    .border(1.dp, if (isSolo) DawAmberSoft else DawBorder, RoundedCornerShape(6.dp))
-                                    .clickable { soloTrackIndex = if (soloTrackIndex == idx) -1 else idx }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (ch.solo) DawAmber else DawWell)
+                                    .border(1.dp, if (ch.solo) DawAmber else DawBorder, RoundedCornerShape(5.dp))
+                                    .clickable { onToggleSolo(ch.id) }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = "S",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isSolo) DawDarkInk else DawText
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (ch.solo) Color.Black else DawText
                                 )
                             }
 
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (track.muted) DawAmber.copy(alpha = 0.25f) else DawLaneBg)
-                                    .border(1.dp, if (track.muted) DawAmber else DawBorder, RoundedCornerShape(6.dp))
-                                    .clickable { onToggleTrackMuted(idx) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (ch.muted) DawRed.copy(alpha = 0.25f) else DawWell)
+                                    .border(1.dp, if (ch.muted) DawRed else DawBorder, RoundedCornerShape(5.dp))
+                                    .clickable { onToggleMute(ch.id) }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = "M",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (track.muted) DawAmberSoft else DawText
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (ch.muted) DawRed else DawText
                                 )
                             }
 
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(DawLaneBg)
-                                    .border(1.dp, DawBorder, RoundedCornerShape(6.dp))
-                                    .clickable { onToggleTrackSource(idx) }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                contentAlignment = Alignment.Center
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (fxCount > 0) Color(0xFF0D2838) else DawWell)
+                                    .border(
+                                        1.dp,
+                                        if (fxCount > 0) DawCyan else DawBorder,
+                                        RoundedCornerShape(5.dp)
+                                    )
+                                    .clickable { fxEditingChannelId = ch.id }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = if (isMic) "MIC" else "MIDI",
-                                    fontSize = 10.sp,
+                                    text = "FX ($fxCount)",
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isMic) DawCyan else DawAmberSoft,
-                                    maxLines = 1
+                                    color = if (fxCount > 0) DawCyan else DawText
                                 )
                             }
                         }
-                    }
 
-                    TrackWaveformLane(
-                        track = track,
-                        isRecording = recording,
-                        isPlaying = playingDaw,
-                        liveElapsedMs = elapsedMs,
-                        soloTrackIdx = activeSolo,
-                        trackIndex = idx,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            if (savedTakes.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(DawPanel)
-                        .border(1.dp, DawBorder, RoundedCornerShape(10.dp))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "TAKES SALVOS (${savedTakes.size})",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = DawAmberSoft
-                    )
-                    savedTakes.forEach { take ->
-                        Row(
+                        // Botão para alternar entre Slots dos Faders (P1..P8) ou Voz/Mic
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(DawTrackBg)
-                                .border(1.dp, DawBorder, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(DawWell)
+                                .border(1.dp, DawBorder, RoundedCornerShape(6.dp))
+                                .clickable { onCycleSourceOrSlot(ch.id) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = take.name,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DawText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (take.wavPath.isNotBlank()) take.wavPath else "${take.events.size} eventos gravados",
-                                    fontSize = 10.sp,
-                                    color = DawMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Text(
+                                text = sourceBadge,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (ch.sourceMode == DawSourceMode.MIC_VOICE) DawCyan else DawAmber,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Grade da timeline com ondas de gravação + cursor de reprodução (toque para posicionar)
+                    val totalWindowMs = 20_000L
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DawWell)
+                            .border(1.dp, DawBorder, RoundedCornerShape(8.dp))
+                            .pointerInput(totalWindowMs) {
+                                detectTapGestures { offset ->
+                                    val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    onSeekMs((ratio * totalWindowMs).toLong())
+                                }
+                            }
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cols = 16
+                            val stepX = size.width / cols
+                            for (i in 1 until cols) {
+                                val x = stepX * i
+                                drawLine(
+                                    color = Color(0xFF131D2B),
+                                    start = Offset(x, 0f),
+                                    end = Offset(x, size.height),
+                                    strokeWidth = 1f
                                 )
                             }
-                            Button(
-                                onClick = { onPlayTake(take) },
-                                colors = ButtonDefaults.buttonColors(containerColor = DawGreen),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                Text("OUVIR", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = DawDarkInk)
+                            drawLine(
+                                color = Color(0xFF182436),
+                                start = Offset(0f, size.height / 2f),
+                                end = Offset(size.width, size.height / 2f),
+                                strokeWidth = 1f
+                            )
+
+                            ch.clips.forEach { clip ->
+                                val startX = ((clip.startMs.toFloat() / totalWindowMs) * size.width)
+                                    .coerceIn(0f, size.width)
+                                val widthPx = ((clip.durationMs.toFloat() / totalWindowMs) * size.width)
+                                    .coerceAtLeast(16f)
+                                    .coerceAtMost(size.width - startX)
+
+                                drawRect(
+                                    color = Color(0xFF0A2A3D),
+                                    topLeft = Offset(startX, 8f),
+                                    size = androidx.compose.ui.geometry.Size(widthPx, size.height - 16f)
+                                )
+
+                                val waveList = clip.peaks.ifEmpty { listOf(0.4f, 0.8f, 0.5f, 0.7f) }
+                                val barStep = widthPx / waveList.size.coerceAtLeast(1)
+                                waveList.forEachIndexed { wIdx, amp ->
+                                    val hBar = (amp.coerceIn(0.1f, 1f) * (size.height - 24f))
+                                    val cx = startX + (wIdx + 0.5f) * barStep
+                                    val topY = (size.height - hBar) / 2f
+                                    drawLine(
+                                        color = DawCyan,
+                                        start = Offset(cx, topY),
+                                        end = Offset(cx, topY + hBar),
+                                        strokeWidth = 2f
+                                    )
+                                }
                             }
+
+                            val playheadX = ((positionMs.toFloat() / totalWindowMs) * size.width)
+                                .coerceIn(0f, size.width)
+                            drawLine(
+                                color = if (isRecording) DawRed else DawAmber,
+                                start = Offset(playheadX, 0f),
+                                end = Offset(playheadX, size.height),
+                                strokeWidth = 2f
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    // Diálogo de efeitos (Reverb e Compressor) do canal selecionado
+    val editingChannel = channels.firstOrNull { it.id == fxEditingChannelId }
+    if (editingChannel != null) {
+        var revOn by remember(editingChannel.id) { mutableStateOf(editingChannel.fx.reverbEnabled) }
+        var revMix by remember(editingChannel.id) { mutableFloatStateOf(editingChannel.fx.reverbMix) }
+        var compOn by remember(editingChannel.id) { mutableStateOf(editingChannel.fx.compressorEnabled) }
+        var compAmt by remember(editingChannel.id) { mutableFloatStateOf(editingChannel.fx.compressorAmount) }
+
+        AlertDialog(
+            onDismissRequest = { fxEditingChannelId = null },
+            containerColor = DawCard,
+            title = {
+                Text(
+                    text = "Efeitos (FX) — ${editingChannel.title}",
+                    color = DawText,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Reverb", color = DawText, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (revOn) DawCyan else DawWell)
+                                .clickable { revOn = !revOn }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (revOn) "LIGADO" else "DESLIGADO",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (revOn) Color.Black else DawMuted
+                            )
+                        }
+                    }
+                    Slider(
+                        value = revMix,
+                        onValueChange = { revMix = it },
+                        enabled = revOn
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Compressor", color = DawText, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (compOn) DawAmber else DawWell)
+                                .clickable { compOn = !compOn }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (compOn) "LIGADO" else "DESLIGADO",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (compOn) Color.Black else DawMuted
+                            )
+                        }
+                    }
+                    Slider(
+                        value = compAmt,
+                        onValueChange = { compAmt = it },
+                        enabled = compOn
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdateFx(
+                        editingChannel.id,
+                        DawTrackFxState(
+                            reverbEnabled = revOn,
+                            reverbMix = revMix,
+                            compressorEnabled = compOn,
+                            compressorAmount = compAmt
+                        )
+                    )
+                    fxEditingChannelId = null
+                }) {
+                    Text("Aplicar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { fxEditingChannelId = null }) {
+                    Text("Cancelar", color = DawMuted)
+                }
+            }
+        )
     }
 }
