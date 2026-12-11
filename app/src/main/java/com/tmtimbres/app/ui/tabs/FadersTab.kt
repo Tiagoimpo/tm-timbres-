@@ -354,7 +354,7 @@ fun TimbreSelectorModal(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             rowItems.forEach { (groupName, groupPresets, firstOption) ->
-                                                val isFolder = groupPresets.size > 1
+                                                val isSingleSound = groupPresets.size <= 1
                                                 val isSelectedGroup = pendingOption.sfLabel == groupName
                                                 Column(
                                                     modifier = Modifier
@@ -367,23 +367,23 @@ fun TimbreSelectorModal(
                                                             shape = RoundedCornerShape(6.dp)
                                                         )
                                                         .clickable {
-                                                            if (isFolder) {
+                                                            if (isSingleSound) {
+                                                                pendingOption = firstOption
+                                                                onSelectPreset(firstOption)
+                                                            } else {
                                                                 activeGroupLabel = groupName
                                                                 viewingLibraryRoot = false
                                                                 searchQuery = ""
-                                                            } else {
-                                                                pendingOption = firstOption
-                                                                onSelectPreset(firstOption)
                                                             }
                                                         }
                                                         .padding(8.dp),
                                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
                                                     Text(
-                                                        text = if (isFolder) {
-                                                            "📁 ${groupName.substringAfterLast("/").substringBeforeLast(".")}"
-                                                        } else {
+                                                        text = if (isSingleSound) {
                                                             "🎵 ${firstOption.presetName.ifBlank { groupName.substringAfterLast("/").substringBeforeLast(".") }}"
+                                                        } else {
+                                                            "📁 ${groupName.substringAfterLast("/").substringBeforeLast(".")}"
                                                         },
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
@@ -392,13 +392,13 @@ fun TimbreSelectorModal(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
-                                                        text = if (isFolder) {
-                                                            "${groupPresets.size} sons · abrir"
-                                                        } else {
+                                                        text = if (isSingleSound) {
                                                             "Som único · tocar"
+                                                        } else {
+                                                            "${groupPresets.size} sons · abrir"
                                                         },
                                                         fontSize = 9.sp,
-                                                        color = if (isFolder) MontageAmber else MontageGreen,
+                                                        color = if (isSingleSound) MontageGreen else MontageAmber,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
