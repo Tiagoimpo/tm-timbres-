@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -157,7 +158,7 @@ fun TimbreSelectorModal(
                     }
 
                     Text(
-                        text = "P${channelIndex + 1} · TIMBRES",
+                        text = "P${channelIndex + 1} · BIBLIOTECA DE TIMBRES",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -379,6 +380,7 @@ private fun SlimMontageFader(
     value01: Float,
     active: Boolean,
     faderHeight: Dp,
+    onDraggingChange: (Boolean) -> Unit,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     modifier: Modifier = Modifier
@@ -386,7 +388,7 @@ private fun SlimMontageFader(
     val clamped = value01.coerceIn(0f, 1f)
     var trackHeightPx by remember { mutableIntStateOf(1) }
     val density = LocalDensity.current
-    val safeHeight = faderHeight.coerceAtLeast(80.dp)
+    val safeHeight = faderHeight.coerceIn(72.dp, 260.dp)
     val thumbHeightDp = 22.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
 
@@ -408,13 +410,22 @@ private fun SlimMontageFader(
                 .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
                 .pointerInput(active) {
                     detectVerticalDragGestures(
-                        onDragStart = { offset -> updateFromY(offset.y) },
+                        onDragStart = { offset ->
+                            onDraggingChange(true)
+                            updateFromY(offset.y)
+                        },
                         onVerticalDrag = { change, _ ->
                             change.consume()
                             updateFromY(change.position.y)
                         },
-                        onDragEnd = { onValueChangeFinished() },
-                        onDragCancel = { onValueChangeFinished() }
+                        onDragEnd = {
+                            onDraggingChange(false)
+                            onValueChangeFinished()
+                        },
+                        onDragCancel = {
+                            onDraggingChange(false)
+                            onValueChangeFinished()
+                        }
                     )
                 },
             contentAlignment = Alignment.BottomCenter
@@ -517,15 +528,23 @@ private fun MontageChannelStrip(
     onToggleEnabled: (Boolean) -> Unit,
     onOpenConfig: (Int) -> Unit,
     onOpenTimbre: (Int) -> Unit,
+    onImportSlotSf: (Int) -> Unit,
     onStepPreset: (Int, String) -> Unit,
     onChangeVolume: (Float) -> Unit,
     onSaveVolume: () -> Unit,
     onLearnMidi: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Estado local instantâneo para resposta imediata na UI sem esperar rebuild externo
     var localEnabled by remember(layer.index, layer.enabled) { mutableStateOf(layer.enabled) }
-    var localVolume by remember(layer.index, layer.volume01) { mutableFloatStateOf(layer.volume01) }
+    var localVolume by remember(layer.index) { mutableFloatStateOf(layer.volume01) }
+    var isDragging by remember(layer.index) { mutableStateOf(false) }
+
+    LaunchedEffect(layer.volume01, isDragging) {
+        if (!isDragging) {
+            localVolume = layer.volume01
+        }
+    }
+
     var localPresetIdx by remember(layer.index, layer.presetIndex) { mutableIntStateOf(layer.presetIndex) }
     var localPresetName by remember(layer.index, layer.presetName, layer.sfLabel) {
         mutableStateOf(layer.presetName.ifBlank { layer.sfLabel.ifBlank { "Sem Timbre" } })
@@ -561,13 +580,30 @@ private fun MontageChannelStrip(
         ) {
             Text(
                 text = "P$chNum",
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
                 color = if (localEnabled) MontageCyan else MontageText
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MontageAmber.copy(alpha = 0.20f))
+                        .border(0.8.dp, MontageAmber, RoundedCornerShape(4.dp))
+                        .clickable { onImportSlotSf(layer.index) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "IMP",
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageAmber
+                    )
+                }
+
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
@@ -581,7 +617,7 @@ private fun MontageChannelStrip(
                         fontSize = 7.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
-                        color = MontageAmber
+                        color = MontageCyan
                     )
                 }
 
@@ -595,7 +631,7 @@ private fun MontageChannelStrip(
                             localEnabled = next
                             onToggleEnabled(next)
                         }
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = if (localEnabled) "ON" else "OFF",
@@ -611,7 +647,7 @@ private fun MontageChannelStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(24.dp)
+                .height(22.dp)
                 .clip(RoundedCornerShape(5.dp))
                 .background(MontageWell)
                 .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp)),
@@ -619,7 +655,7 @@ private fun MontageChannelStrip(
         ) {
             Box(
                 modifier = Modifier
-                    .width(18.dp)
+                    .width(16.dp)
                     .fillMaxHeight()
                     .clickable {
                         val nextIdx = (localPresetIdx - 1).coerceAtLeast(0)
@@ -654,7 +690,7 @@ private fun MontageChannelStrip(
 
             Box(
                 modifier = Modifier
-                    .width(18.dp)
+                    .width(16.dp)
                     .fillMaxHeight()
                     .clickable {
                         val nextIdx = (localPresetIdx + 1).coerceAtLeast(0)
@@ -673,6 +709,7 @@ private fun MontageChannelStrip(
             value01 = localVolume,
             active = localEnabled,
             faderHeight = faderHeight,
+            onDraggingChange = { isDragging = it },
             onValueChange = { newVol ->
                 val clampedVol = newVol.coerceIn(0f, 1f)
                 localVolume = clampedVol
@@ -714,6 +751,30 @@ private fun MontageChannelStrip(
                     .border(1.dp, MontageCyan, RoundedCornerShape(6.dp))
             ) {
                 DropdownMenuItem(
+                    text = { Text("Mapear MIDI", fontSize = 11.sp, color = MontageCyan) },
+                    onClick = {
+                        onLearnMidi(volKey, "Volume P$chNum")
+                        showHoldMenu = false
+                    },
+                    colors = MenuDefaults.itemColors()
+                )
+                DropdownMenuItem(
+                    text = { Text("Biblioteca de Timbres", fontSize = 11.sp, color = MontageAmber) },
+                    onClick = {
+                        showHoldMenu = false
+                        onOpenTimbre(layer.index)
+                    },
+                    colors = MenuDefaults.itemColors()
+                )
+                DropdownMenuItem(
+                    text = { Text("Importar SF2", fontSize = 11.sp, color = MontageGreen) },
+                    onClick = {
+                        showHoldMenu = false
+                        onImportSlotSf(layer.index)
+                    },
+                    colors = MenuDefaults.itemColors()
+                )
+                DropdownMenuItem(
                     text = { Text("0 dB (100%)", fontSize = 11.sp, color = MontageText) },
                     onClick = {
                         localVolume = 1.0f
@@ -734,14 +795,6 @@ private fun MontageChannelStrip(
                     colors = MenuDefaults.itemColors()
                 )
                 DropdownMenuItem(
-                    text = { Text("MIDI Learn", fontSize = 11.sp, color = MontageCyan) },
-                    onClick = {
-                        onLearnMidi(volKey, "Volume P$chNum")
-                        showHoldMenu = false
-                    },
-                    colors = MenuDefaults.itemColors()
-                )
-                DropdownMenuItem(
                     text = { Text("Reset (Default)", fontSize = 11.sp, color = MontageAmber) },
                     onClick = {
                         localVolume = 0.75f
@@ -752,6 +805,119 @@ private fun MontageChannelStrip(
                     colors = MenuDefaults.itemColors()
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactVerticalPiano(
+    baseMidi: Int,
+    pressedNotes: List<Int>,
+    onPressNote: (Int, Float) -> Unit,
+    onReleaseNote: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23)
+    val blackSpecs = listOf(
+        0 to 1,
+        1 to 3,
+        3 to 6,
+        4 to 8,
+        5 to 10,
+        7 to 13,
+        8 to 15,
+        10 to 18,
+        11 to 20,
+        12 to 22
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MontageWell)
+            .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
+            .padding(3.dp)
+    ) {
+        val whiteWidth = maxWidth / whiteOffsets.size
+        val blackWidth = whiteWidth * 0.62f
+        val blackHeight = maxHeight * 0.58f
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            whiteOffsets.forEach { offset ->
+                val note = (baseMidi + offset).coerceIn(0, 127)
+                val isPressed = pressedNotes.contains(note)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
+                        .background(if (isPressed) MontageCyan else Color(0xFFF1F5F9))
+                        .border(
+                            width = 1.dp,
+                            color = if (isPressed) MontageCyan else Color(0xFF94A3B8),
+                            shape = RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
+                        )
+                        .pointerInput(note) {
+                            detectTapGestures(
+                                onPress = {
+                                    onPressNote(note, 0.90f)
+                                    try {
+                                        tryAwaitRelease()
+                                    } finally {
+                                        onReleaseNote(note)
+                                    }
+                                }
+                            )
+                        }
+                        .padding(bottom = 4.dp),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    if (offset % 12 == 0) {
+                        Text(
+                            text = "C${(note / 12) - 1}",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageInk
+                        )
+                    }
+                }
+            }
+        }
+
+        blackSpecs.forEach { (whiteIdx, semiOffset) ->
+            val note = (baseMidi + semiOffset).coerceIn(0, 127)
+            val isPressed = pressedNotes.contains(note)
+            val leftOffset = whiteWidth * (whiteIdx + 1) - (blackWidth / 2f)
+            Box(
+                modifier = Modifier
+                    .offset(x = leftOffset)
+                    .width(blackWidth)
+                    .height(blackHeight)
+                    .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                    .background(if (isPressed) MontageAmber else Color(0xFF0B111A))
+                    .border(
+                        width = 1.dp,
+                        color = if (isPressed) MontageAmber else MontageBorder,
+                        shape = RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
+                    )
+                    .pointerInput(note) {
+                        detectTapGestures(
+                            onPress = {
+                                onPressNote(note, 0.92f)
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    onReleaseNote(note)
+                                }
+                            }
+                        )
+                    }
+            )
         }
     }
 }
@@ -774,6 +940,7 @@ fun FadersTab(
     onExecControl: (String) -> Unit,
     onOpenSlotConfig: (Int) -> Unit,
     onOpenSfSelector: (Int) -> Unit,
+    onImportSfForSlot: ((Int) -> Unit)? = null,
     onStartMidiLearn: (String, String) -> Unit,
     onLayerChanged: (LayerUiState) -> Unit,
     onSaveAll: () -> Unit,
@@ -783,6 +950,7 @@ fun FadersTab(
 ) {
     val shownCount = 8
     val visibleList = remember(layers) { layers.take(shownCount) }
+    var pianoOctave by remember { mutableIntStateOf(3) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -790,45 +958,217 @@ fun FadersTab(
             .background(MontageBg)
             .padding(4.dp)
     ) {
-        val spacingDp = 4.dp
-        val availableWidth = maxWidth - (spacingDp * (shownCount - 1))
-        val cardWidth = (availableWidth / shownCount.toFloat()).coerceIn(40.dp, 120.dp)
-        val faderHeight = (maxHeight - 74.dp).coerceAtLeast(80.dp)
+        val isPortrait = maxHeight > maxWidth
 
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(spacingDp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            visibleList.forEach { layer ->
-                MontageChannelStrip(
-                    layer = layer,
-                    midiMap = midiMap,
-                    cardWidth = cardWidth,
-                    faderHeight = faderHeight,
-                    onToggleEnabled = { nextEnabled ->
-                        onLayerChanged(layer.copy(enabled = nextEnabled))
-                        onSaveAll()
-                    },
-                    onOpenConfig = onOpenSlotConfig,
-                    onOpenTimbre = onOpenSfSelector,
-                    onStepPreset = { nextIdx, nextName ->
-                        onLayerChanged(
-                            layer.copy(
-                                presetIndex = nextIdx,
-                                presetName = nextName
-                            )
+        if (isPortrait) {
+            val topAreaHeight = maxHeight * 0.56f
+            val faderHeight = (topAreaHeight - 86.dp).coerceIn(80.dp, 180.dp)
+            val cardWidth = ((maxWidth - 12.dp) / 4f).coerceIn(82.dp, 115.dp)
+
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.56f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    visibleList.forEach { layer ->
+                        MontageChannelStrip(
+                            layer = layer,
+                            midiMap = midiMap,
+                            cardWidth = cardWidth,
+                            faderHeight = faderHeight,
+                            onToggleEnabled = { nextEnabled ->
+                                onLayerChanged(layer.copy(enabled = nextEnabled))
+                                onSaveAll()
+                            },
+                            onOpenConfig = onOpenSlotConfig,
+                            onOpenTimbre = onOpenSfSelector,
+                            onImportSlotSf = { slot ->
+                                onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
+                            },
+                            onStepPreset = { nextIdx, nextName ->
+                                onLayerChanged(
+                                    layer.copy(
+                                        presetIndex = nextIdx,
+                                        presetName = nextName
+                                    )
+                                )
+                                onSaveAll()
+                            },
+                            onChangeVolume = { newVol ->
+                                onLayerChanged(layer.copy(volume01 = newVol))
+                            },
+                            onSaveVolume = onSaveAll,
+                            onLearnMidi = onStartMidiLearn
                         )
-                        onSaveAll()
-                    },
-                    onChangeVolume = { newVol ->
-                        onLayerChanged(layer.copy(volume01 = newVol))
-                    },
-                    onSaveVolume = onSaveAll,
-                    onLearnMidi = onStartMidiLearn
-                )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.44f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MontageCard)
+                        .border(1.dp, MontageBorder, RoundedCornerShape(10.dp))
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MontageWell)
+                                    .border(1.dp, MontageBorder, RoundedCornerShape(5.dp))
+                                    .clickable { pianoOctave = (pianoOctave - 1).coerceIn(1, 6) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("OIT -", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                            }
+                            Text(
+                                text = "C$pianoOctave",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = MontageCyan
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MontageWell)
+                                    .border(1.dp, MontageBorder, RoundedCornerShape(5.dp))
+                                    .clickable { pianoOctave = (pianoOctave + 1).coerceIn(1, 6) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("OIT +", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MontageCyan.copy(alpha = 0.16f))
+                                    .border(1.dp, MontageCyan, RoundedCornerShape(5.dp))
+                                    .clickable {
+                                        onImportSfForSlot?.invoke(0) ?: onOpenSfSelector(0)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "+ IMPORTAR",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MontageCyan
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (muted) MontageRed else MontageWell)
+                                    .border(1.dp, if (muted) MontageRed else MontageBorder, RoundedCornerShape(5.dp))
+                                    .clickable { onToggleMute() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "MUTE",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (muted) MontageText else MontageAmber
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MontageRed.copy(alpha = 0.22f))
+                                    .border(1.dp, MontageRed, RoundedCornerShape(5.dp))
+                                    .clickable { onExecControl("panic") }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "PANIC",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MontageRed
+                                )
+                            }
+                        }
+                    }
+
+                    CompactVerticalPiano(
+                        baseMidi = (pianoOctave + 1) * 12,
+                        pressedNotes = pressedNotes,
+                        onPressNote = onPressNote,
+                        onReleaseNote = onReleaseNote,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+            }
+        } else {
+            val spacingDp = 4.dp
+            val availableWidth = maxWidth - (spacingDp * (shownCount - 1))
+            val cardWidth = (availableWidth / shownCount.toFloat()).coerceIn(64.dp, 120.dp)
+            val faderHeight = (maxHeight - 86.dp).coerceIn(80.dp, 220.dp)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(spacingDp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                visibleList.forEach { layer ->
+                    MontageChannelStrip(
+                        layer = layer,
+                        midiMap = midiMap,
+                        cardWidth = cardWidth,
+                        faderHeight = faderHeight,
+                        onToggleEnabled = { nextEnabled ->
+                            onLayerChanged(layer.copy(enabled = nextEnabled))
+                            onSaveAll()
+                        },
+                        onOpenConfig = onOpenSlotConfig,
+                        onOpenTimbre = onOpenSfSelector,
+                        onImportSlotSf = { slot ->
+                            onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
+                        },
+                        onStepPreset = { nextIdx, nextName ->
+                            onLayerChanged(
+                                layer.copy(
+                                    presetIndex = nextIdx,
+                                    presetName = nextName
+                                )
+                            )
+                            onSaveAll()
+                        },
+                        onChangeVolume = { newVol ->
+                            onLayerChanged(layer.copy(volume01 = newVol))
+                        },
+                        onSaveVolume = onSaveAll,
+                        onLearnMidi = onStartMidiLearn
+                    )
+                }
             }
         }
     }
