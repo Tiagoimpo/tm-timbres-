@@ -766,7 +766,12 @@ fun TmTimbresApp(
                         onToggleTrackMuted = { idx ->
                             state.tracks[idx] = state.tracks[idx].copy(muted = !state.tracks[idx].muted)
                         },
-                        onPlayTake = { take -> playback.playTake(take.events) },
+                        onPlayTake = { take ->
+                            val savedTake = take as? SavedDawTake
+                            if (savedTake != null) {
+                                playback.playTake(savedTake.events)
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
