@@ -169,6 +169,8 @@ fun TmTimbresApp(
     var pickStemIdx by remember { mutableIntStateOf(0) }
     var sfItems by remember { mutableStateOf(runCatching { onListSavedSfs() }.getOrDefault(emptyList())) }
     val sfPresetsByPath = remember { mutableStateMapOf<String, List<String>>() }
+    var isImportingSf by remember { mutableStateOf(false) }
+    var startSelectorInsideGroup by remember { mutableStateOf(false) }
 
     fun refreshSavedSfLibrary(targetSlotForScan: Int) {
         val items = runCatching { onListSavedSfs() }.getOrDefault(emptyList())
@@ -340,6 +342,8 @@ fun TmTimbresApp(
         state.previewLayerBackup = state.layers[safeSlot]
         state.selectedSfGroup = null
         state.insideSfPresets = false
+        startSelectorInsideGroup = false
+        isImportingSf = false
         val layer = state.layers[safeSlot]
         if (layer.sfPath.isNotBlank() && state.presetsCache[safeSlot] == null) {
             onLoadLayerSfPath(safeSlot, layer.sfPath, layer.sfLabel) { r ->
@@ -509,25 +513,47 @@ fun TmTimbresApp(
     val batchSfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
+            isImportingSf = true
+            startSelectorInsideGroup = false
+            state.dialog = "pick_sf"
             onImportSoundFontsBatch(target, uris) { res ->
                 refreshSavedSfLibrary(target)
+                var hasMultiplePresets = false
                 if (res.ok && target in state.layers.indices && res.path.isNotBlank()) {
                     if (res.presets.isNotEmpty()) {
                         state.presetsCache[target] = res.presets
                         sfPresetsByPath[res.path] = res.presets
                     }
+                    hasMultiplePresets = res.presets.size > 1
+                    val chosenPresetName = res.presets.firstOrNull()
+                        ?: res.label.substringAfterLast("/").substringBeforeLast(".")
                     state.layers[target] = state.layers[target].copy(
                         sfPath = res.path,
                         sfLabel = res.label,
                         presetIndex = 0,
-                        presetName = res.presets.firstOrNull() ?: res.label.substringAfterLast("/").substringBeforeLast("."),
+                        presetName = chosenPresetName,
                         enabled = true
                     ).also(onLayerChanged)
                     saveAll()
                 }
-                state.dialog = "pick_sf"
+                isImportingSf = false
+                if (uris.size == 1 && res.ok && hasMultiplePresets) {
+                    state.selectedSfGroup = res.label
+                    state.insideSfPresets = true
+                    startSelectorInsideGroup = true
+                    state.dialog = "pick_sf"
+                } else if (uris.size == 1 && res.ok && !hasMultiplePresets) {
+                    state.insideSfPresets = false
+                    startSelectorInsideGroup = false
+                    state.dialog = null
+                } else {
+                    startSelectorInsideGroup = false
+                    state.dialog = "pick_sf"
+                }
             }
         } else {
+            isImportingSf = false
+            startSelectorInsideGroup = false
             state.dialog = "pick_sf"
         }
     }
@@ -535,6 +561,9 @@ fun TmTimbresApp(
     val sfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
+            isImportingSf = true
+            startSelectorInsideGroup = false
+            state.dialog = "pick_sf"
             onPickSoundFontForLayer(target, uri) { res ->
                 if (res.ok && target in state.layers.indices) {
                     refreshSavedSfLibrary(target)
@@ -542,20 +571,35 @@ fun TmTimbresApp(
                     if (res.path.isNotBlank() && res.presets.isNotEmpty()) {
                         sfPresetsByPath[res.path] = res.presets
                     }
+                    val chosenPresetName = res.presets.firstOrNull()
+                        ?: res.label.substringAfterLast("/").substringBeforeLast(".").ifBlank { "Timbre 1" }
                     state.layers[target] = state.layers[target].copy(
                         sfPath = res.path,
                         sfLabel = res.label,
                         presetIndex = 0,
-                        presetName = res.presets.firstOrNull() ?: "Timbre 1",
+                        presetName = chosenPresetName,
                         enabled = true
                     ).also(onLayerChanged)
                     saveAll()
+                }
+                isImportingSf = false
+                if (res.ok && res.presets.size > 1) {
                     state.selectedSfGroup = res.label
                     state.insideSfPresets = true
+                    startSelectorInsideGroup = true
+                    state.dialog = "pick_sf"
+                } else if (res.ok) {
+                    state.insideSfPresets = false
+                    startSelectorInsideGroup = false
+                    state.dialog = null
+                } else {
+                    startSelectorInsideGroup = false
                     state.dialog = "pick_sf"
                 }
             }
         } else {
+            isImportingSf = false
+            startSelectorInsideGroup = false
             state.dialog = "pick_sf"
         }
     }
@@ -1202,6 +1246,8 @@ fun TmTimbresApp(
                 currentPresetName = currentLayer.presetName,
                 currentSfLabel = currentLayer.sfLabel,
                 options = timbreOptions,
+                isImporting = isImportingSf,
+                startInsideGroup = startSelectorInsideGroup,
                 onImportSf = {
                     state.slotIdx = activeSlot
                     batchSfPicker.launch(arrayOf("*/*"))
@@ -1226,7 +1272,8 @@ fun TmTimbresApp(
                                 sfPath = matchedSf.path,
                                 sfLabel = if (r.ok) r.label else chosen.sfLabel,
                                 presetIndex = targetPresetIdx,
-                                presetName = targetPresetName
+                                presetName = targetPresetName,
+                                enabled = true
                             )
                             state.layers[activeSlot] = updated
                             onLayerChanged(updated)
@@ -1235,7 +1282,8 @@ fun TmTimbresApp(
                     } else {
                         val updated = state.layers[activeSlot].copy(
                             presetIndex = chosen.presetIndex,
-                            presetName = chosen.presetName
+                            presetName = chosen.presetName,
+                            enabled = true
                         )
                         state.layers[activeSlot] = updated
                         onLayerChanged(updated)
@@ -1243,7 +1291,10 @@ fun TmTimbresApp(
                     }
                 },
                 onDismiss = {
-                    state.dialog = null
+                    if (!isImportingSf) {
+                        startSelectorInsideGroup = false
+                        state.dialog = null
+                    }
                 }
             )
         }
