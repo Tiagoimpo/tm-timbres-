@@ -95,6 +95,7 @@ private:
     tsf* audioThreadSf_ = nullptr;
     tsf* pendingDeleteSf_ = nullptr;
     std::vector<tsf*> pendingDeleteLayerSfs_;
+    std::vector<float> mixScratchBuffer_;
     std::vector<std::string> cachedPresetNames_;
     std::vector<std::vector<std::string>> cachedLayerPresetNames_{kMaxLayers};
 
@@ -109,6 +110,7 @@ private:
     int32_t bufferBursts_ = 2;
 
     void processCommandsOnAudioThread();
+    void flushPendingSoundFontsOnAudioThread();
     void applyLayerConfigOnAudioThread(const LayerParams& params);
     void remapActiveNotesForOctaveChangeOnAudioThread(
         int ch,
