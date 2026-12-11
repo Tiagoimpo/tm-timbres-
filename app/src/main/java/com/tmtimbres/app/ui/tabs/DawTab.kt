@@ -86,6 +86,7 @@ private fun TrackWaveformLane(
         events.maxOfOrNull { it.timeMs } ?: 0L
     }
     val timelineSpanMs = max(12000L, max(liveElapsedMs + 2000L, maxEventTime + 2000L))
+    val laneWidthDp = max(560, ((timelineSpanMs / 1000L) * 42).toInt().coerceAtMost(3600))
     val waveColor = when {
         track.muted || isSoloedOut -> DawMuted.copy(alpha = 0.35f)
         track.sourceType == "VOZ / MIC" -> DawCyan
@@ -95,101 +96,108 @@ private fun TrackWaveformLane(
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .clip(RoundedCornerShape(8.dp))
-            .background(DawLaneBg)
-            .border(1.dp, DawBorder, RoundedCornerShape(8.dp))
+            .horizontalScroll(rememberScrollState())
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val midY = h / 2f
+        Box(
+            modifier = Modifier
+                .width(laneWidthDp.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(8.dp))
+                .background(DawLaneBg)
+                .border(1.dp, DawBorder, RoundedCornerShape(8.dp))
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val midY = h / 2f
 
-            val gridSteps = 8
-            for (i in 1 until gridSteps) {
-                val x = (w / gridSteps) * i
-                drawLine(
-                    color = DawBorder.copy(alpha = 0.32f),
-                    start = Offset(x, 0f),
-                    end = Offset(x, h),
-                    strokeWidth = 1f
-                )
-            }
-
-            drawLine(
-                color = DawBorder.copy(alpha = 0.55f),
-                start = Offset(0f, midY),
-                end = Offset(w, midY),
-                strokeWidth = 1f
-            )
-
-            events.forEachIndexed { idx, ev ->
-                val xStart = ((ev.timeMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w - 4f)
-                val nextEv = events.getOrNull(idx + 1)
-                val endMs = if (ev.isNoteOn) {
-                    nextEv?.timeMs?.coerceAtLeast(ev.timeMs + 240L) ?: (ev.timeMs + 420L)
-                } else {
-                    ev.timeMs + 120L
-                }
-                val xEnd = ((endMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(xStart + 6f, w)
-                val segWidth = max(6f, xEnd - xStart)
-                val ampNorm = (ev.velocity.takeIf { it > 0f } ?: 0.65f).coerceIn(0.2f, 1f)
-                val pitchFactor = ((ev.key - 36).coerceIn(0, 60) / 60f) * 0.35f + 0.65f
-                val barHeight = (h * 0.72f) * ampNorm * pitchFactor
-
-                drawRoundRect(
-                    color = waveColor.copy(alpha = 0.22f),
-                    topLeft = Offset(xStart, midY - barHeight / 2f),
-                    size = Size(segWidth, barHeight),
-                    cornerRadius = CornerRadius(4f, 4f)
-                )
-
-                val wavePath = Path()
-                val samples = max(4, (segWidth / 5f).toInt())
-                for (s in 0..samples) {
-                    val frac = s.toFloat() / samples.toFloat()
-                    val sx = xStart + frac * segWidth
-                    val env = sin(frac * Math.PI).toFloat().coerceIn(0.25f, 1f)
-                    val osc = sin((sx * 0.28f) + ev.key * 0.7f).toFloat()
-                    val sy = midY + osc * (barHeight * 0.42f) * env
-                    if (s == 0) wavePath.moveTo(sx, sy) else wavePath.lineTo(sx, sy)
-                }
-                drawPath(
-                    path = wavePath,
-                    color = waveColor,
-                    style = Stroke(width = 2f, cap = StrokeCap.Round)
-                )
-            }
-
-            if (isRecording && track.armed && track.sourceType == "VOZ / MIC") {
-                val activeX = ((liveElapsedMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w)
-                val startX = max(0f, activeX - (w * 0.22f))
-                if (activeX > startX) {
-                    val livePath = Path()
-                    val steps = 28
-                    for (i in 0..steps) {
-                        val f = i.toFloat() / steps.toFloat()
-                        val lx = startX + f * (activeX - startX)
-                        val env = sin(f * Math.PI).toFloat()
-                        val mod = abs(sin((liveElapsedMs * 0.014f) + i * 0.65f)).toFloat()
-                        val ly = midY + sin(i * 1.15f + liveElapsedMs * 0.02f).toFloat() * (h * 0.36f) * env * (0.35f + 0.65f * mod)
-                        if (i == 0) livePath.moveTo(lx, ly) else livePath.lineTo(lx, ly)
-                    }
-                    drawPath(
-                        path = livePath,
-                        color = DawCyan,
-                        style = Stroke(width = 2.2f, cap = StrokeCap.Round)
+                val gridSteps = 12
+                for (i in 1 until gridSteps) {
+                    val x = (w / gridSteps) * i
+                    drawLine(
+                        color = DawBorder.copy(alpha = 0.32f),
+                        start = Offset(x, 0f),
+                        end = Offset(x, h),
+                        strokeWidth = 1f
                     )
                 }
-            }
 
-            if (isRecording || isPlaying) {
-                val cursorX = (((liveElapsedMs % timelineSpanMs).toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w)
                 drawLine(
-                    color = if (isRecording) DawRed else DawGreen,
-                    start = Offset(cursorX, 0f),
-                    end = Offset(cursorX, h),
-                    strokeWidth = 2f
+                    color = DawBorder.copy(alpha = 0.55f),
+                    start = Offset(0f, midY),
+                    end = Offset(w, midY),
+                    strokeWidth = 1f
                 )
+
+                events.forEachIndexed { idx, ev ->
+                    val xStart = ((ev.timeMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w - 4f)
+                    val nextEv = events.getOrNull(idx + 1)
+                    val endMs = if (ev.isNoteOn) {
+                        nextEv?.timeMs?.coerceAtLeast(ev.timeMs + 240L) ?: (ev.timeMs + 420L)
+                    } else {
+                        ev.timeMs + 120L
+                    }
+                    val xEnd = ((endMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(xStart + 6f, w)
+                    val segWidth = max(6f, xEnd - xStart)
+                    val ampNorm = (ev.velocity.takeIf { it > 0f } ?: 0.65f).coerceIn(0.2f, 1f)
+                    val pitchFactor = ((ev.key - 36).coerceIn(0, 60) / 60f) * 0.35f + 0.65f
+                    val barHeight = (h * 0.72f) * ampNorm * pitchFactor
+
+                    drawRoundRect(
+                        color = waveColor.copy(alpha = 0.22f),
+                        topLeft = Offset(xStart, midY - barHeight / 2f),
+                        size = Size(segWidth, barHeight),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+
+                    val wavePath = Path()
+                    val samples = max(4, (segWidth / 5f).toInt())
+                    for (s in 0..samples) {
+                        val frac = s.toFloat() / samples.toFloat()
+                        val sx = xStart + frac * segWidth
+                        val env = sin(frac * Math.PI).toFloat().coerceIn(0.25f, 1f)
+                        val osc = sin((sx * 0.28f) + ev.key * 0.7f).toFloat()
+                        val sy = midY + osc * (barHeight * 0.42f) * env
+                        if (s == 0) wavePath.moveTo(sx, sy) else wavePath.lineTo(sx, sy)
+                    }
+                    drawPath(
+                        path = wavePath,
+                        color = waveColor,
+                        style = Stroke(width = 2f, cap = StrokeCap.Round)
+                    )
+                }
+
+                if (isRecording && track.armed && track.sourceType == "VOZ / MIC") {
+                    val activeX = ((liveElapsedMs.toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w)
+                    val startX = max(0f, activeX - (w * 0.22f))
+                    if (activeX > startX) {
+                        val livePath = Path()
+                        val steps = 28
+                        for (i in 0..steps) {
+                            val f = i.toFloat() / steps.toFloat()
+                            val lx = startX + f * (activeX - startX)
+                            val env = sin(f * Math.PI).toFloat()
+                            val mod = abs(sin((liveElapsedMs * 0.014f) + i * 0.65f)).toFloat()
+                            val ly = midY + sin(i * 1.15f + liveElapsedMs * 0.02f).toFloat() * (h * 0.36f) * env * (0.35f + 0.65f * mod)
+                            if (i == 0) livePath.moveTo(lx, ly) else livePath.lineTo(lx, ly)
+                        }
+                        drawPath(
+                            path = livePath,
+                            color = DawCyan,
+                            style = Stroke(width = 2.2f, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+
+                if (isRecording || isPlaying) {
+                    val cursorX = (((liveElapsedMs % timelineSpanMs).toFloat() / timelineSpanMs.toFloat()) * w).coerceIn(0f, w)
+                    drawLine(
+                        color = if (isRecording) DawRed else DawGreen,
+                        start = Offset(cursorX, 0f),
+                        end = Offset(cursorX, h),
+                        strokeWidth = 2f
+                    )
+                }
             }
         }
     }
@@ -241,12 +249,14 @@ fun DawTab(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Barra superior de transporte e projeto
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(DawPanel)
                 .border(1.dp, DawBorder, RoundedCornerShape(10.dp))
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -264,7 +274,7 @@ fun DawTab(
                     focusedLabelColor = DawAmberSoft,
                     unfocusedLabelColor = DawMuted
                 ),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.width(170.dp)
             )
 
             Box(
@@ -341,6 +351,7 @@ fun DawTab(
             }
         }
 
+        // Lista de pistas + takes salvos
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -350,6 +361,7 @@ fun DawTab(
         ) {
             tracks.forEachIndexed { idx, track ->
                 val isSolo = activeSolo == idx
+                val isSilenced = track.muted || (activeSolo != null && !isSolo)
                 val isMic = track.sourceType == "VOZ / MIC"
                 val eventsCount = track.events.size
 
@@ -358,7 +370,7 @@ fun DawTab(
                         .fillMaxWidth()
                         .height(84.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(DawTrackBg)
+                        .background(if (isSilenced) DawTrackBg.copy(alpha = 0.65f) else DawTrackBg)
                         .border(
                             width = if (track.armed) 1.5.dp else 1.dp,
                             color = if (track.armed) DawAmber else DawBorder,
@@ -383,7 +395,7 @@ fun DawTab(
                                 text = track.name.ifBlank { "Pista ${idx + 1}" },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = DawText,
+                                color = if (isSilenced) DawMuted else DawText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -477,10 +489,7 @@ fun DawTab(
                         liveElapsedMs = elapsedMs,
                         soloTrackIdx = activeSolo,
                         trackIndex = idx,
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState())
-                            .width(560.dp)
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -496,7 +505,7 @@ fun DawTab(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "TAKES SALVOS",
+                        text = "TAKES SALVOS (${savedTakes.size})",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = DawAmberSoft
