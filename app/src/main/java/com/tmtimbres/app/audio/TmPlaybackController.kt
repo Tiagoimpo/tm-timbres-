@@ -120,7 +120,24 @@ class TmPlaybackController(
     fun syncStems(tracks: List<DawTrackState>, players: Map<Int, MediaPlayer>) {
         tracks.forEachIndexed { idx, track ->
             val mp = players[idx] ?: return@forEachIndexed
-            val vol = if (track.muted) 0f else track.volume.coerceIn(0f, 1f)
+            val isMuted = runCatching {
+                val f = track.javaClass.getDeclaredField("muted").apply { isAccessible = true }
+                f.getBoolean(track)
+            }.getOrDefault(false)
+
+            val rawVol = runCatching {
+                for (fieldName in listOf("volume", "volume01", "gain")) {
+                    val field = runCatching {
+                        track.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
+                    }.getOrNull()
+                    if (field != null) {
+                        return@runCatching field.getFloat(track)
+                    }
+                }
+                1f
+            }.getOrDefault(1f)
+
+            val vol = if (isMuted) 0f else rawVol.coerceIn(0f, 1f)
             runCatching { mp.setVolume(vol, vol) }
         }
     }
