@@ -11,26 +11,39 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.BackupBundle
@@ -49,10 +62,60 @@ import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 private fun noteName(midi: Int): String {
     val n = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
     return "${n[(midi % 12).coerceIn(0, 11)]}${(midi / 12) - 1}"
+}
+
+@Composable
+private fun SfLoadingBanner(
+    statusText: String,
+    progress01: Float
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0E1624), RoundedCornerShape(8.dp))
+            .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "⏳ $statusText",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                color = Color(0xFFFFB300),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${(progress01.coerceIn(0f, 1f) * 100f).toInt()}%",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                color = Color(0xFF00E5FF)
+            )
+        }
+        LinearProgressIndicator(
+            progress = { progress01.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xFF00E5FF),
+            trackColor = Color(0xFF1A2436)
+        )
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -114,8 +177,13 @@ fun TmTimbresApp(
     onExportWav: (String, List<DawTrackState>, (String?) -> Unit) -> Unit = { _, _, cb -> cb(null) }
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember(ctx) { ctx.getSharedPreferences("tm_timbres_folder_prefs", 0) }
     var sfFolderUriStr by rememberSaveable { mutableStateOf(prefs.getString("sf_folder_uri", "").orEmpty()) }
+
+    var sfLoadingActive by remember { mutableStateOf(false) }
+    var sfLoadingText by remember { mutableStateOf("") }
+    var sfLoadingProgress by remember { mutableFloatStateOf(0f) }
 
     val localVersionCode = remember(ctx) { runCatching { currentVersionCode(ctx) }.getOrDefault(0) }
     var remoteUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
@@ -200,70 +268,116 @@ fun TmTimbresApp(
         }
     }
 
-    fun syncFolderSfFiles(treeUri: Uri, targetSlotForScan: Int): List<SavedSfItem> {
-        val rootDocId = runCatching {
-            DocumentsContract.getTreeDocumentId(treeUri)
-        }.getOrNull() ?: return emptyList()
+    suspend fun loadSfPresetsAsync(slot: Int, path: String, label: String): LayerSfLoadResult {
+        return withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine { cont ->
+                onLoadLayerSfPath(slot, path, label) { res ->
+                    if (cont.isActive) cont.resume(res)
+                }
+            }
+        }
+    }
 
-        val mirrorDir = File(ctx.filesDir, "sf_folder_cache").apply { if (!exists()) mkdirs() }
-        val foundItems = mutableListOf<SavedSfItem>()
-        val resolver = ctx.contentResolver
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE
-        )
+    data class DiscoveredDocSf(
+        val docId: String,
+        val cleanName: String,
+        val relFolder: String,
+        val docSize: Long
+    )
 
-        fun walkDocId(docId: String, relFolder: String) {
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+    suspend fun syncFolderSfFilesAsync(treeUri: Uri, targetSlotForScan: Int): List<SavedSfItem> {
+        val discovered = withContext(Dispatchers.IO) {
+            val rootDocId = runCatching {
+                DocumentsContract.getTreeDocumentId(treeUri)
+            }.getOrNull() ?: return@withContext emptyList<DiscoveredDocSf>()
 
-                while (cursor.moveToNext()) {
-                    val childId = if (idCol >= 0) cursor.getString(idCol).orEmpty() else ""
-                    val cleanName = if (nameCol >= 0) cursor.getString(nameCol)?.trim().orEmpty() else ""
-                    val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
-                    val docSize = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+            val list = mutableListOf<DiscoveredDocSf>()
+            val resolver = ctx.contentResolver
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
+            )
 
-                    if (childId.isBlank() || cleanName.isBlank()) continue
+            fun walkDocId(docId: String, relFolder: String) {
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
 
-                    if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        val nextRel = if (relFolder.isBlank()) cleanName else "$relFolder/$cleanName"
-                        walkDocId(childId, nextRel)
-                    } else if (cleanName.endsWith(".sf2", ignoreCase = true)) {
-                        val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                        val safeSubDir = if (relFolder.isBlank()) mirrorDir else File(mirrorDir, relFolder).apply { mkdirs() }
-                        val localFile = File(safeSubDir, cleanName)
-                        val shouldCopy = !localFile.exists() ||
-                            (docSize > 0L && localFile.length() != docSize)
-                        if (shouldCopy) {
-                            runCatching {
-                                resolver.openInputStream(childUri)?.use { input ->
-                                    FileOutputStream(localFile).use { output ->
-                                        input.copyTo(output)
-                                    }
-                                }
-                            }
-                        }
-                        if (localFile.exists() && localFile.length() > 0L) {
-                            foundItems.add(
-                                SavedSfItem(
-                                    category = relFolder.ifBlank { "Pasta SF2" },
-                                    name = cleanName,
-                                    path = localFile.absolutePath
-                                )
-                            )
+                    while (cursor.moveToNext()) {
+                        val childId = if (idCol >= 0) cursor.getString(idCol).orEmpty() else ""
+                        val cleanName = if (nameCol >= 0) cursor.getString(nameCol)?.trim().orEmpty() else ""
+                        val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                        val docSize = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+
+                        if (childId.isBlank() || cleanName.isBlank()) continue
+
+                        if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            val nextRel = if (relFolder.isBlank()) cleanName else "$relFolder/$cleanName"
+                            walkDocId(childId, nextRel)
+                        } else if (cleanName.endsWith(".sf2", ignoreCase = true)) {
+                            list.add(DiscoveredDocSf(childId, cleanName, relFolder, docSize))
                         }
                     }
                 }
             }
+
+            walkDocId(rootDocId, "")
+            list.sortedBy { it.cleanName.lowercase() }
         }
 
-        walkDocId(rootDocId, "")
+        val mirrorDir = File(ctx.filesDir, "sf_folder_cache").apply { if (!exists()) mkdirs() }
+        val foundItems = mutableListOf<SavedSfItem>()
+        val total = discovered.size.coerceAtLeast(1)
+
+        discovered.forEachIndexed { index, docSf ->
+            sfLoadingActive = true
+            sfLoadingText = "CARREGANDO TIMBRES (${index + 1}/${discovered.size}): ${docSf.cleanName}"
+            sfLoadingProgress = index.toFloat() / total.toFloat()
+
+            val localFile = withContext(Dispatchers.IO) {
+                val safeSubDir = if (docSf.relFolder.isBlank()) {
+                    mirrorDir
+                } else {
+                    File(mirrorDir, docSf.relFolder).apply { mkdirs() }
+                }
+                val targetFile = File(safeSubDir, docSf.cleanName)
+                val shouldCopy = !targetFile.exists() ||
+                    (docSf.docSize > 0L && targetFile.length() != docSf.docSize)
+                if (shouldCopy) {
+                    runCatching {
+                        val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docSf.docId)
+                        ctx.contentResolver.openInputStream(childUri)?.use { input ->
+                            FileOutputStream(targetFile).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                    }
+                }
+                if (targetFile.exists() && targetFile.length() > 0L) targetFile else null
+            }
+
+            if (localFile != null) {
+                val item = SavedSfItem(
+                    category = docSf.relFolder.ifBlank { "Pasta SF2" },
+                    name = docSf.cleanName,
+                    path = localFile.absolutePath
+                )
+                foundItems.add(item)
+
+                if (!sfPresetsByPath.containsKey(item.path)) {
+                    sfLoadingText = "LENDO PRESETS (${index + 1}/${discovered.size}): ${docSf.cleanName}"
+                    val r = loadSfPresetsAsync(targetSlotForScan, item.path, "${item.category}/${item.name}")
+                    if (r.ok && r.presets.isNotEmpty()) {
+                        sfPresetsByPath[item.path] = r.presets
+                    }
+                }
+            }
+        }
 
         val activePaths = foundItems.map { it.path }.toSet()
         sfPresetsByPath.keys.toList().forEach { oldPath ->
@@ -272,53 +386,62 @@ fun TmTimbresApp(
             }
         }
 
-        foundItems.forEach { item ->
-            if (!sfPresetsByPath.containsKey(item.path)) {
-                val lbl = "${item.category}/${item.name}"
-                onLoadLayerSfPath(targetSlotForScan, item.path, lbl) { r ->
-                    if (r.ok && r.presets.isNotEmpty()) {
-                        sfPresetsByPath[item.path] = r.presets
-                    }
-                }
-            }
-        }
-
-        return foundItems.sortedBy { it.name.lowercase() }
+        sfLoadingProgress = 1f
+        return foundItems
     }
 
-    fun refreshSavedSfLibrary(targetSlotForScan: Int) {
-        val savedList = runCatching { onListSavedSfs() }
-            .getOrDefault(emptyList())
-            .filter { it.path.isNotBlank() && it.name.isNotBlank() }
-
-        val folderList = if (sfFolderUriStr.isNotBlank()) {
-            runCatching { syncFolderSfFiles(Uri.parse(sfFolderUriStr), targetSlotForScan) }
-                .getOrDefault(emptyList())
-        } else {
-            emptyList()
-        }
-
-        val merged = (folderList + savedList)
-            .distinctBy { it.path.ifBlank { "${it.category}/${it.name}" } }
-
-        sfItems = merged
-
-        val validPaths = merged.map { it.path }.filter { it.isNotBlank() }.toSet()
-        sfPresetsByPath.keys.toList().forEach { cachedPath ->
-            if (cachedPath !in validPaths) {
-                sfPresetsByPath.remove(cachedPath)
+    fun refreshSavedSfLibrary(targetSlotForScan: Int, showBanner: Boolean = true) {
+        scope.launch {
+            if (showBanner) {
+                sfLoadingActive = true
+                sfLoadingText = "CARREGANDO TIMBRES..."
+                sfLoadingProgress = 0.05f
             }
-        }
 
-        merged.forEach { item ->
-            val lbl = "${item.category}/${item.name}"
-            if (!sfPresetsByPath.containsKey(item.path)) {
-                onLoadLayerSfPath(targetSlotForScan, item.path, lbl) { r ->
+            val savedList = withContext(Dispatchers.IO) {
+                runCatching { onListSavedSfs() }
+                    .getOrDefault(emptyList())
+                    .filter { it.path.isNotBlank() && it.name.isNotBlank() }
+            }
+
+            val folderList = if (sfFolderUriStr.isNotBlank()) {
+                runCatching { syncFolderSfFilesAsync(Uri.parse(sfFolderUriStr), targetSlotForScan) }
+                    .getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+
+            val merged = (folderList + savedList)
+                .distinctBy { it.path.ifBlank { "${it.category}/${it.name}" } }
+
+            sfItems = merged
+
+            val validPaths = merged.map { it.path }.filter { it.isNotBlank() }.toSet()
+            sfPresetsByPath.keys.toList().forEach { cachedPath ->
+                if (cachedPath !in validPaths) {
+                    sfPresetsByPath.remove(cachedPath)
+                }
+            }
+
+            merged.forEachIndexed { idx, item ->
+                if (!sfPresetsByPath.containsKey(item.path)) {
+                    if (showBanner) {
+                        sfLoadingActive = true
+                        sfLoadingText = "CARREGANDO TIMBRES (${idx + 1}/${merged.size}): ${item.name}"
+                        sfLoadingProgress = (idx.toFloat() / merged.size.coerceAtLeast(1).toFloat())
+                    }
+                    val lbl = "${item.category}/${item.name}"
+                    val r = loadSfPresetsAsync(targetSlotForScan, item.path, lbl)
                     if (r.ok && r.presets.isNotEmpty()) {
                         sfPresetsByPath[item.path] = r.presets
                     }
                 }
             }
+
+            sfLoadingActive = false
+            sfLoadingText = ""
+            sfLoadingProgress = 0f
+            isImportingSf = false
         }
     }
 
@@ -331,11 +454,13 @@ fun TmTimbresApp(
             sfFolderUriStr = uri.toString()
             prefs.edit().putString("sf_folder_uri", sfFolderUriStr).apply()
             isImportingSf = true
+            sfLoadingActive = true
+            sfLoadingText = "CARREGANDO TIMBRES DA PASTA..."
+            sfLoadingProgress = 0.05f
             val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
-            refreshSavedSfLibrary(target)
-            isImportingSf = false
             state.dialog = "pick_sf"
-            Toast.makeText(ctx, "Pasta SF2 vinculada e atualizada!", Toast.LENGTH_SHORT).show()
+            refreshSavedSfLibrary(target, showBanner = true)
+            Toast.makeText(ctx, "Pasta vinculada! Carregando timbres...", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -469,7 +594,7 @@ fun TmTimbresApp(
 
     fun openSfSelectorFor(targetSlot: Int) {
         val safeSlot = targetSlot.coerceIn(0, state.layers.lastIndex)
-        refreshSavedSfLibrary(safeSlot)
+        refreshSavedSfLibrary(safeSlot, showBanner = sfFolderUriStr.isNotBlank())
         state.slotIdx = safeSlot
         state.previewLayerBackup = state.layers[safeSlot]
         state.selectedSfGroup = null
@@ -554,7 +679,7 @@ fun TmTimbresApp(
 
     DisposableEffect(Unit) {
         if (sfFolderUriStr.isNotBlank()) {
-            refreshSavedSfLibrary(0)
+            refreshSavedSfLibrary(0, showBanner = true)
         }
         onRegisterAutoAudioSelected { id, label ->
             state.audioId = id
@@ -644,10 +769,13 @@ fun TmTimbresApp(
         if (uris.isNotEmpty()) {
             val target = state.slotIdx.coerceIn(0, state.layers.lastIndex)
             isImportingSf = true
+            sfLoadingActive = true
+            sfLoadingText = "CARREGANDO TIMBRES IMPORTADOS..."
+            sfLoadingProgress = 0.25f
             startSelectorInsideGroup = false
             state.dialog = "pick_sf"
             onImportSoundFontsBatch(target, uris) { res ->
-                refreshSavedSfLibrary(target)
+                refreshSavedSfLibrary(target, showBanner = true)
                 var hasMultiplePresets = false
                 if (res.ok && target in state.layers.indices && res.path.isNotBlank()) {
                     if (res.presets.isNotEmpty()) {
@@ -680,6 +808,7 @@ fun TmTimbresApp(
             }
         } else {
             isImportingSf = false
+            sfLoadingActive = false
             startSelectorInsideGroup = false
             state.dialog = "pick_sf"
         }
@@ -710,6 +839,13 @@ fun TmTimbresApp(
                 },
                 onPanic = { execControl("panic") }
             )
+
+            if (sfLoadingActive) {
+                SfLoadingBanner(
+                    statusText = sfLoadingText.ifBlank { "CARREGANDO TIMBRES..." },
+                    progress01 = sfLoadingProgress
+                )
+            }
 
             val pendingUpdate = remoteUpdate
             if (pendingUpdate != null && pendingUpdate.versionCode > localVersionCode && !updateDismissed) {
@@ -1104,7 +1240,7 @@ fun TmTimbresApp(
                 currentPresetName = currentLayer.presetName,
                 currentSfLabel = currentLayer.sfLabel,
                 options = timbreOptions,
-                isImporting = isImportingSf,
+                isImporting = isImportingSf || sfLoadingActive,
                 startInsideGroup = startSelectorInsideGroup,
                 onImportSf = {
                     state.slotIdx = activeSlot
@@ -1133,7 +1269,13 @@ fun TmTimbresApp(
                     }
 
                     if (!alreadySameSfLoaded && sfFileExists) {
+                        sfLoadingActive = true
+                        sfLoadingText = "CARREGANDO TIMBRE: ${chosen.presetName.ifBlank { chosen.sfLabel }}"
+                        sfLoadingProgress = 0.5f
                         onLoadLayerSfPath(activeSlot, matchedSf!!.path, chosen.sfLabel) { r ->
+                            sfLoadingActive = false
+                            sfLoadingText = ""
+                            sfLoadingProgress = 0f
                             val targetPresetIdx = if (r.ok && r.presets.indices.contains(chosen.presetIndex)) {
                                 chosen.presetIndex
                             } else {
@@ -1157,7 +1299,7 @@ fun TmTimbresApp(
                     }
                 },
                 onDismiss = {
-                    if (!isImportingSf) {
+                    if (!isImportingSf && !sfLoadingActive) {
                         saveAll()
                         startSelectorInsideGroup = false
                         state.dialog = null
