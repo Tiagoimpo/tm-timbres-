@@ -51,6 +51,8 @@ import com.tmtimbres.app.ui.tabs.FadersTab
 import com.tmtimbres.app.ui.tabs.PadsTab
 import com.tmtimbres.app.ui.tabs.PianoTab
 import com.tmtimbres.app.ui.tabs.StudyAiTab
+import com.tmtimbres.app.ui.tabs.TimbrePresetOption
+import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
 import kotlinx.coroutines.launch
 
 private fun noteName(midi: Int): String {
@@ -330,10 +332,7 @@ fun TmTimbresApp(
             val i = id.removePrefix("slot_").removeSuffix("_vol").toIntOrNull()?.minus(1)
             if (i != null && i in state.layers.indices) {
                 val v = ccVal.coerceIn(0, 127) / 127f
-                state.layers[i] = state.layers[i].copy(
-                    volume01 = v,
-                    enabled = if (v > 0.01f) true else state.layers[i].enabled
-                ).also(onLayerChanged)
+                state.layers[i] = state.layers[i].copy(volume01 = v).also(onLayerChanged)
             }
             return
         }
@@ -682,7 +681,7 @@ fun TmTimbresApp(
                         onStopPads = playback::releaseActivePads,
                         onPadVolumeChange = { v ->
                             state.padVolume01 = v
-                            state.layers[safePadIdx] = state.layers[safePadIdx].copy(volume01 = v, enabled = true).also(onLayerChanged)
+                            state.layers[safePadIdx] = state.layers[safePadIdx].copy(volume01 = v).also(onLayerChanged)
                         },
                         onTriggerChromaticNote = { notes, lbl, vel ->
                             playback.triggerChromaticNotes(notes, lbl, vel)
@@ -876,7 +875,12 @@ fun TmTimbresApp(
                             state.learnLabel = lbl
                             state.dialog = "midi_learn"
                         },
-                        onLayerChanged = onLayerChanged,
+                        onLayerChanged = { updated ->
+                            if (updated.index in state.layers.indices) {
+                                state.layers[updated.index] = updated
+                            }
+                            onLayerChanged(updated)
+                        },
                         onSaveAll = ::saveAll,
                         onPressNote = ::noteDown,
                         onReleaseNote = ::noteUp,
@@ -904,137 +908,217 @@ fun TmTimbresApp(
             )
         }
 
-        TmAppDialogs(
-            ctx = ctx,
-            dialog = state.dialog,
-            slotIdx = state.slotIdx,
-            layers = state.layers,
-            visibleFaders = state.visibleFaders,
-            onUpdateVisibleFaders = { v: Int -> state.visibleFaders = v },
-            sfItems = sfItems,
-            savedSfList = sfItems,
-            presetsCache = state.presetsCache,
-            presetCache = state.presetsCache.mapKeys { it.key.toString() }.toMap(),
-            previewLayerBackup = state.previewLayerBackup,
-            onClearPreviewBackup = { state.previewLayerBackup = null },
-            selectedSfGroup = state.selectedSfGroup,
-            onSelectSfGroup = { grp: String? -> state.selectedSfGroup = grp },
-            insideSfPresets = state.insideSfPresets,
-            onSetInsideSfPresets = { inside: Boolean -> state.insideSfPresets = inside },
-            onLaunchSfPicker = { sfPicker.launch(arrayOf("*/*")) },
-            onLoadLayerSfPath = onLoadLayerSfPath,
-            onLayerChanged = onLayerChanged,
-            onSaveAll = ::saveAll,
-            masterMeter01 = if (state.muted) 0f else state.masterVol,
-            onChangeMasterVol = { v: Float ->
-                state.masterVol = v
-                state.muted = v <= 0.01f
-                onMasterGain(if (state.muted) 0f else state.masterVol)
-            },
-            onSaveMasterVol = ::saveAll,
-            panicAllNotes = { execControl("panic") },
-            scenes = state.scenes.toMap(),
-            onSaveScene = { name: String ->
-                state.scenes[name] = state.layers.toList()
-                activeScene = name
-                saveAll()
-            },
-            profiles = state.profiles.mapValues { it.value.toMap() },
-            activeProfile = state.activeProf,
-            onSelectProfile = { name: String ->
-                switchProfile(name, false)
-                saveAll()
-            },
-            onCreateProfile = { name: String ->
-                switchProfile(name, true)
-                saveAll()
-            },
-            learnId = state.learnId,
-            learnLabel = state.learnLabel,
-            lastMidiSignal = state.lastMidiSignal,
-            midiMap = state.midiMap,
-            ccInput = state.ccInput,
-            onCcInputChange = { cc: String -> state.ccInput = cc },
-            onClearLearn = { state.learnId = null },
-            backupText = state.backupText,
-            onBackupTextChange = { txt: String -> state.backupText = txt },
-            onCopyClipboard = onCopyClipboard,
-            onPasteClipboard = onPasteClipboard,
-            onImportBackupJson = onImportBackupJson,
-            onSwitchProfile = { name: String, copy: Boolean -> switchProfile(name, copy) },
-            onReplaceProfiles = { newProfs: Map<String, Map<String, String>> ->
-                state.profiles.clear()
-                newProfs.forEach { (k, v) -> state.profiles[k] = v.toMutableMap() }
-            },
-            onReplaceScenes = { newScenes: Map<String, List<LayerUiState>> ->
-                state.scenes.clear()
-                state.scenes.putAll(newScenes)
-            },
-            onApplyScene = ::applyScene,
-            onPickSfForLayer = { target: Int ->
-                state.slotIdx = target
-                sfPicker.launch(arrayOf("*/*"))
-            },
-            onSelectSfItemForLayer = { idx: Int, item: SavedSfItem ->
-                val lbl = "${item.category}/${item.name}"
-                onLoadLayerSfPath(idx, item.path, lbl) { r ->
-                    if (r.ok && idx in state.layers.indices) {
-                        state.presetsCache[idx] = r.presets
-                        val updated = state.layers[idx].copy(
-                            sfPath = item.path,
-                            sfLabel = r.label,
-                            presetIndex = 0,
-                            presetName = r.presets.firstOrNull() ?: item.name.substringBeforeLast("."),
-                            enabled = true
-                        )
+        if (state.dialog != "pick_sf") {
+            TmAppDialogs(
+                ctx = ctx,
+                dialog = state.dialog,
+                slotIdx = state.slotIdx,
+                layers = state.layers,
+                visibleFaders = state.visibleFaders,
+                onUpdateVisibleFaders = { v: Int -> state.visibleFaders = v },
+                sfItems = sfItems,
+                savedSfList = sfItems,
+                presetsCache = state.presetsCache,
+                presetCache = state.presetsCache.mapKeys { it.key.toString() }.toMap(),
+                previewLayerBackup = state.previewLayerBackup,
+                onClearPreviewBackup = { state.previewLayerBackup = null },
+                selectedSfGroup = state.selectedSfGroup,
+                onSelectSfGroup = { grp: String? -> state.selectedSfGroup = grp },
+                insideSfPresets = state.insideSfPresets,
+                onSetInsideSfPresets = { inside: Boolean -> state.insideSfPresets = inside },
+                onLaunchSfPicker = { sfPicker.launch(arrayOf("*/*")) },
+                onLoadLayerSfPath = onLoadLayerSfPath,
+                onLayerChanged = { updated ->
+                    if (updated.index in state.layers.indices) {
+                        state.layers[updated.index] = updated
+                    }
+                    onLayerChanged(updated)
+                },
+                onSaveAll = ::saveAll,
+                masterMeter01 = if (state.muted) 0f else state.masterVol,
+                onChangeMasterVol = { v: Float ->
+                    state.masterVol = v
+                    state.muted = v <= 0.01f
+                    onMasterGain(if (state.muted) 0f else state.masterVol)
+                },
+                onSaveMasterVol = ::saveAll,
+                panicAllNotes = { execControl("panic") },
+                scenes = state.scenes.toMap(),
+                onSaveScene = { name: String ->
+                    state.scenes[name] = state.layers.toList()
+                    activeScene = name
+                    saveAll()
+                },
+                profiles = state.profiles.mapValues { it.value.toMap() },
+                activeProfile = state.activeProf,
+                onSelectProfile = { name: String ->
+                    switchProfile(name, false)
+                    saveAll()
+                },
+                onCreateProfile = { name: String ->
+                    switchProfile(name, true)
+                    saveAll()
+                },
+                learnId = state.learnId,
+                learnLabel = state.learnLabel,
+                lastMidiSignal = state.lastMidiSignal,
+                midiMap = state.midiMap,
+                ccInput = state.ccInput,
+                onCcInputChange = { cc: String -> state.ccInput = cc },
+                onClearLearn = { state.learnId = null },
+                backupText = state.backupText,
+                onBackupTextChange = { txt: String -> state.backupText = txt },
+                onCopyClipboard = onCopyClipboard,
+                onPasteClipboard = onPasteClipboard,
+                onImportBackupJson = onImportBackupJson,
+                onSwitchProfile = { name: String, copy: Boolean -> switchProfile(name, copy) },
+                onReplaceProfiles = { newProfs: Map<String, Map<String, String>> ->
+                    state.profiles.clear()
+                    newProfs.forEach { (k, v) -> state.profiles[k] = v.toMutableMap() }
+                },
+                onReplaceScenes = { newScenes: Map<String, List<LayerUiState>> ->
+                    state.scenes.clear()
+                    state.scenes.putAll(newScenes)
+                },
+                onApplyScene = ::applyScene,
+                onPickSfForLayer = { target: Int ->
+                    state.slotIdx = target
+                    sfPicker.launch(arrayOf("*/*"))
+                },
+                onSelectSfItemForLayer = { idx: Int, item: SavedSfItem ->
+                    val lbl = "${item.category}/${item.name}"
+                    onLoadLayerSfPath(idx, item.path, lbl) { r ->
+                        if (r.ok && idx in state.layers.indices) {
+                            state.presetsCache[idx] = r.presets
+                            val updated = state.layers[idx].copy(
+                                sfPath = item.path,
+                                sfLabel = r.label,
+                                presetIndex = 0,
+                                presetName = r.presets.firstOrNull() ?: item.name.substringBeforeLast("."),
+                                enabled = true
+                            )
+                            state.layers[idx] = updated
+                            onLayerChanged(updated)
+                            saveAll()
+                        }
+                    }
+                },
+                onSelectPresetForLayer = { idx: Int, pi: Int, pn: String ->
+                    if (idx in state.layers.indices) {
+                        val updated = state.layers[idx].copy(presetIndex = pi, presetName = pn)
                         state.layers[idx] = updated
                         onLayerChanged(updated)
                         saveAll()
                     }
+                },
+                onToggleLayer = { idx: Int, enabled: Boolean ->
+                    if (idx in state.layers.indices) {
+                        val updated = state.layers[idx].copy(enabled = enabled)
+                        state.layers[idx] = updated
+                        onLayerChanged(updated)
+                        saveAll()
+                        if (!enabled) onAllNotesOff()
+                    }
+                },
+                onUpdateLayerRange = { idx: Int, minK: Int, maxK: Int ->
+                    if (idx in state.layers.indices) {
+                        val updated = state.layers[idx].copy(minKey = minK, maxKey = maxK)
+                        state.layers[idx] = updated
+                        onLayerChanged(updated)
+                        saveAll()
+                    }
+                },
+                onUpdateLayerOctave = { idx: Int, octOffset: Int ->
+                    if (idx in state.layers.indices) {
+                        val updated = state.layers[idx].copy(octaveOffset = octOffset)
+                        state.layers[idx] = updated
+                        onLayerChanged(updated)
+                        saveAll()
+                    }
+                },
+                onChangeLayerVol = { idx: Int, vol: Float ->
+                    if (idx in state.layers.indices) {
+                        val updated = state.layers[idx].copy(volume01 = vol)
+                        state.layers[idx] = updated
+                        onLayerChanged(updated)
+                    }
+                },
+                onSaveLayerVol = ::saveAll,
+                onCloseDialog = { state.dialog = null }
+            )
+        } else {
+            val activeSlot = state.slotIdx.coerceIn(0, state.layers.lastIndex)
+            val currentLayer = state.layers[activeSlot]
+            val cachedPresets = state.presetsCache[activeSlot].orEmpty()
+
+            val timbreOptions = remember(activeSlot, cachedPresets, sfItems, currentLayer.sfLabel) {
+                if (cachedPresets.isNotEmpty()) {
+                    cachedPresets.mapIndexed { idx, pName ->
+                        TimbrePresetOption(
+                            presetIndex = idx,
+                            presetName = pName,
+                            sfLabel = currentLayer.sfLabel
+                        )
+                    }
+                } else if (sfItems.isNotEmpty()) {
+                    sfItems.mapIndexed { idx, sf ->
+                        TimbrePresetOption(
+                            presetIndex = idx,
+                            presetName = sf.name.substringBeforeLast("."),
+                            sfLabel = "${sf.category}/${sf.name}"
+                        )
+                    }
+                } else {
+                    emptyList()
                 }
-            },
-            onSelectPresetForLayer = { idx: Int, pi: Int, pn: String ->
-                if (idx in state.layers.indices) {
-                    val updated = state.layers[idx].copy(presetIndex = pi, presetName = pn, enabled = true)
-                    state.layers[idx] = updated
-                    onLayerChanged(updated)
-                    saveAll()
+            }
+
+            TimbreSelectorModal(
+                channelIndex = activeSlot,
+                currentPresetIndex = currentLayer.presetIndex,
+                currentPresetName = currentLayer.presetName,
+                currentSfLabel = currentLayer.sfLabel,
+                options = timbreOptions,
+                onSelectPreset = { chosen ->
+                    val matchedSf = sfItems.firstOrNull {
+                        "${it.category}/${it.name}" == chosen.sfLabel
+                    }
+                    if (matchedSf != null) {
+                        onLoadLayerSfPath(activeSlot, matchedSf.path, chosen.sfLabel) { r ->
+                            val targetPresetIdx = if (r.ok && r.presets.indices.contains(chosen.presetIndex)) {
+                                chosen.presetIndex
+                            } else {
+                                0
+                            }
+                            val targetPresetName = if (r.ok && r.presets.indices.contains(targetPresetIdx)) {
+                                r.presets[targetPresetIdx]
+                            } else {
+                                chosen.presetName
+                            }
+                            val updated = state.layers[activeSlot].copy(
+                                sfPath = matchedSf.path,
+                                sfLabel = if (r.ok) r.label else chosen.sfLabel,
+                                presetIndex = targetPresetIdx,
+                                presetName = targetPresetName
+                            )
+                            state.layers[activeSlot] = updated
+                            onLayerChanged(updated)
+                            saveAll()
+                        }
+                    } else {
+                        val updated = state.layers[activeSlot].copy(
+                            presetIndex = chosen.presetIndex,
+                            presetName = chosen.presetName
+                        )
+                        state.layers[activeSlot] = updated
+                        onLayerChanged(updated)
+                        saveAll()
+                    }
+                },
+                onDismiss = {
+                    state.dialog = null
                 }
-            },
-            onToggleLayer = { idx: Int, enabled: Boolean ->
-                if (idx in state.layers.indices) {
-                    val updated = state.layers[idx].copy(enabled = enabled)
-                    state.layers[idx] = updated
-                    onLayerChanged(updated)
-                    saveAll()
-                    if (!enabled) onAllNotesOff()
-                }
-            },
-            onUpdateLayerRange = { idx: Int, minK: Int, maxK: Int ->
-                if (idx in state.layers.indices) {
-                    val updated = state.layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true)
-                    state.layers[idx] = updated
-                    onLayerChanged(updated)
-                    saveAll()
-                }
-            },
-            onUpdateLayerOctave = { idx: Int, octOffset: Int ->
-                if (idx in state.layers.indices) {
-                    val updated = state.layers[idx].copy(octaveOffset = octOffset, enabled = true)
-                    state.layers[idx] = updated
-                    onLayerChanged(updated)
-                    saveAll()
-                }
-            },
-            onChangeLayerVol = { idx: Int, vol: Float ->
-                if (idx in state.layers.indices) {
-                    val updated = state.layers[idx].copy(volume01 = vol, enabled = true)
-                    state.layers[idx] = updated
-                    onLayerChanged(updated)
-                }
-            },
-            onSaveLayerVol = ::saveAll,
-            onCloseDialog = { state.dialog = null }
-        )
+            )
+        }
     }
 }
