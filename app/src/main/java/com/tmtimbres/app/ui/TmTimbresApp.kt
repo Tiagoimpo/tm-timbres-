@@ -11,10 +11,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,10 +29,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AiChatMessage
 import com.tmtimbres.app.model.AudioDeviceEntry
@@ -50,7 +56,6 @@ import com.tmtimbres.app.ui.tabs.ConfigTab
 import com.tmtimbres.app.ui.tabs.DawTab
 import com.tmtimbres.app.ui.tabs.FadersTab
 import com.tmtimbres.app.ui.tabs.PadsTab
-import com.tmtimbres.app.ui.tabs.PianoTab
 import com.tmtimbres.app.ui.tabs.StudyAiTab
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
@@ -151,6 +156,7 @@ fun TmTimbresApp(
             while (layers.size < 12) {
                 layers.add(LayerUiState(index = layers.size))
             }
+            visibleFaders = 4
             bufferBursts = initialBufferBursts.coerceIn(1, 6)
             autoMidi = initialAutoConnectMidi
             concurrent = initialConcurrentAudio
@@ -541,15 +547,11 @@ fun TmTimbresApp(
                     state.selectedSfGroup = res.label
                     state.insideSfPresets = true
                     startSelectorInsideGroup = true
-                    state.dialog = "pick_sf"
-                } else if (uris.size == 1 && res.ok && !hasMultiplePresets) {
+                } else {
                     state.insideSfPresets = false
                     startSelectorInsideGroup = false
-                    state.dialog = null
-                } else {
-                    startSelectorInsideGroup = false
-                    state.dialog = "pick_sf"
                 }
+                state.dialog = "pick_sf"
             }
         } else {
             isImportingSf = false
@@ -587,15 +589,11 @@ fun TmTimbresApp(
                     state.selectedSfGroup = res.label
                     state.insideSfPresets = true
                     startSelectorInsideGroup = true
-                    state.dialog = "pick_sf"
-                } else if (res.ok) {
+                } else {
                     state.insideSfPresets = false
                     startSelectorInsideGroup = false
-                    state.dialog = null
-                } else {
-                    startSelectorInsideGroup = false
-                    state.dialog = "pick_sf"
                 }
+                state.dialog = "pick_sf"
             }
         } else {
             isImportingSf = false
@@ -756,42 +754,21 @@ fun TmTimbresApp(
                 }
 
                 3 -> {
-                    PianoTab(
-                        layers = state.layers,
-                        visibleFaders = state.visibleFaders,
-                        octave = state.octave,
-                        sustain = state.sustain,
-                        rhythm = state.rhythm,
-                        rhythmOn = playback.rhythmOn,
-                        bpm = state.bpm,
-                        pressedNotes = state.pressed,
-                        onSelectRhythm = { r ->
-                            state.rhythm = r
-                            state.bpm = r.defaultBpm
-                            if (playback.rhythmOn) playback.startRhythm(state.rhythm, state.bpm, state.rhythmVol, state.muted)
-                        },
-                        onToggleRhythm = {
-                            if (playback.rhythmOn) playback.stopRhythm()
-                            else playback.startRhythm(state.rhythm, state.bpm, state.rhythmVol, state.muted)
-                        },
-                        onExecControl = { execControl(it) },
-                        onToggleLayerEnabled = { idx ->
-                            if (idx in state.layers.indices) {
-                                val next = !state.layers[idx].enabled
-                                state.layers[idx] = state.layers[idx].copy(enabled = next).also(onLayerChanged)
-                                saveAll()
-                                if (!next) onAllNotesOff()
-                            }
-                        },
-                        onOpenSfSelector = ::openSfSelectorFor,
-                        onImportSf = { batchSfPicker.launch(arrayOf("*/*")) },
-                        onStartPad = { note, vol -> onStartInfinitePad(note, vol) },
-                        onChangePadNote = { note -> onSetInfinitePadNote(note) },
-                        onStopPad = { onStopInfinitePad() },
-                        onPressNote = ::noteDown,
-                        onReleaseNote = ::noteUp,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .weight(1f)
+                            .background(Color(0xFF090C10)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "PIANO DESATIVADO TEMPORARIAMENTE",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFF64748B)
+                        )
+                    }
                 }
 
                 6 -> {
@@ -1256,7 +1233,21 @@ fun TmTimbresApp(
                     val matchedSf = sfItems.firstOrNull {
                         "${it.category}/${it.name}" == chosen.sfLabel
                     }
-                    if (matchedSf != null) {
+                    val activeLayerNow = state.layers[activeSlot]
+                    val alreadySameSfLoaded = matchedSf != null &&
+                        activeLayerNow.sfPath == matchedSf.path &&
+                        activeLayerNow.sfPath.isNotBlank()
+
+                    if (alreadySameSfLoaded) {
+                        val updated = activeLayerNow.copy(
+                            presetIndex = chosen.presetIndex.coerceAtLeast(0),
+                            presetName = chosen.presetName.ifBlank { activeLayerNow.presetName },
+                            enabled = true
+                        )
+                        state.layers[activeSlot] = updated
+                        onLayerChanged(updated)
+                        saveAll()
+                    } else if (matchedSf != null) {
                         onLoadLayerSfPath(activeSlot, matchedSf.path, chosen.sfLabel) { r ->
                             val targetPresetIdx = if (r.ok && r.presets.indices.contains(chosen.presetIndex)) {
                                 chosen.presetIndex
@@ -1280,8 +1271,8 @@ fun TmTimbresApp(
                             saveAll()
                         }
                     } else {
-                        val updated = state.layers[activeSlot].copy(
-                            presetIndex = chosen.presetIndex,
+                        val updated = activeLayerNow.copy(
+                            presetIndex = chosen.presetIndex.coerceAtLeast(0),
                             presetName = chosen.presetName,
                             enabled = true
                         )
