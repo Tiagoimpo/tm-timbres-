@@ -2,19 +2,14 @@ package com.tmtimbres.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,22 +31,21 @@ import com.tmtimbres.app.network.AppUpdateInfo
 
 @Composable
 fun TmTopBar(
-    currentTab: Int,
-    onSelectTab: (Int) -> Unit,
+    currentTab: Int = 0,
+    onSelectTab: (Int) -> Unit = {},
     onSave: () -> Unit,
     onPanic: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier
+        modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF0E131B))
             .border(1.dp, Color(0xFF232C3D), RoundedCornerShape(14.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Box(
             modifier = Modifier
@@ -62,78 +56,49 @@ fun TmTopBar(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                "TM TIMBRES",
+                text = "TM TIMBRES · FADERS",
                 color = Color(0xFFFFCA28),
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 12.sp,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        listOf(
-            0 to "Faders",
-            3 to "Piano",
-            6 to "Pads",
-            1 to "DAW",
-            2 to "Estudo / IA",
-            7 to "Config"
-        ).forEach { (tabIndex, label) ->
-            val selected = currentTab == tabIndex
-            Box(
-                modifier = Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) Color(0xFFFFB300) else Color(0xFF171E2B))
-                    .border(
-                        width = 1.dp,
-                        color = if (selected) Color(0xFFFFE082) else Color(0xFF283246),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .clickable { onSelectTab(tabIndex) }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Button(
+                onClick = onSave,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF1E3A5F),
+                    contentColor = Color(0xFFE0F2FE)
+                ),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Text("Salvar", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+
+            OutlinedButton(
+                onClick = onPanic,
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color(0xFF2B1114),
+                    contentColor = Color(0xFFFF6B6B)
+                ),
+                modifier = Modifier.height(32.dp)
             ) {
                 Text(
-                    text = label,
+                    text = "PANIC",
                     fontSize = 11.sp,
-                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    color = if (selected) Color(0xFF0B0F17) else Color(0xFFE2E8F0),
+                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 1
                 )
             }
-        }
-
-        Spacer(Modifier.width(2.dp))
-
-        Button(
-            onClick = onSave,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF1E3A5F),
-                contentColor = Color(0xFFE0F2FE)
-            ),
-            modifier = Modifier.height(32.dp)
-        ) {
-            Text("Salvar", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-
-        OutlinedButton(
-            onClick = onPanic,
-            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = Color(0xFF2B1114),
-                contentColor = Color(0xFFFF6B6B)
-            ),
-            modifier = Modifier.height(32.dp)
-        ) {
-            Text(
-                "PANIC",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
-            )
         }
     }
 }
@@ -146,7 +111,7 @@ fun TmUpdateBanner(
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF28200B))
@@ -195,7 +160,7 @@ fun TmDisconnectBanner(
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF3B1518))
