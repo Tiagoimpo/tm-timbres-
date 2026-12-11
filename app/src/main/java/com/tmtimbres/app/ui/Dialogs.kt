@@ -431,7 +431,6 @@ fun TmAppDialogs(
                                         )
                                         .clickable {
                                             onSelectPresetForLayer(safeIdx, pi, pn)
-                                            onSaveAll()
                                         }
                                         .padding(10.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -502,7 +501,6 @@ fun TmAppDialogs(
                                                 onSetInsideSfPresets(true)
                                             }
                                             onSelectSfItemForLayer(safeIdx, item)
-                                            onSaveAll()
                                         }
                                         .padding(10.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
