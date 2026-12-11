@@ -8,6 +8,7 @@
 namespace {
 constexpr int kMaxMidiNotes = 128;
 constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
+constexpr float kSmoothTransitionSeconds = 0.040f; // 40 ms de transição suave
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine() {
@@ -22,6 +23,8 @@ TmTimbresEngine::TmTimbresEngine() {
         layers_[ch].octaveOffset = 0;
         layers_[ch].volume01 = 1.0f;
         layers_[ch].sf = nullptr;
+        layerCrossfadeRemaining_[ch] = 0;
+        layerCrossfadeTotal_[ch] = 0;
 
         for (int n = 0; n < kMaxMidiNotes; ++n) {
             activeLayerNotes_[ch][n] = false;
@@ -268,6 +271,14 @@ void TmTimbresEngine::allNotesOff() {
     commandQueue_.push(cmd);
 }
 
+void TmTimbresEngine::triggerLayerSmoothTransitionOnAudioThread(int ch) {
+    if (ch < 0 || ch >= kMaxLayersCount) return;
+    const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
+    const int frames = std::max(64, static_cast<int>(std::round(sr * kSmoothTransitionSeconds)));
+    layerCrossfadeTotal_[ch] = frames;
+    layerCrossfadeRemaining_[ch] = frames;
+}
+
 void TmTimbresEngine::remapActiveNotesForOctaveChangeOnAudioThread(
     int ch,
     int oldOctaveOffset,
@@ -321,6 +332,7 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
     LayerConfig& cfg = layers_[ch];
     const int oldOctave = cfg.octaveOffset;
     const int oldPreset = cfg.presetIndex;
+    const bool wasEnabled = cfg.enabled;
 
     cfg.enabled = params.enabled;
     cfg.presetIndex = std::max(0, params.presetIndex);
@@ -339,15 +351,17 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
         tsf_set_volume(cfg.sf, cfg.volume01);
 
         if (oldPreset != cfg.presetIndex) {
+            // Não chama tsf_note_off_all para não cortar notas soando ou em sustain;
+            // apenas libera notas já soltas do preset anterior com soltura natural e ativa crossfade.
             for (int k = 0; k < kMaxMidiNotes; ++k) {
-                if (activeLayerNotes_[ch][k] || sustainedLayerNotes_[ch][k]) {
+                if (!activeLayerNotes_[ch][k] && !sustainedLayerNotes_[ch][k]) {
                     const int oldTransposed = std::clamp(k + oldOctave * 12, 0, 127);
                     tsf_note_off(cfg.sf, oldPreset, oldTransposed);
-                    activeLayerNotes_[ch][k] = false;
-                    sustainedLayerNotes_[ch][k] = false;
                 }
             }
-            tsf_note_off_all(cfg.sf);
+            triggerLayerSmoothTransitionOnAudioThread(ch);
+        } else if (!wasEnabled && cfg.enabled) {
+            triggerLayerSmoothTransitionOnAudioThread(ch);
         }
     }
 
@@ -412,9 +426,6 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                 break;
             }
             case AudioCommandType::SetPreset: {
-                if (audioThreadSf_) {
-                    tsf_note_off_all(audioThreadSf_);
-                }
                 break;
             }
             case AudioCommandType::SetLayerConfig: {
@@ -443,6 +454,7 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                         } else {
                             layers_[ch].presetIndex = 0;
                         }
+                        triggerLayerSmoothTransitionOnAudioThread(ch);
                     }
                 } else if (cmd.newSf) {
                     tsf_close(cmd.newSf);
@@ -477,9 +489,6 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                                     tsf_note_off(cfg.sf, cfg.presetIndex, transposed);
                                 }
                             }
-                        }
-                        if (cfg.sf) {
-                            tsf_note_off_all(cfg.sf);
                         }
                     }
                     if (audioThreadSf_) {
@@ -554,8 +563,25 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         std::fill(mixScratchBuffer_.begin(), mixScratchBuffer_.begin() + totalSamples, 0.0f);
         tsf_render_float(cfg.sf, mixScratchBuffer_.data(), numFrames, 0);
 
-        for (size_t i = 0; i < totalSamples; ++i) {
-            out[i] += mixScratchBuffer_[i];
+        if (layerCrossfadeRemaining_[ch] > 0 && layerCrossfadeTotal_[ch] > 0) {
+            const int total = layerCrossfadeTotal_[ch];
+            int rem = layerCrossfadeRemaining_[ch];
+            for (int f = 0; f < numFrames; ++f) {
+                float env = 1.0f;
+                if (rem > 0) {
+                    const float progress = 1.0f - (static_cast<float>(rem) / static_cast<float>(total));
+                    env = std::clamp(progress, 0.0f, 1.0f);
+                    --rem;
+                }
+                const size_t idx = static_cast<size_t>(f) * 2;
+                out[idx] += mixScratchBuffer_[idx] * env;
+                out[idx + 1] += mixScratchBuffer_[idx + 1] * env;
+            }
+            layerCrossfadeRemaining_[ch] = rem;
+        } else {
+            for (size_t i = 0; i < totalSamples; ++i) {
+                out[i] += mixScratchBuffer_[i];
+            }
         }
     }
 
