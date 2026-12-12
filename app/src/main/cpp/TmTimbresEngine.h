@@ -31,6 +31,8 @@ public:
     };
 
     struct AudioCommand {
+        AudioCommand() noexcept = default;
+
         CommandType type = CommandType::AllNotesOff;
         int layerIndex = 0;
         int key = 60;
