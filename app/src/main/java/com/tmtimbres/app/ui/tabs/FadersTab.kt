@@ -40,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.AudioDeviceEntry
@@ -59,12 +58,6 @@ private val MontageInk = Color(0xFF050811)
 
 private val SceneBarShape = RoundedCornerShape(8.dp)
 private val SceneChipShape = RoundedCornerShape(5.dp)
-
-data class TimbrePresetOption(
-    val presetIndex: Int,
-    val presetName: String,
-    val sfLabel: String
-)
 
 private data class ScenePresetData(
     val name: String,
@@ -201,12 +194,12 @@ fun FadersTab(
                     val ch = saved.index
                     onLayerChanged(
                         saved.copy(
-                            pan = channelPanMap[ch] ?: saved.pan,
-                            brightness01 = channelBrightMap[ch] ?: saved.brightness01,
-                            bass01 = channelBassMap[ch] ?: saved.bass01,
-                            mid01 = channelMidMap[ch] ?: saved.mid01,
-                            treble01 = channelTrebleMap[ch] ?: saved.treble01,
-                            reverb01 = channelReverbMap[ch] ?: saved.reverb01
+                            pan = (channelPanMap[ch] ?: saved.pan).coerceIn(-1f, 1f),
+                            brightness01 = (channelBrightMap[ch] ?: saved.brightness01).coerceIn(0f, 1f),
+                            bass01 = (channelBassMap[ch] ?: saved.bass01).coerceIn(0f, 1f),
+                            mid01 = (channelMidMap[ch] ?: saved.mid01).coerceIn(0f, 1f),
+                            treble01 = (channelTrebleMap[ch] ?: saved.treble01).coerceIn(0f, 1f),
+                            reverb01 = (channelReverbMap[ch] ?: saved.reverb01).coerceIn(0f, 1f)
                         )
                     )
                 }
