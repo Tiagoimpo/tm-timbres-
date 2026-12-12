@@ -1,158 +1,124 @@
 package com.tmtimbres.app.audio
 
 import android.content.Context
-import android.media.MediaPlayer
-import android.os.Handler
-import android.os.Looper
-import com.tmtimbres.app.model.DawTrackState
-import kotlin.math.roundToInt
+import android.net.Uri
+import com.tmtimbres.app.model.LayerUiState
+import java.io.File
 
 class TmPlaybackController(
     private val context: Context,
-    private val onNoteOn: (Int, Float) -> Unit,
-    private val onNoteOff: (Int) -> Unit,
-    private val onAllNotesOff: () -> Unit
+    private val audioEngine: AudioEngineBridge
 ) {
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val activeNotes = LinkedHashSet<Int>()
-    private val sustainedNotes = LinkedHashSet<Int>()
-
-    var sustainPedal: Boolean = false
-        private set
-
-    var rhythmOn: Boolean = false
-        private set
-
-    private var rhythmRunnable: Runnable? = null
-
-    fun noteOn(note: Int, velocity: Float) {
-        val n = note.coerceIn(0, 127)
-        val vel = velocity.coerceIn(0.05f, 1f)
-
-        if (activeNotes.contains(n) || sustainedNotes.contains(n)) {
-            onNoteOff(n)
-            sustainedNotes.remove(n)
+    fun resolveExternalSfEntry(
+        label: String,
+        uriOverride: Uri?,
+        cachedUriByLabel: MutableMap<String, Uri>,
+        folderUriString: String?
+    ): ExternalSfFileEntry? {
+        if (uriOverride != null) {
+            return ExternalSfFileEntry(displayName = label, uri = uriOverride)
+        }
+        val cachedUri = cachedUriByLabel[label]
+        if (cachedUri != null) {
+            return ExternalSfFileEntry(displayName = label, uri = cachedUri)
+        }
+        val targetNorm = Sf2LibraryManager.normalizeLooseName(label)
+        val cachedLoose = cachedUriByLabel.entries.firstOrNull { (k, _) ->
+            val kNorm = Sf2LibraryManager.normalizeLooseName(k)
+            kNorm.isNotBlank() && (kNorm == targetNorm || kNorm.contains(targetNorm) || targetNorm.contains(kNorm))
+        }
+        if (cachedLoose != null) {
+            return ExternalSfFileEntry(displayName = cachedLoose.key, uri = cachedLoose.value)
         }
 
-        activeNotes.add(n)
-        onNoteOn(n, vel)
-    }
-
-    fun noteOff(note: Int) {
-        val n = note.coerceIn(0, 127)
-        activeNotes.remove(n)
-
-        if (sustainPedal) {
-            sustainedNotes.add(n)
-        } else {
-            sustainedNotes.remove(n)
-            onNoteOff(n)
-        }
-    }
-
-    fun setSustainPedal(down: Boolean) {
-        if (sustainPedal == down) return
-        sustainPedal = down
-
-        if (!down) {
-            val toRelease = sustainedNotes.toList()
-            sustainedNotes.clear()
-            toRelease.forEach { n ->
-                if (!activeNotes.contains(n)) {
-                    onNoteOff(n)
+        if (!folderUriString.isNullOrBlank()) {
+            val treeUri = runCatching { Uri.parse(folderUriString) }.getOrNull()
+            if (treeUri != null) {
+                val files = Sf2LibraryManager.listSf2FilesFromFolder(context, treeUri)
+                files.forEach { cachedUriByLabel[it.displayName] = it.uri }
+                val matched = files.firstOrNull { entry ->
+                    entry.displayName.equals(label, ignoreCase = true) ||
+                        entry.displayName.substringBeforeLast(".").equals(label.substringBeforeLast("."), ignoreCase = true) ||
+                        (targetNorm.isNotBlank() && Sf2LibraryManager.normalizeLooseName(entry.displayName).let { n ->
+                            n == targetNorm || n.contains(targetNorm) || targetNorm.contains(n)
+                        })
+                }
+                if (matched != null) {
+                    return matched
                 }
             }
         }
+        return null
     }
 
-    fun releaseActivePads() {
-        val all = (activeNotes + sustainedNotes).distinct()
-        activeNotes.clear()
-        sustainedNotes.clear()
-        all.forEach { onNoteOff(it) }
+    fun loadLayerWithAutoRecovery(
+        layer: LayerUiState,
+        uriOverride: Uri?,
+        cachedUriByLabel: MutableMap<String, Uri>,
+        folderUriString: String?
+    ): Pair<Boolean, File?> {
+        val label = layer.sfLabel.trim()
+        val expectedLocal = if (label.isNotBlank()) Sf2LibraryManager.buildLocalSf2File(context, label) else null
+
+        var localFile: File? = when {
+            layer.sfPath.isNotBlank() &&
+                File(layer.sfPath).isFile &&
+                File(layer.sfPath).length() > 0L &&
+                (expectedLocal == null || File(layer.sfPath).name.equals(expectedLocal.name, ignoreCase = true)) ->
+                File(layer.sfPath)
+            expectedLocal != null && expectedLocal.isFile && expectedLocal.length() > 0L ->
+                expectedLocal
+            else -> null
+        }
+
+        var loadedOk = false
+        if (localFile != null && localFile.isFile && localFile.length() > 0L) {
+            loadedOk = audioEngine.loadLayerSoundFont(layer.index, localFile.absolutePath)
+        }
+
+        if (!loadedOk && label.isNotBlank()) {
+            val resolved = resolveExternalSfEntry(label, uriOverride, cachedUriByLabel, folderUriString)
+            if (resolved != null) {
+                cachedUriByLabel[label] = resolved.uri
+                cachedUriByLabel[resolved.displayName] = resolved.uri
+                val copied = Sf2LibraryManager.copyUriToLocalSf2(context, resolved.uri, label)
+                    ?: Sf2LibraryManager.copyUriToLocalSf2(context, resolved.uri, resolved.displayName)
+                if (copied != null && copied.isFile && copied.length() > 0L) {
+                    localFile = copied
+                    loadedOk = audioEngine.loadLayerSoundFont(layer.index, copied.absolutePath)
+                }
+            }
+        }
+
+        return loadedOk to localFile
     }
 
-    fun panicNotes() {
-        sustainPedal = false
-        val all = (activeNotes + sustainedNotes).distinct()
-        activeNotes.clear()
-        sustainedNotes.clear()
-        all.forEach { onNoteOff(it) }
-        onAllNotesOff()
+    fun applyLayerFxAndConfig(layer: LayerUiState) {
+        audioEngine.setLayerConfig(layer)
+        audioEngine.setLayerToneFx(
+            layerIndex = layer.index,
+            pan = layer.pan,
+            brightness01 = layer.brightness01,
+            bass01 = layer.bass01,
+            mid01 = layer.mid01,
+            treble01 = layer.treble01,
+            reverb01 = layer.reverb01
+        )
     }
 
-    fun startRhythm(rhythm: String, bpm: Int, volume: Float, muted: Boolean) {
-        stopRhythm()
+    fun playNoteOnLayers(layers: List<LayerUiState>, note: Int, velocity: Float, muted: Boolean) {
         if (muted) return
-        rhythmOn = true
-        val safeBpm = bpm.coerceIn(50, 220)
-        val intervalMs = (60_000.0 / safeBpm).roundToInt().coerceAtLeast(180).toLong()
-        val vel = (volume.coerceIn(0.1f, 1f) * 0.7f).coerceIn(0.1f, 0.85f)
-        var step = 0
-
-        val runnable = object : Runnable {
-            override fun run() {
-                if (!rhythmOn) return
-                val note = when (rhythm.uppercase()) {
-                    "GOSPEL", "WORSHIP" -> if (step % 2 == 0) 36 else 43
-                    else -> if (step % 4 == 0) 36 else 38
-                }
-                onNoteOn(note, vel)
-                mainHandler.postDelayed({ onNoteOff(note) }, (intervalMs * 0.45f).toLong().coerceAtLeast(70L))
-                step++
-                mainHandler.postDelayed(this, intervalMs)
-            }
-        }
-        rhythmRunnable = runnable
-        mainHandler.post(runnable)
-    }
-
-    fun stopRhythm() {
-        rhythmOn = false
-        rhythmRunnable?.let { mainHandler.removeCallbacks(it) }
-        rhythmRunnable = null
-    }
-
-    fun stopDaw() {
-        // Gancho reservado para parar reprodução de faixas/DAW quando necessário
-    }
-
-    fun syncStems(tracks: List<DawTrackState>, players: Map<Int, MediaPlayer>) {
-        tracks.forEachIndexed { idx, track ->
-            val mp = players[idx] ?: return@forEachIndexed
-            val isMuted = runCatching {
-                val f = track.javaClass.getDeclaredField("muted").apply { isAccessible = true }
-                f.getBoolean(track)
-            }.getOrDefault(false)
-
-            val rawVol = runCatching {
-                for (fieldName in listOf("volume", "volume01", "gain")) {
-                    val field = runCatching {
-                        track.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }
-                    }.getOrNull()
-                    if (field != null) {
-                        return@runCatching field.getFloat(track)
-                    }
-                }
-                1f
-            }.getOrDefault(1f)
-
-            val vol = if (isMuted) 0f else rawVol.coerceIn(0f, 1f)
-            runCatching { mp.setVolume(vol, vol) }
-        }
-    }
-
-    fun releaseAll(players: Map<Int, MediaPlayer>) {
-        stopRhythm()
-        stopDaw()
-        panicNotes()
-        players.values.forEach { mp ->
-            runCatching {
-                if (mp.isPlaying) mp.stop()
-                mp.release()
+        audioEngine.startAudio()
+        layers.forEach { layer ->
+            if (layer.enabled && layer.sfLabel.isNotBlank() && note in layer.minKey..layer.maxKey) {
+                audioEngine.noteOn(layer.index, note, velocity.coerceIn(0f, 1f))
             }
         }
     }
 
-    fun exportPlaceholder(tracks: List<DawTrackState>): Boolean = tracks.isNotEmpty()
+    fun releaseNoteOnLayers(layerCount: Int, note: Int) {
+        for (i in 0 until layerCount) {
+            audioEngine.noteOff(i, note)
+        }
+    }
 }
