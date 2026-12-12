@@ -8,17 +8,18 @@
 namespace {
 constexpr int kMaxMidiNotes = 128;
 constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
-constexpr float kSmoothTransitionSeconds = 0.030f; // 30 ms: transição rápida e limpa sem arrastar o som
+constexpr float kSmoothTransitionSeconds = 0.030f;
 constexpr float kPi = 3.14159265358979323846f;
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine() {
     sustainDown_ = false;
-    mixScratchBuffer_.reserve(4096);
+    mixScratchBuffer_.assign(kInitialScratchSamples, 0.0f);
     reverbBufL_.assign(static_cast<size_t>(kReverbDelayL), 0.0f);
     reverbBufR_.assign(static_cast<size_t>(kReverbDelayR), 0.0f);
 
     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
+        pendingDeleteLayerSf_[ch] = nullptr;
         layers_[ch].enabled = false;
         layers_[ch].presetIndex = 0;
         layers_[ch].minKey = 0;
@@ -30,7 +31,7 @@ TmTimbresEngine::TmTimbresEngine() {
         layers_[ch].bass01 = 0.45f;
         layers_[ch].mid01 = 0.45f;
         layers_[ch].treble01 = 0.55f;
-        layers_[ch].reverb01 = 0.0f; // Sem reverb automático por padrão para não embolar
+        layers_[ch].reverb01 = 0.0f;
         layers_[ch].lowStateL = 0.0f;
         layers_[ch].lowStateR = 0.0f;
         layers_[ch].highStateL = 0.0f;
@@ -102,7 +103,8 @@ bool TmTimbresEngine::startAudio() {
 
     const int32_t burst = stream_->getFramesPerBurst();
     if (burst > 0) {
-        const int32_t desired = burst * std::clamp(bufferBursts_, 1, 8);
+        const int32_t safeBursts = std::clamp(bufferBursts_, 2, 8);
+        const int32_t desired = burst * safeBursts;
         stream_->setBufferSizeInFrames(std::min(desired, stream_->getBufferCapacityInFrames()));
     }
 
@@ -137,7 +139,7 @@ void TmTimbresEngine::stopAudio() {
 
 bool TmTimbresEngine::setAudioOutputConfig(int32_t deviceId, int32_t bufferBursts) {
     targetDeviceId_ = deviceId;
-    bufferBursts_ = std::clamp(bufferBursts, 1, 8);
+    bufferBursts_ = std::clamp(bufferBursts, 2, 8);
     stopAudio();
     return startAudio();
 }
@@ -396,13 +398,11 @@ void TmTimbresEngine::flushPendingSoundFontsOnAudioThread() {
         tsf_close(pendingDeleteSf_);
         pendingDeleteSf_ = nullptr;
     }
-    if (!pendingDeleteLayerSfs_.empty()) {
-        for (tsf* oldSf : pendingDeleteLayerSfs_) {
-            if (oldSf) {
-                tsf_close(oldSf);
-            }
+    for (int ch = 0; ch < kMaxLayersCount; ++ch) {
+        if (pendingDeleteLayerSf_[ch]) {
+            tsf_close(pendingDeleteLayerSf_[ch]);
+            pendingDeleteLayerSf_[ch] = nullptr;
         }
-        pendingDeleteLayerSfs_.clear();
     }
 }
 
@@ -417,7 +417,6 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                     if (cmd.key < cfg.minKey || cmd.key > cfg.maxKey) continue;
 
                     const int transposed = std::clamp(cmd.key + cfg.octaveOffset * 12, 0, 127);
-                    // Se a mesma nota já estava ativa ou sustentada neste canal, libera antes para não empilhar cauda
                     if (activeLayerNotes_[ch][cmd.key] || sustainedLayerNotes_[ch][cmd.key]) {
                         tsf_note_off(cfg.sf, cfg.presetIndex, transposed);
                         sustainedLayerNotes_[ch][cmd.key] = false;
@@ -463,7 +462,10 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                 if (ch >= 0 && ch < kMaxLayersCount) {
                     if (layers_[ch].sf) {
                         tsf_note_off_all(layers_[ch].sf);
-                        pendingDeleteLayerSfs_.push_back(layers_[ch].sf);
+                        if (pendingDeleteLayerSf_[ch]) {
+                            tsf_close(pendingDeleteLayerSf_[ch]);
+                        }
+                        pendingDeleteLayerSf_[ch] = layers_[ch].sf;
                     }
                     layers_[ch].sf = cmd.newSf;
                     for (int k = 0; k < kMaxMidiNotes; ++k) {
@@ -553,6 +555,9 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
             case AudioCommandType::SwapSoundFont: {
                 if (audioThreadSf_) {
                     tsf_note_off_all(audioThreadSf_);
+                    if (pendingDeleteSf_) {
+                        tsf_close(pendingDeleteSf_);
+                    }
                     pendingDeleteSf_ = audioThreadSf_;
                 }
                 audioThreadSf_ = cmd.newSf;
@@ -582,25 +587,30 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
     }
 
     const size_t totalSamples = static_cast<size_t>(numFrames) * 2;
-    std::memset(out, 0, totalSamples * sizeof(float));
-
-    if (mixScratchBuffer_.size() < totalSamples) {
-        mixScratchBuffer_.resize(totalSamples, 0.0f);
+    if (totalSamples > mixScratchBuffer_.size()) {
+        return oboe::DataCallbackResult::Continue;
     }
 
-    const float sr = static_cast<float>(
-        sampleRate_.load(std::memory_order_acquire) > 0
-            ? sampleRate_.load(std::memory_order_acquire)
-            : 48000
-    );
-    const float lowAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * 220.0f / sr), 0.001f, 0.5f);
-    const float highAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * 3600.0f / sr), 0.01f, 0.95f);
+    std::memset(out, 0, totalSamples * sizeof(float));
+
+    const int32_t srInt = sampleRate_.load(std::memory_order_acquire) > 0
+        ? sampleRate_.load(std::memory_order_acquire)
+        : 48000;
+    if (srInt != cachedFilterSr_) {
+        cachedFilterSr_ = srInt;
+        const float srFloat = static_cast<float>(srInt);
+        cachedLowAlpha_ = std::clamp(1.0f - std::exp(-2.0f * kPi * 220.0f / srFloat), 0.001f, 0.5f);
+        cachedHighAlpha_ = std::clamp(1.0f - std::exp(-2.0f * kPi * 3600.0f / srFloat), 0.01f, 0.95f);
+    }
+
+    const float lowAlpha = cachedLowAlpha_;
+    const float highAlpha = cachedHighAlpha_;
 
     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
         LayerConfig& cfg = layers_[ch];
         if (!cfg.enabled || !cfg.sf || cfg.volume01 <= 0.0001f) continue;
 
-        std::fill(mixScratchBuffer_.begin(), mixScratchBuffer_.begin() + totalSamples, 0.0f);
+        std::memset(mixScratchBuffer_.data(), 0, totalSamples * sizeof(float));
         tsf_render_float(cfg.sf, mixScratchBuffer_.data(), numFrames, 0);
 
         const float panAngle = (cfg.pan + 1.0f) * 0.25f * kPi;
@@ -612,6 +622,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         const float brightCombined = std::clamp((cfg.treble01 * 0.65f) + (cfg.brightness01 * 0.55f), 0.0f, 1.3f);
         const float highGain = 0.55f + brightCombined * 1.10f;
         const float revSend = cfg.reverb01 * 0.36f;
+        const bool useReverb = revSend > 0.001f;
 
         int rem = layerCrossfadeRemaining_[ch];
         const int total = layerCrossfadeTotal_[ch];
@@ -652,7 +663,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
             out[idx] += chL;
             out[idx + 1] += chR;
 
-            if (revSend > 0.001f) {
+            if (useReverb) {
                 const float delayedL = reverbBufL_[static_cast<size_t>(reverbIdxL_)];
                 const float delayedR = reverbBufR_[static_cast<size_t>(reverbIdxR_)];
 
@@ -670,7 +681,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
     }
 
     if (audioThreadSf_) {
-        std::fill(mixScratchBuffer_.begin(), mixScratchBuffer_.begin() + totalSamples, 0.0f);
+        std::memset(mixScratchBuffer_.data(), 0, totalSamples * sizeof(float));
         tsf_render_float(audioThreadSf_, mixScratchBuffer_.data(), numFrames, 0);
         for (size_t i = 0; i < totalSamples; ++i) {
             out[i] += mixScratchBuffer_[i];
@@ -679,8 +690,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
 
     const float gain = masterGain_;
     for (size_t i = 0; i < totalSamples; ++i) {
-        const float sample = std::clamp(out[i] * gain, -1.0f, 1.0f);
-        out[i] = sample;
+        out[i] = std::clamp(out[i] * gain, -1.0f, 1.0f);
     }
 
     return oboe::DataCallbackResult::Continue;
