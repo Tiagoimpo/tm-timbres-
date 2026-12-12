@@ -18,6 +18,17 @@ import com.tmtimbres.app.model.SavedDawTake
 import com.tmtimbres.app.model.StemTrackUi
 
 @Stable
+data class InternalSoundFontEntry(
+    val id: String,
+    val displayName: String,
+    val internalPath: String,
+    val sourceUri: String = "",
+    val sizeBytes: Long = 0L,
+    val presetCount: Int = 0,
+    val importedAtMillis: Long = 0L
+)
+
+@Stable
 class TmTimbresState(
     initialChordsText: String,
     initialMasterVolume: Float,
@@ -66,6 +77,13 @@ class TmTimbresState(
     var activePadKey by mutableStateOf<String?>(null)
     val activePadNotes = mutableStateListOf<Int>()
     val customEffectUris = mutableStateMapOf<String, String>()
+
+    // Biblioteca interna persistida de SoundFonts (.sf2) copiados para o armazenamento do app
+    val internalSoundFonts = mutableStateListOf<InternalSoundFontEntry>()
+    var internalLibraryDirPath by mutableStateOf("")
+    var isImportingSoundFonts by mutableStateOf(false)
+    var soundFontImportStatus by mutableStateOf("BIBLIOTECA INTERNA PRONTA")
+    var lastSoundFontError by mutableStateOf<String?>(null)
 
     val presetsCache = mutableStateMapOf<Int, List<String>>()
     var previewLayerBackup by mutableStateOf<LayerUiState?>(null)
