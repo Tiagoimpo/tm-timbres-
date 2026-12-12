@@ -43,6 +43,7 @@ import com.tmtimbres.app.model.LayerSfLoadResult
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.model.MidiDeviceEntry
 import com.tmtimbres.app.model.SavedSfItem
+import com.tmtimbres.app.ui.MidiPortOption
 import com.tmtimbres.app.ui.TmTimbresApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,9 +95,12 @@ class MainActivity : ComponentActivity() {
     private val midiDevices = mutableStateListOf<MidiDeviceEntry>()
     private val activeMidiIds = mutableStateListOf<Int>()
     private val openedMidiDevices = mutableMapOf<Int, MidiDevice>()
+
     private var onMidiCode: ((String, Int) -> Unit)? = null
     private var onMidiAdded: ((MidiDeviceEntry) -> Unit)? = null
     private var onMidiRemoved: ((String) -> Unit)? = null
+    private var onMidiPortsUpdated: ((List<MidiPortOption>, Int) -> Unit)? = null
+    private var onMidiStatusChanged: ((String) -> Unit)? = null
 
     private var audioManager: AudioManager? = null
     private val audioDevices = mutableStateListOf<AudioDeviceEntry>()
@@ -183,11 +187,16 @@ class MainActivity : ComponentActivity() {
                     onStartAudioNative = { runCatching { nativeStartAudio() }.getOrDefault(false) },
                     onStopAudioNative = { runCatching { nativeStopAudio() } },
                     onSetAudioOutputConfigNative = { devId, bursts ->
-                        runCatching { nativeSetAudioOutputConfig(devId, bursts) }.getOrDefault(false)
+                        currentBufferBursts = bursts.coerceIn(1, 6)
+                        runCatching { nativeSetAudioOutputConfig(devId, currentBufferBursts) }.getOrDefault(false)
                     },
                     onGetEstimatedLatencyMsNative = { runCatching { nativeGetEstimatedLatencyMs() }.getOrDefault(0f) },
                     onLoadLayerSoundFontNative = { layerIdx, path ->
-                        runCatching { nativeLoadLayerSoundFont(layerIdx, path) }.getOrDefault(false)
+                        runCatching {
+                            val ok = nativeLoadLayerSoundFont(layerIdx, path)
+                            if (ok) loadedSfPathByLayer[layerIdx] = path
+                            ok
+                        }.getOrDefault(false)
                     },
                     onSetLayerConfigNative = { layerIdx, enabled, presetIdx, minK, maxK, octOffset, vol01 ->
                         runCatching {
@@ -205,7 +214,21 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
-            TmTimbresApp(audioEngine = bridge)
+            TmTimbresApp(
+                audioEngine = bridge,
+                onRegisterMidiCallbacks = { onEvent, onPorts, onStatus ->
+                    onMidiCode = onEvent
+                    onMidiPortsUpdated = onPorts
+                    onMidiStatusChanged = onStatus
+                    notifyMidiPortsToUi()
+                },
+                onSelectMidiPortFromUi = { selectedId ->
+                    selectMidiDeviceFromUi(selectedId)
+                },
+                onRefreshMidiPortsFromUi = {
+                    refreshMidi(notify = false, autoConnectOnStart = false)
+                }
+            )
         }
 
         scope.launch(Dispatchers.IO) {
@@ -238,6 +261,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun notifyMidiPortsToUi() {
+        val options = midiDevices.map { MidiPortOption(id = it.id, label = it.name) }
+        val currentId = activeMidiIds.firstOrNull() ?: -1
+        onMidiPortsUpdated?.invoke(options, currentId)
+    }
+
+    private fun selectMidiDeviceFromUi(selectedId: Int) {
+        if (selectedId < 0) {
+            val prevIds = activeMidiIds.toList()
+            prevIds.forEach { id ->
+                midiDevices.find { it.id == id }?.let { toggleMidi(it, false) }
+            }
+            activeMidiIds.clear()
+            onMidiStatusChanged?.invoke("Sem controlador MIDI")
+            notifyMidiPortsToUi()
+            return
+        }
+
+        val target = midiDevices.find { it.id == selectedId }
+        if (target == null) {
+            refreshMidi(notify = false, autoConnectOnStart = false)
+            onMidiStatusChanged?.invoke("Porta MIDI #$selectedId não encontrada")
+            return
+        }
+
+        activeMidiIds.filter { it != selectedId }.forEach { otherId ->
+            midiDevices.find { it.id == otherId }?.let { toggleMidi(it, false) }
+        }
+        toggleMidi(target, true)
+        onMidiStatusChanged?.invoke("MIDI ativo: ${target.name}")
+        notifyMidiPortsToUi()
+    }
+
     fun startInfinitePad(noteName: String = "C", volume01: Float = 0.75f) {
         runCatching { infinitePad.start(noteName = noteName, volume01 = volume01) }
     }
@@ -265,38 +321,6 @@ class MainActivity : ComponentActivity() {
                 l.octaveOffset,
                 l.volume01
             )
-        }
-    }
-
-    private fun applySingleLayerNative(l: LayerUiState) {
-        val mutex = layerMutexes.getOrNull(l.index)
-        val sfPath = l.sfPath
-        val alreadyLoaded = loadedSfPathByLayer[l.index] == sfPath
-        val needsSfLoad = sfPath.isNotBlank() && !alreadyLoaded && File(sfPath).exists()
-
-        if (!needsSfLoad && mutex == null) {
-            pushLayerConfigDirect(l)
-            return
-        }
-
-        scope.launch(Dispatchers.IO) {
-            val targetMutex = mutex ?: return@launch
-            targetMutex.withLock {
-                if (needsSfLoad) {
-                    runCatching {
-                        if (nativeLoadLayerSoundFont(l.index, sfPath)) {
-                            loadedSfPathByLayer[l.index] = sfPath
-                        }
-                    }
-                }
-                pushLayerConfigDirect(l)
-            }
-        }
-    }
-
-    private fun applyLayersNative(list: List<LayerUiState>) {
-        list.forEach { l ->
-            applySingleLayerNative(l)
         }
     }
 
@@ -533,6 +557,7 @@ class MainActivity : ComponentActivity() {
                         toggleMidi(e, true)
                         Toast.makeText(this@MainActivity, "MIDI conectado: ${e.name}", Toast.LENGTH_SHORT).show()
                     }
+                    notifyMidiPortsToUi()
                     onMidiAdded?.invoke(e)
                 }
             }
@@ -545,6 +570,7 @@ class MainActivity : ComponentActivity() {
                     midiDevices.removeAll { it.id == d.id }
                     runCatching { nativeSetSustain(false) }
                     runCatching { nativeAllNotesOff() }
+                    notifyMidiPortsToUi()
                     if (active) onMidiRemoved?.invoke(nm)
                 }
             }
@@ -574,6 +600,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                notifyMidiPortsToUi()
             }
         }
     }
@@ -593,13 +620,17 @@ class MainActivity : ComponentActivity() {
                             }
                         })
                     }
+                    mainHandler.post { notifyMidiPortsToUi() }
                 }, midiIoHandler)
+            } else {
+                notifyMidiPortsToUi()
             }
         } else {
             activeMidiIds.remove(entry.id)
             midiIoHandler.post { openedMidiDevices.remove(entry.id)?.close() }
             runCatching { nativeSetSustain(false) }
             runCatching { nativeAllNotesOff() }
+            notifyMidiPortsToUi()
         }
     }
 
@@ -618,11 +649,11 @@ class MainActivity : ComponentActivity() {
                         val n = msg[i + 1].toInt() and 0x7F
                         val v = msg[i + 2].toInt() and 0x7F
                         if (v == 0) {
-                            mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
                             runCatching { nativeNoteOff(n) }
+                            mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
                         } else {
-                            mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }
                             runCatching { nativeNoteOn(n, v / 127f) }
+                            mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }
                         }
                     }
                     i += 3
@@ -630,8 +661,8 @@ class MainActivity : ComponentActivity() {
                 0x80 -> {
                     if (i + 2 < end) {
                         val n = msg[i + 1].toInt() and 0x7F
-                        mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
                         runCatching { nativeNoteOff(n) }
+                        mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
                     }
                     i += 3
                 }
