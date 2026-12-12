@@ -29,7 +29,7 @@ fun currentVersionCode(context: Context): Int {
             context.packageManager.getPackageInfo(context.packageName, 0)
         }
         val rawCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pkg.longVersionCode.toInt()
+            pkg.longVersionCode.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         } else {
             @Suppress("DEPRECATION")
             pkg.versionCode
@@ -48,21 +48,31 @@ suspend fun checkRemoteUpdate(
             readTimeout = 8000
             setRequestProperty("Cache-Control", "no-cache")
         }
-        val code = conn.responseCode
-        if (code !in 200..299) {
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) return@runCatching null
+            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val obj = JSONObject(raw)
+            val fallbackUrl = "https://github.com/Tiagoimpo/tm-timbres-/releases"
+            val candidateUrl = obj.optString("apkUrl", fallbackUrl).trim()
+            val safeApkUrl = if (
+                candidateUrl.startsWith("https://", ignoreCase = true) ||
+                candidateUrl.startsWith("http://", ignoreCase = true)
+            ) {
+                candidateUrl
+            } else {
+                fallbackUrl
+            }
+
+            AppUpdateInfo(
+                versionCode = obj.optInt("versionCode", 1),
+                versionName = obj.optString("versionName", ""),
+                title = obj.optString("title", "Nova atualização disponível"),
+                notes = obj.optString("notes", ""),
+                apkUrl = safeApkUrl
+            )
+        } finally {
             conn.disconnect()
-            return@runCatching null
         }
-        val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        conn.disconnect()
-        val obj = JSONObject(raw)
-        AppUpdateInfo(
-            versionCode = obj.optInt("versionCode", 1),
-            versionName = obj.optString("versionName", ""),
-            title = obj.optString("title", "Nova atualização disponível"),
-            notes = obj.optString("notes", ""),
-            apkUrl = obj.optString("apkUrl", "https://github.com/Tiagoimpo/tm-timbres-/releases")
-                .ifBlank { "https://github.com/Tiagoimpo/tm-timbres-/releases" }
-        )
     }.getOrNull()
 }
