@@ -47,9 +47,7 @@ TmTimbresEngine::TmTimbresEngine() {
     }
 }
 
-TmTimbresEngine::~TmTimbresEngine() {
-    stopAudio();
-
+void TmTimbresEngine::releaseAllSoundFonts() {
     flushPendingSoundFontsOnAudioThread();
 
     if (audioThreadSf_) {
@@ -63,6 +61,11 @@ TmTimbresEngine::~TmTimbresEngine() {
             layers_[ch].sf = nullptr;
         }
     }
+}
+
+TmTimbresEngine::~TmTimbresEngine() {
+    stopAudio();
+    releaseAllSoundFonts();
 }
 
 bool TmTimbresEngine::startAudio() {
@@ -103,13 +106,15 @@ bool TmTimbresEngine::startAudio() {
         stream_->setBufferSizeInFrames(std::min(desired, stream_->getBufferCapacityInFrames()));
     }
 
-    sampleRate_ = stream_->getSampleRate() > 0 ? stream_->getSampleRate() : 48000;
+    const int32_t sr = stream_->getSampleRate() > 0 ? stream_->getSampleRate() : 48000;
+    sampleRate_.store(sr, std::memory_order_release);
+
     if (audioThreadSf_) {
-        tsf_set_output(audioThreadSf_, TSF_STEREO_INTERLEAVED, sampleRate_, 0.0f);
+        tsf_set_output(audioThreadSf_, TSF_STEREO_INTERLEAVED, sr, 0.0f);
     }
     for (int i = 0; i < kMaxLayers; ++i) {
         if (layers_[i].sf) {
-            tsf_set_output(layers_[i].sf, TSF_STEREO_INTERLEAVED, sampleRate_, 0.0f);
+            tsf_set_output(layers_[i].sf, TSF_STEREO_INTERLEAVED, sr, 0.0f);
         }
     }
 
@@ -138,9 +143,10 @@ bool TmTimbresEngine::setAudioOutputConfig(int32_t deviceId, int32_t bufferBurst
 }
 
 float TmTimbresEngine::getEstimatedLatencyMs() const {
-    if (!stream_ || sampleRate_ <= 0) return 0.0f;
+    const int32_t sr = sampleRate_.load(std::memory_order_acquire);
+    if (!stream_ || sr <= 0) return 0.0f;
     const int32_t buf = stream_->getBufferSizeInFrames();
-    return (static_cast<float>(buf) * 1000.0f) / static_cast<float>(sampleRate_);
+    return (static_cast<float>(buf) * 1000.0f) / static_cast<float>(sr);
 }
 
 bool TmTimbresEngine::loadSoundFontFromPath(const std::string& path) {
@@ -148,7 +154,9 @@ bool TmTimbresEngine::loadSoundFontFromPath(const std::string& path) {
     tsf* loaded = tsf_load_filename(path.c_str());
     if (!loaded) return false;
 
-    const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
+    const int sr = sampleRate_.load(std::memory_order_acquire) > 0
+        ? sampleRate_.load(std::memory_order_acquire)
+        : 48000;
     tsf_set_output(loaded, TSF_STEREO_INTERLEAVED, sr, 0.0f);
 
     std::vector<std::string> names;
@@ -176,7 +184,9 @@ bool TmTimbresEngine::loadLayerSoundFontFromPath(int layerIndex, const std::stri
     tsf* loaded = tsf_load_filename(path.c_str());
     if (!loaded) return false;
 
-    const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
+    const int sr = sampleRate_.load(std::memory_order_acquire) > 0
+        ? sampleRate_.load(std::memory_order_acquire)
+        : 48000;
     tsf_set_output(loaded, TSF_STEREO_INTERLEAVED, sr, 0.0f);
 
     std::vector<std::string> names;
@@ -278,7 +288,9 @@ void TmTimbresEngine::allNotesOff() {
 
 void TmTimbresEngine::triggerLayerSmoothTransitionOnAudioThread(int ch) {
     if (ch < 0 || ch >= kMaxLayersCount) return;
-    const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
+    const int sr = sampleRate_.load(std::memory_order_acquire) > 0
+        ? sampleRate_.load(std::memory_order_acquire)
+        : 48000;
     const int frames = std::max(64, static_cast<int>(std::round(sr * kSmoothTransitionSeconds)));
     layerCrossfadeTotal_[ch] = frames;
     layerCrossfadeRemaining_[ch] = frames;
@@ -455,7 +467,9 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                         sustainedLayerNotes_[ch][k] = false;
                     }
                     if (layers_[ch].sf) {
-                        const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
+                        const int sr = sampleRate_.load(std::memory_order_acquire) > 0
+                            ? sampleRate_.load(std::memory_order_acquire)
+                            : 48000;
                         tsf_set_output(layers_[ch].sf, TSF_STEREO_INTERLEAVED, sr, 0.0f);
                         tsf_set_volume(layers_[ch].sf, layers_[ch].volume01);
                         const int pCount = tsf_get_presetcount(layers_[ch].sf);
@@ -534,7 +548,9 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                 }
                 audioThreadSf_ = cmd.newSf;
                 if (audioThreadSf_) {
-                    const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
+                    const int sr = sampleRate_.load(std::memory_order_acquire) > 0
+                        ? sampleRate_.load(std::memory_order_acquire)
+                        : 48000;
                     tsf_set_output(audioThreadSf_, TSF_STEREO_INTERLEAVED, sr, 0.0f);
                 }
                 break;
@@ -549,6 +565,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
     int32_t numFrames
 ) {
     processCommandsOnAudioThread();
+    flushPendingSoundFontsOnAudioThread();
 
     float* out = static_cast<float*>(audioData);
     if (!out || numFrames <= 0) {
@@ -562,7 +579,11 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         mixScratchBuffer_.resize(totalSamples, 0.0f);
     }
 
-    const float sr = static_cast<float>(sampleRate_ > 0 ? sampleRate_ : 48000);
+    const float sr = static_cast<float>(
+        sampleRate_.load(std::memory_order_acquire) > 0
+            ? sampleRate_.load(std::memory_order_acquire)
+            : 48000
+    );
     const float lowAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * 220.0f / sr), 0.001f, 0.5f);
     const float highAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * 3600.0f / sr), 0.01f, 0.95f);
 
