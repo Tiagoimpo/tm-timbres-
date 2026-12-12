@@ -58,6 +58,10 @@ private val ModalText = Color(0xFFF1F5F9)
 private val ModalMuted = Color(0xFF64748B)
 private val ModalInk = Color(0xFF050811)
 
+private val ModalShape = RoundedCornerShape(14.dp)
+private val ModalChipShape = RoundedCornerShape(6.dp)
+private val ModalItemShape = RoundedCornerShape(8.dp)
+
 private const val DOUBLE_TAP_WINDOW_MS = 350L
 
 @Composable
@@ -114,13 +118,13 @@ fun TimbreSelectorModal(
             modifier = Modifier
                 .fillMaxWidth(0.96f)
                 .fillMaxHeight(0.88f),
-            shape = RoundedCornerShape(14.dp),
+            shape = ModalShape,
             color = ModalBg
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(1.5.dp, ModalCyan.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                    .border(1.5.dp, ModalCyan.copy(alpha = 0.7f), ModalShape)
             ) {
                 Row(
                     modifier = Modifier
@@ -134,9 +138,9 @@ fun TimbreSelectorModal(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(ModalChipShape)
                             .background(ModalCardBg)
-                            .border(1.dp, ModalBorder, RoundedCornerShape(6.dp))
+                            .border(1.dp, ModalBorder, ModalChipShape)
                             .clickable {
                                 if (selectedSfFilter != null) {
                                     selectedSfFilter = null
@@ -157,9 +161,9 @@ fun TimbreSelectorModal(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(ModalChipShape)
                             .background(ModalCardBg)
-                            .border(1.dp, ModalBorder, RoundedCornerShape(6.dp))
+                            .border(1.dp, ModalBorder, ModalChipShape)
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
@@ -174,7 +178,7 @@ fun TimbreSelectorModal(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(ModalChipShape)
                             .background(ModalCyan)
                             .clickable {
                                 pendingOption?.let { onSelectPreset(it) }
@@ -205,9 +209,9 @@ fun TimbreSelectorModal(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(ModalChipShape)
                             .background(ModalCardBg)
-                            .border(1.dp, ModalAmber, RoundedCornerShape(6.dp))
+                            .border(1.dp, ModalAmber, ModalChipShape)
                             .clickable(onClick = onRescanSfFolder)
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
@@ -222,7 +226,7 @@ fun TimbreSelectorModal(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(ModalChipShape)
                             .background(ModalGreen)
                             .clickable(onClick = onPickSfFolder)
                             .padding(horizontal = 8.dp, vertical = 5.dp)
@@ -238,9 +242,9 @@ fun TimbreSelectorModal(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(ModalChipShape)
                             .background(ModalCardBg)
-                            .border(1.dp, ModalCyan, RoundedCornerShape(6.dp))
+                            .border(1.dp, ModalCyan, ModalChipShape)
                             .clickable(onClick = onImportSf)
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
@@ -266,9 +270,9 @@ fun TimbreSelectorModal(
                         val allSelected = selectedSfFilter == null
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(ModalChipShape)
                                 .background(if (allSelected) ModalCyan else ModalCardBg)
-                                .border(1.dp, if (allSelected) ModalCyan else ModalBorder, RoundedCornerShape(6.dp))
+                                .border(1.dp, if (allSelected) ModalCyan else ModalBorder, ModalChipShape)
                                 .clickable { selectedSfFilter = null }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -285,9 +289,9 @@ fun TimbreSelectorModal(
                             val isSelected = selectedSfFilter.equals(groupName, ignoreCase = true)
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(ModalChipShape)
                                     .background(if (isSelected) ModalCyan else ModalCardBg)
-                                    .border(1.dp, if (isSelected) ModalCyan else ModalBorder, RoundedCornerShape(6.dp))
+                                    .border(1.dp, if (isSelected) ModalCyan else ModalBorder, ModalChipShape)
                                     .clickable {
                                         selectedSfFilter = if (isSelected) null else groupName
                                     }
@@ -328,7 +332,12 @@ fun TimbreSelectorModal(
                         contentPadding = PaddingValues(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(rows) { pair ->
+                        items(
+                            items = rows,
+                            key = { pair ->
+                                pair.joinToString("||") { "${it.sfLabel}:${it.presetIndex}:${it.presetName}" }
+                            }
+                        ) { pair ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -347,12 +356,12 @@ fun TimbreSelectorModal(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(ModalItemShape)
                                             .background(if (isSelected) ModalSelectedBg else ModalCardBg)
                                             .border(
                                                 width = if (isSelected) 1.5.dp else 1.dp,
                                                 color = if (isSelected) ModalCyan else ModalBorder,
-                                                shape = RoundedCornerShape(8.dp)
+                                                shape = ModalItemShape
                                             )
                                             .clickable {
                                                 val now = SystemClock.elapsedRealtime()
