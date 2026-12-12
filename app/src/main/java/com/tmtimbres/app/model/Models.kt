@@ -13,7 +13,13 @@ data class LayerUiState(
     val minKey: Int = 0,
     val maxKey: Int = 127,
     val octaveOffset: Int = 0,
-    val volume01: Float = 1.0f
+    val volume01: Float = 1.0f,
+    val pan: Float = 0f,
+    val brightness01: Float = 0.55f,
+    val bass01: Float = 0.5f,
+    val mid01: Float = 0.5f,
+    val treble01: Float = 0.5f,
+    val reverb01: Float = 0.25f
 )
 
 data class SavedSfItem(val category: String, val name: String, val path: String)
