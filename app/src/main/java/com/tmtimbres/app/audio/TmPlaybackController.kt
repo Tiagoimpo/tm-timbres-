@@ -108,10 +108,15 @@ class TmPlaybackController(
 
     fun playNoteOnLayers(layers: List<LayerUiState>, note: Int, velocity: Float, muted: Boolean) {
         if (muted) return
-        audioEngine.startAudio()
+        if (!audioEngine.isAudioRunning) {
+            audioEngine.startAudio()
+        }
+        val safeVel = velocity.coerceIn(0f, 1f)
         layers.forEach { layer ->
-            if (layer.enabled && layer.sfLabel.isNotBlank() && note in layer.minKey..layer.maxKey) {
-                audioEngine.noteOn(layer.index, note, velocity.coerceIn(0f, 1f))
+            val hasSource = layer.sfLabel.isNotBlank() || layer.sfPath.isNotBlank()
+            if (layer.enabled && hasSource && note in layer.minKey..layer.maxKey) {
+                val transposedKey = (note + layer.octaveOffset * 12).coerceIn(0, 127)
+                audioEngine.noteOn(layer.index, transposedKey, safeVel)
             }
         }
     }
