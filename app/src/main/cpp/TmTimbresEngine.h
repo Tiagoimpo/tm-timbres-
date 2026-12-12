@@ -19,10 +19,10 @@ struct LayerParams {
     float volume01 = 1.0f;
     float pan = 0.0f;
     float brightness01 = 0.55f;
-    float bass01 = 0.5f;
-    float mid01 = 0.5f;
-    float treble01 = 0.5f;
-    float reverb01 = 0.25f;
+    float bass01 = 0.45f;
+    float mid01 = 0.45f;
+    float treble01 = 0.55f;
+    float reverb01 = 0.0f;
 };
 
 struct LayerConfig {
@@ -34,10 +34,10 @@ struct LayerConfig {
     float volume01 = 1.0f;
     float pan = 0.0f;
     float brightness01 = 0.55f;
-    float bass01 = 0.5f;
-    float mid01 = 0.5f;
-    float treble01 = 0.5f;
-    float reverb01 = 0.25f;
+    float bass01 = 0.45f;
+    float mid01 = 0.45f;
+    float treble01 = 0.55f;
+    float reverb01 = 0.0f;
     float lowStateL = 0.0f;
     float lowStateR = 0.0f;
     float highStateL = 0.0f;
@@ -107,13 +107,14 @@ public:
 private:
     static constexpr int kReverbDelayL = 1489;
     static constexpr int kReverbDelayR = 2017;
+    static constexpr size_t kInitialScratchSamples = 16384;
 
     std::shared_ptr<oboe::AudioStream> stream_;
     LockFreeAudioQueue<AudioCommand, 512> commandQueue_;
 
     tsf* audioThreadSf_ = nullptr;
     tsf* pendingDeleteSf_ = nullptr;
-    std::vector<tsf*> pendingDeleteLayerSfs_;
+    tsf* pendingDeleteLayerSf_[kMaxLayers]{};
     std::vector<float> mixScratchBuffer_;
     std::vector<float> reverbBufL_;
     std::vector<float> reverbBufR_;
@@ -131,8 +132,11 @@ private:
     bool sustainDown_ = false;
     float masterGain_ = 1.0f;
     std::atomic<int32_t> sampleRate_{48000};
+    int32_t cachedFilterSr_ = 0;
+    float cachedLowAlpha_ = 0.028f;
+    float cachedHighAlpha_ = 0.37f;
     int32_t targetDeviceId_ = 0;
-    int32_t bufferBursts_ = 2;
+    int32_t bufferBursts_ = 3;
 
     void triggerLayerSmoothTransitionOnAudioThread(int ch);
     void processCommandsOnAudioThread();
