@@ -1,3 +1,8 @@
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class
+)
+
 package com.tmtimbres.app.ui.tabs
 
 import androidx.compose.animation.core.LinearEasing
@@ -153,6 +158,12 @@ private fun cleanSingleTimbreTitle(option: TimbrePresetOption): String {
         option.sfLabel.substringAfterLast("/").substringBeforeLast(".")
     }
     return raw.substringBeforeLast(".").trim().ifBlank { "Timbre" }
+}
+
+private fun midiNoteLabel(note: Int): String {
+    val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    val safe = note.coerceIn(0, 127)
+    return "${names[safe % 12]}${(safe / 12) - 1}"
 }
 
 @Composable
@@ -2030,9 +2041,12 @@ private fun MontageChannelStrip(
 }
 
 @Composable
-private fun FullWidthPianoStrip(
+private fun FuturisticVerticalPianoStrip(
     baseMidi: Int,
     pressedNotes: List<Int>,
+    sustain: Boolean,
+    onToggleSustain: (() -> Unit)?,
+    onOctaveChange: (Int) -> Unit,
     onPressNote: (Int, Float) -> Unit,
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -2050,51 +2064,205 @@ private fun FullWidthPianoStrip(
         11 to 20,
         12 to 22
     )
+    var lastNoteText by remember { mutableStateOf("--") }
+    val currentOctave = (baseMidi / 12) - 1
 
-    BoxWithConstraints(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0A101A), Color(0xFF05080F))
+                    colors = listOf(Color(0xFF0A1120), Color(0xFF050811))
                 )
             )
-            .border(1.dp, MontageBorder, RoundedCornerShape(8.dp))
-            .padding(horizontal = 3.dp, vertical = 3.dp)
+            .border(1.2.dp, MontageCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        val whiteWidth = maxWidth / whiteOffsets.size
-        val blackWidth = whiteWidth * 0.56f
-        val blackHeight = maxHeight * 0.58f
-
         Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(MontageWell)
+                .border(0.8.dp, MontageBorder, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            whiteOffsets.forEach { offset ->
-                val note = (baseMidi + offset).coerceIn(0, 127)
-                val isPressed = pressedNotes.contains(note)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MontageCardActive)
+                        .border(0.8.dp, MontageCyan, RoundedCornerShape(4.dp))
+                        .clickable { onOctaveChange((baseMidi - 12).coerceAtLeast(12)) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "OCT -",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageCyan
+                    )
+                }
+
+                Text(
+                    text = "C$currentOctave",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = MontageText
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MontageCardActive)
+                        .border(0.8.dp, MontageCyan, RoundedCornerShape(4.dp))
+                        .clickable { onOctaveChange((baseMidi + 12).coerceAtMost(96)) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "OCT +",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageCyan
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "NOTA: $lastNoteText",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = MontageGreen
+                )
+
+                if (onToggleSustain != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (sustain) MontageAmber else MontageCardActive)
+                            .border(0.8.dp, MontageAmber, RoundedCornerShape(4.dp))
+                            .clickable(onClick = onToggleSustain)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (sustain) "SUS ON" else "SUS",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (sustain) MontageInk else MontageAmber
+                        )
+                    }
+                }
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MontageWell)
+                .border(0.8.dp, MontageBorder, RoundedCornerShape(8.dp))
+                .padding(horizontal = 2.dp, vertical = 2.dp)
+        ) {
+            val whiteWidth = maxWidth / whiteOffsets.size
+            val blackWidth = whiteWidth * 0.58f
+            val blackHeight = maxHeight * 0.58f
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+            ) {
+                whiteOffsets.forEach { offset ->
+                    val note = (baseMidi + offset).coerceIn(0, 127)
+                    val isPressed = pressedNotes.contains(note)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
+                            .background(
+                                if (isPressed) {
+                                    Brush.verticalGradient(listOf(MontageCyan, MontageCyanDim))
+                                } else {
+                                    Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFCBD5E1)))
+                                }
+                            )
+                            .border(
+                                width = if (isPressed) 1.4.dp else 0.9.dp,
+                                color = if (isPressed) MontageCyan else Color(0xFF64748B),
+                                shape = RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
+                            )
+                            .pointerInput(note) {
+                                detectTapGestures(
+                                    onPress = {
+                                        lastNoteText = midiNoteLabel(note)
+                                        onPressNote(note, 0.90f)
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            onReleaseNote(note)
+                                        }
+                                    }
+                                )
+                            }
+                            .padding(bottom = 3.dp),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        if (offset % 12 == 0) {
+                            Text(
+                                text = "C${(note / 12) - 1}",
+                                fontSize = 7.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (isPressed) MontageInk else Color(0xFF0F172A)
+                            )
+                        }
+                    }
+                }
+            }
+
+            blackSpecs.forEach { (whiteIdx, semiOffset) ->
+                val note = (baseMidi + semiOffset).coerceIn(0, 127)
+                val isPressed = pressedNotes.contains(note)
+                val leftOffset = whiteWidth * (whiteIdx + 1) - (blackWidth / 2f)
+                Box(
+                    modifier = Modifier
+                        .offset(x = leftOffset)
+                        .width(blackWidth)
+                        .height(blackHeight)
+                        .clip(RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
                         .background(
                             if (isPressed) {
-                                Brush.verticalGradient(listOf(MontageCyan, MontageCyanDim))
+                                Brush.verticalGradient(listOf(MontageAmber, Color(0xFFB45309)))
                             } else {
-                                Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFE2E8F0)))
+                                Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF050811)))
                             }
                         )
                         .border(
-                            width = 1.dp,
-                            color = if (isPressed) MontageCyan else Color(0xFF94A3B8),
-                            shape = RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)
+                            width = if (isPressed) 1.3.dp else 0.9.dp,
+                            color = if (isPressed) MontageAmber else MontageCyan.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp)
                         )
                         .pointerInput(note) {
                             detectTapGestures(
                                 onPress = {
-                                    onPressNote(note, 0.90f)
+                                    lastNoteText = midiNoteLabel(note)
+                                    onPressNote(note, 0.92f)
                                     try {
                                         tryAwaitRelease()
                                     } finally {
@@ -2103,57 +2271,8 @@ private fun FullWidthPianoStrip(
                                 }
                             )
                         }
-                        .padding(bottom = 3.dp),
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    if (offset % 12 == 0) {
-                        Text(
-                            text = "C${(note / 12) - 1}",
-                            fontSize = 7.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (isPressed) MontageInk else Color(0xFF334155)
-                        )
-                    }
-                }
+                )
             }
-        }
-
-        blackSpecs.forEach { (whiteIdx, semiOffset) ->
-            val note = (baseMidi + semiOffset).coerceIn(0, 127)
-            val isPressed = pressedNotes.contains(note)
-            val leftOffset = whiteWidth * (whiteIdx + 1) - (blackWidth / 2f)
-            Box(
-                modifier = Modifier
-                    .offset(x = leftOffset)
-                    .width(blackWidth)
-                    .height(blackHeight)
-                    .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
-                    .background(
-                        if (isPressed) {
-                            Brush.verticalGradient(listOf(MontageAmber, Color(0xFFD97706)))
-                        } else {
-                            Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF070B12)))
-                        }
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (isPressed) MontageAmber else Color(0xFF020408),
-                        shape = RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
-                    )
-                    .pointerInput(note) {
-                        detectTapGestures(
-                            onPress = {
-                                onPressNote(note, 0.92f)
-                                try {
-                                    tryAwaitRelease()
-                                } finally {
-                                    onReleaseNote(note)
-                                }
-                            }
-                        )
-                    }
-            )
         }
     }
 }
@@ -2195,7 +2314,7 @@ fun FadersTab(
     val maxFaders = layers.size.coerceAtLeast(1)
     val shownCount = visibleFaders.coerceIn(4, maxFaders)
     val visibleList = layers.take(shownCount)
-    val pianoOctave by remember { mutableIntStateOf(3) }
+    var pianoBaseMidi by remember { mutableIntStateOf(48) }
 
     var audioModalChannelIdx by remember { mutableStateOf<Int?>(null) }
     var soloChannelIdx by remember { mutableStateOf<Int?>(null) }
@@ -2245,14 +2364,14 @@ fun FadersTab(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (isPortrait) {
-                val topAreaHeight = screenHeight * 0.62f
+                val topAreaHeight = screenHeight * 0.60f
                 val faderHeight = (topAreaHeight - 96.dp).coerceIn(56.dp, 160.dp)
                 val cardWidth = ((screenWidth - 12.dp) / 4f).coerceIn(84.dp, 118.dp)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.68f)
+                        .weight(0.64f)
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.Top
@@ -2306,14 +2425,17 @@ fun FadersTab(
                     }
                 }
 
-                FullWidthPianoStrip(
-                    baseMidi = (pianoOctave + 1) * 12,
+                FuturisticVerticalPianoStrip(
+                    baseMidi = pianoBaseMidi,
                     pressedNotes = pressedNotes,
+                    sustain = sustain,
+                    onToggleSustain = onToggleSustain,
+                    onOctaveChange = { pianoBaseMidi = it },
                     onPressNote = onPressNote,
                     onReleaseNote = onReleaseNote,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.32f)
+                        .weight(0.36f)
                 )
             } else {
                 val spacingDp = 4.dp
@@ -2380,9 +2502,12 @@ fun FadersTab(
                     }
                 }
 
-                FullWidthPianoStrip(
-                    baseMidi = (pianoOctave + 1) * 12,
+                FuturisticVerticalPianoStrip(
+                    baseMidi = pianoBaseMidi,
                     pressedNotes = pressedNotes,
+                    sustain = sustain,
+                    onToggleSustain = onToggleSustain,
+                    onOctaveChange = { pianoBaseMidi = it },
                     onPressNote = onPressNote,
                     onReleaseNote = onReleaseNote,
                     modifier = Modifier
