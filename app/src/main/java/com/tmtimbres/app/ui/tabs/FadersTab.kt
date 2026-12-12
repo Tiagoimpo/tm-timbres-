@@ -87,6 +87,7 @@ fun FadersTab(
     onToggleMute: () -> Unit,
     midiMap: Map<String, String>,
     pressedNotes: List<Int>,
+    activeMidiKey: String? = null,
     onExecControl: (String) -> Unit,
     onOpenSlotConfig: (Int) -> Unit,
     onOpenSfSelector: (Int) -> Unit,
@@ -98,7 +99,7 @@ fun FadersTab(
     onReleaseNote: (Int) -> Unit,
     audioDevices: List<AudioDeviceEntry> = emptyList(),
     selectedAudioId: Int = -1,
-    bufferBursts: Int = 2,
+    bufferBursts: Int = 3,
     latencyMs: Float = 0f,
     onRefreshAudio: (() -> Unit)? = null,
     onSelectAudioDevice: ((Int, Int) -> Unit)? = null,
@@ -397,6 +398,7 @@ fun FadersTab(
                     MontageChannelStrip(
                         layer = layer,
                         midiMap = midiMap,
+                        activeMidiKey = activeMidiKey,
                         cardWidth = cardWidth,
                         faderHeight = faderHeight,
                         canAddMoreFaders = shownCount < maxFaders,
@@ -467,7 +469,6 @@ fun FadersTab(
                         },
                         onSaveVolume = onSaveAll,
                         onRequestMapTarget = { target ->
-                            // Mapeamento direto sem janela intermediária de confirmação
                             onStartMidiLearn(target.key, target.title)
                         }
                     )
