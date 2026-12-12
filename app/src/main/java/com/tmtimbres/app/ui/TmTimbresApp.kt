@@ -68,6 +68,8 @@ import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -90,6 +92,54 @@ private data class ExternalSfEntry(
     val displayName: String,
     val uri: Uri
 )
+
+private fun getTimbreLibraryFile(context: Context): File {
+    return File(context.filesDir, "saved_timbres_library.json")
+}
+
+private fun saveTimbreLibraryToDisk(context: Context, options: List<TimbrePresetOption>) {
+    runCatching {
+        val arr = JSONArray()
+        options.forEach { opt ->
+            val obj = JSONObject()
+            obj.put("presetIndex", opt.presetIndex)
+            obj.put("presetName", opt.presetName)
+            obj.put("sfLabel", opt.sfLabel)
+            arr.put(obj)
+        }
+        val root = JSONObject()
+        root.put("items", arr)
+        val file = getTimbreLibraryFile(context)
+        file.writeText(root.toString(), Charsets.UTF_8)
+    }
+}
+
+private fun loadTimbreLibraryFromDisk(context: Context): List<TimbrePresetOption> {
+    return runCatching {
+        val file = getTimbreLibraryFile(context)
+        if (!file.isFile || file.length() <= 0L) return@runCatching emptyList()
+        val text = file.readText(Charsets.UTF_8)
+        val root = JSONObject(text)
+        val arr = root.optJSONArray("items") ?: return@runCatching emptyList()
+        val list = mutableListOf<TimbrePresetOption>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val presetIndex = obj.optInt("presetIndex", 0)
+            val presetName = obj.optString("presetName", "").trim()
+            val sfLabel = obj.optString("sfLabel", "").trim()
+            if (sfLabel.isNotBlank()) {
+                list.add(
+                    TimbrePresetOption(
+                        presetIndex = presetIndex,
+                        presetName = presetName.ifBlank { sfLabel.substringBeforeLast(".") },
+                        sfLabel = sfLabel
+                    )
+                )
+            }
+        }
+        list
+    }.getOrElse { emptyList() }
+}
 
 private fun queryDisplayName(context: Context, uri: Uri): String {
     return runCatching {
@@ -514,7 +564,7 @@ fun TmTimbresApp(
     var isListeningMidi by remember { mutableStateOf(false) }
     var midiLearnKey by remember { mutableStateOf<String?>(null) }
     var midiLearnLabel by remember { mutableStateOf<String?>(null) }
-    var lastMidiStatus by remember { mutableStateOf("Sem timbres de fábrica · Carregue .SF2") }
+    var lastMidiStatus by remember { mutableStateOf("Biblioteca pronta · Carregue .SF2") }
 
     var externalFolderUriString by remember { mutableStateOf(prefs.getString("external_sf_folder_uri", null)) }
     var isScanningFolder by remember { mutableStateOf(false) }
@@ -535,6 +585,13 @@ fun TmTimbresApp(
     var selectedMidiId by remember { mutableIntStateOf(-1) }
     var bufferBursts by remember { mutableIntStateOf(3) }
     var latencyMs by remember { mutableFloatStateOf(12.0f) }
+
+    fun persistLibrary() {
+        val snapshot = timbreOptions.toList()
+        scope.launch(Dispatchers.IO) {
+            saveTimbreLibraryToDisk(context, snapshot)
+        }
+    }
 
     fun updateFaderCount(newCount: Int) {
         val clamped = newCount.coerceIn(1, layers.size)
@@ -605,18 +662,13 @@ fun TmTimbresApp(
                     } else {
                         "ERRO TSF P${updatedLayer.index + 1}"
                     }
-                    Toast.makeText(
-                        context,
-                        "P${updatedLayer.index + 1}: ${localFile.name} | SF2=${if (loadedOk) "OK" else "FALHOU"}",
-                        Toast.LENGTH_SHORT
-                    ).show()
                 }
             } else if (label.isNotBlank()) {
                 withContext(Dispatchers.Main) {
                     lastMidiStatus = "Ficheiro não encontrado: $label"
                     Toast.makeText(
                         context,
-                        "P${updatedLayer.index + 1}: Ficheiro '$label' não encontrado. Clique em LER PASTA.",
+                        "P${updatedLayer.index + 1}: Ficheiro '$label' não encontrado. Use LER PASTA ou + SF2.",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -868,12 +920,13 @@ fun TmTimbresApp(
                 }
             }
 
+            persistLibrary()
             isScanningFolder = false
             scanCurrentFileName = ""
-            lastMidiStatus = "Pasta lida: ${entries.size} arq / $totalAdded timbres"
+            lastMidiStatus = "Salvos: ${timbreOptions.size} timbres"
             Toast.makeText(
                 context,
-                "Leitura concluída: ${entries.size} ficheiros ($totalAdded timbres)",
+                "Salvos no app: ${entries.size} arquivos (${timbreOptions.size} timbres no total)",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -916,10 +969,15 @@ fun TmTimbresApp(
                     parseExternalSf2Options(context, entry)
                 }
                 if (parsed.isNotEmpty()) {
+                    var addedAny = false
                     parsed.forEach { opt ->
                         if (timbreOptions.none { it.sfLabel == opt.sfLabel && it.presetIndex == opt.presetIndex && it.presetName == opt.presetName }) {
                             timbreOptions.add(opt)
+                            addedAny = true
                         }
+                    }
+                    if (addedAny) {
+                        persistLibrary()
                     }
                     if (targetSlot != null && targetSlot in layers.indices) {
                         val first = parsed.first()
@@ -939,10 +997,20 @@ fun TmTimbresApp(
     }
 
     LaunchedEffect(Unit) {
+        val savedItems = withContext(Dispatchers.IO) {
+            loadTimbreLibraryFromDisk(context)
+        }
+        if (savedItems.isNotEmpty() && timbreOptions.isEmpty()) {
+            timbreOptions.addAll(savedItems)
+            lastMidiStatus = "Salvos: ${savedItems.size} timbres"
+        }
+
         refreshAudioDevicesList()
         val started = audioEngine.startAudio()
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
-        lastMidiStatus = if (started) "Áudio pronto · Carregue .SF2" else "Áudio inativo · Abra ÁUDIO & MIDI"
+        if (savedItems.isEmpty()) {
+            lastMidiStatus = if (started) "Áudio pronto · Carregue .SF2" else "Áudio inativo · Abra ÁUDIO & MIDI"
+        }
         showStartupConfirm = true
     }
 
@@ -1203,7 +1271,7 @@ fun TmTimbresApp(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "PASTA EXTERNA DE TIMBRES (.SF2)",
+                            text = "BIBLIOTECA DE TIMBRES (.SF2) · ${timbreOptions.size} SALVOS",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
