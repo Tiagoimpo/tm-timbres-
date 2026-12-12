@@ -343,14 +343,10 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
         tsf_set_volume(cfg.sf, cfg.volume01);
 
         if (oldPreset != cfg.presetIndex) {
-            // Desliga notas ativas ou sustentadas do preset anterior antes de trocar o timbre
+            tsf_note_off_all(cfg.sf);
             for (int k = 0; k < kMaxMidiNotes; ++k) {
-                if (activeLayerNotes_[ch][k] || sustainedLayerNotes_[ch][k]) {
-                    const int oldTransposed = std::clamp(k + oldOctave * 12, 0, 127);
-                    tsf_note_off(cfg.sf, oldPreset, oldTransposed);
-                    activeLayerNotes_[ch][k] = false;
-                    sustainedLayerNotes_[ch][k] = false;
-                }
+                activeLayerNotes_[ch][k] = false;
+                sustainedLayerNotes_[ch][k] = false;
             }
             triggerLayerSmoothTransitionOnAudioThread(ch);
         } else if (!wasEnabled && cfg.enabled) {
