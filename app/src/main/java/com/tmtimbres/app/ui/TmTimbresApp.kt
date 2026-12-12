@@ -10,15 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiManager
-import android.media.midi.MidiReceiver
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
-import android.os.HandlerThread
-import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -43,7 +38,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -487,7 +481,6 @@ fun TmTimbresApp(
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("tm_timbres_prefs", Context.MODE_PRIVATE) }
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     val layers = remember {
         mutableStateListOf<LayerUiState>().apply {
@@ -538,18 +531,10 @@ fun TmTimbresApp(
 
     val audioDevices = remember { mutableStateListOf<AudioDeviceEntry>() }
     val midiPorts = remember { mutableStateListOf<MidiPortOption>() }
-    val midiDeviceInfos = remember { mutableStateMapOf<Int, MidiDeviceInfo>() }
     var selectedAudioId by remember { mutableIntStateOf(-1) }
     var selectedMidiId by remember { mutableIntStateOf(-1) }
     var bufferBursts by remember { mutableIntStateOf(3) }
     var latencyMs by remember { mutableFloatStateOf(12.0f) }
-
-    val midiThread = remember {
-        HandlerThread("TmTimbresMidiThread").apply { start() }
-    }
-    val midiHandler = remember(midiThread) { Handler(midiThread.looper) }
-    var openedMidiDevice by remember { mutableStateOf<MidiDevice?>(null) }
-    var connectedMidiDeviceId by remember { mutableIntStateOf(-1) }
 
     fun updateFaderCount(newCount: Int) {
         val clamped = newCount.coerceIn(1, layers.size)
@@ -641,8 +626,7 @@ fun TmTimbresApp(
             audioEngine.startAudio()
             layers.forEach { layer ->
                 if (layer.enabled && layer.sfLabel.isNotBlank() && note in layer.minKey..layer.maxKey) {
-                    val shifted = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
-                    audioEngine.noteOn(layer.index, shifted, velocity.coerceIn(0f, 1f))
+                    audioEngine.noteOn(layer.index, note, velocity.coerceIn(0f, 1f))
                 }
             }
         }
@@ -651,8 +635,7 @@ fun TmTimbresApp(
     fun releaseNote(note: Int) {
         pressedNotes.remove(note)
         layers.forEach { layer ->
-            val shifted = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
-            audioEngine.noteOff(layer.index, shifted)
+            audioEngine.noteOff(layer.index, note)
         }
     }
 
@@ -723,150 +706,9 @@ fun TmTimbresApp(
         }
     }
 
-    fun processMidiBytes(msg: ByteArray, offset: Int, count: Int) {
-        var i = offset
-        val end = (offset + count).coerceAtMost(msg.size)
-        while (i < end) {
-            val status = msg[i].toInt() and 0xFF
-            if (status >= 0xF8) {
-                i++
-                continue
-            }
-            when (status and 0xF0) {
-                0x90 -> {
-                    if (i + 2 < end) {
-                        val note = msg[i + 1].toInt() and 0x7F
-                        val vel = msg[i + 2].toInt() and 0x7F
-                        mainHandler.post {
-                            if (vel == 0) {
-                                releaseNote(note)
-                            } else {
-                                pressNote(note, vel / 127f)
-                            }
-                        }
-                    }
-                    i += 3
-                }
-                0x80 -> {
-                    if (i + 2 < end) {
-                        val note = msg[i + 1].toInt() and 0x7F
-                        mainHandler.post {
-                            releaseNote(note)
-                        }
-                    }
-                    i += 3
-                }
-                0xB0 -> {
-                    if (i + 2 < end) {
-                        val cc = msg[i + 1].toInt() and 0x7F
-                        val val7 = msg[i + 2].toInt() and 0x7F
-                        mainHandler.post {
-                            if (cc == 64) {
-                                val down = val7 >= 64
-                                sustain = down
-                                audioEngine.setSustain(down)
-                            } else if (cc == 120 || cc == 123) {
-                                sustain = false
-                                audioEngine.setSustain(false)
-                                audioEngine.allNotesOff()
-                            } else {
-                                handleIncomingMidiControl("CC:$cc", val7 / 127f)
-                            }
-                        }
-                    }
-                    i += 3
-                }
-                0xE0 -> {
-                    if (i + 2 < end) {
-                        val bend = ((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F)
-                        mainHandler.post {
-                            audioEngine.setPitchBend(bend)
-                        }
-                    }
-                    i += 3
-                }
-                else -> i++
-            }
-        }
-    }
-
-    fun closeCurrentMidiDevice() {
-        val prevDevice = openedMidiDevice
-        openedMidiDevice = null
-        connectedMidiDeviceId = -1
-        if (prevDevice != null) {
-            midiHandler.post {
-                runCatching { prevDevice.close() }
-            }
-        }
-    }
-
-    fun connectMidiDeviceById(deviceId: Int, onResult: ((Boolean, String) -> Unit)? = null) {
-        if (deviceId < 0) {
-            closeCurrentMidiDevice()
-            onResult?.invoke(true, "Sem MIDI")
-            return
-        }
-        if (connectedMidiDeviceId == deviceId && openedMidiDevice != null) {
-            val label = midiPorts.find { it.id == deviceId }?.label ?: "MIDI #$deviceId"
-            onResult?.invoke(true, label)
-            return
-        }
-
-        val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager
-        val info = midiDeviceInfos[deviceId]
-        val label = info?.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
-            ?.takeIf { it.isNotBlank() }
-            ?: midiPorts.find { it.id == deviceId }?.label
-            ?: "MIDI #$deviceId"
-
-        if (mm == null || info == null) {
-            onResult?.invoke(false, "Porta MIDI indisponível")
-            return
-        }
-
-        closeCurrentMidiDevice()
-        @Suppress("DEPRECATION")
-        mm.openDevice(info, { device ->
-            if (device == null) {
-                mainHandler.post {
-                    connectedMidiDeviceId = -1
-                    onResult?.invoke(false, "Falha ao abrir $label")
-                }
-                return@openDevice
-            }
-
-            var attachedPorts = 0
-            for (portIdx in 0 until info.outputPortCount) {
-                val outPort = runCatching { device.openOutputPort(portIdx) }.getOrNull()
-                if (outPort != null) {
-                    outPort.connect(object : MidiReceiver() {
-                        override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                            processMidiBytes(msg, offset, count)
-                        }
-                    })
-                    attachedPorts++
-                }
-            }
-
-            mainHandler.post {
-                if (attachedPorts > 0) {
-                    openedMidiDevice = device
-                    connectedMidiDeviceId = deviceId
-                    onResult?.invoke(true, label)
-                } else {
-                    midiHandler.post { runCatching { device.close() } }
-                    connectedMidiDeviceId = -1
-                    onResult?.invoke(false, "Sem porta de saída em $label")
-                }
-            }
-        }, midiHandler)
-    }
-
     fun refreshMidiPortsList() {
         val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
         midiPorts.clear()
-        midiDeviceInfos.clear()
         val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
         } else {
@@ -877,7 +719,6 @@ fun TmTimbresApp(
             val name = info.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
                 ?.takeIf { it.isNotBlank() }
                 ?: "Controlador MIDI ${idx + 1}"
-            midiDeviceInfos[info.id] = info
             midiPorts.add(MidiPortOption(id = info.id, label = name))
         }
         if (selectedMidiId == -1 && midiPorts.isNotEmpty()) {
@@ -933,15 +774,10 @@ fun TmTimbresApp(
         }
         audioMidiConfirmed = audioOk
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
-
-        connectMidiDeviceById(selectedMidiId) { midiOk, midiLabel ->
-            lastMidiStatus = if (audioOk && midiOk) {
-                "OK: $chosenAudio · $midiLabel"
-            } else if (audioOk) {
-                "ÁUDIO OK · MIDI ($chosenMidi): $midiLabel"
-            } else {
-                "Áudio falhou: $chosenAudio"
-            }
+        lastMidiStatus = if (audioOk) {
+            "OK: $chosenAudio · $chosenMidi"
+        } else {
+            "Áudio falhou: $chosenAudio"
         }
     }
 
@@ -1082,13 +918,6 @@ fun TmTimbresApp(
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
         lastMidiStatus = if (started) "Áudio pronto · Carregue .SF2" else "Áudio inativo · Abra ÁUDIO & MIDI"
         showStartupConfirm = true
-    }
-
-    DisposableEffect(midiThread) {
-        onDispose {
-            closeCurrentMidiDevice()
-            runCatching { midiThread.quitSafely() }
-        }
     }
 
     Column(
@@ -1421,7 +1250,6 @@ fun TmTimbresApp(
             onSelectMidi = { id ->
                 selectedMidiId = id
                 audioMidiConfirmed = false
-                connectMidiDeviceById(id)
             },
             onConfirm = {
                 confirmAudioAndMidi()
@@ -1460,7 +1288,6 @@ fun TmTimbresApp(
             onSelectMidiPort = { midiId ->
                 selectedMidiId = midiId
                 audioMidiConfirmed = false
-                connectMidiDeviceById(midiId)
             },
             onConfirmSetup = { confirmAudioAndMidi() },
             onChangeMasterVol = { v ->
