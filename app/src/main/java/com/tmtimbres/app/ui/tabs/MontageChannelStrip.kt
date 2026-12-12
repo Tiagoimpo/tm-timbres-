@@ -63,12 +63,10 @@ private val StripActionShape = RoundedCornerShape(5.dp)
 private val StripBadgeShape = RoundedCornerShape(4.dp)
 
 @Composable
-private fun SlimMontageFaderWithVerticalKnobs(
+private fun SlimMontageFaderWithPairedKnobs(
     chNum: Int,
     value01: Float,
     active: Boolean,
-    isSoundingNow: Boolean,
-    activeNoteCount: Int,
     accentColor: Color,
     panValue: Float,
     panLabel: String,
@@ -104,7 +102,7 @@ private fun SlimMontageFaderWithVerticalKnobs(
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ChunkyVerticalFader(
@@ -119,11 +117,11 @@ private fun SlimMontageFaderWithVerticalKnobs(
                 onValueChangeFinished()
             },
             accentColor = faderAccent,
-            trackWidth = 11.dp,
-            knobWidth = 36.dp,
-            knobHeight = 19.dp,
+            trackWidth = 12.dp,
+            knobWidth = 38.dp,
+            knobHeight = 20.dp,
             modifier = Modifier
-                .width(44.dp)
+                .width(46.dp)
                 .fillMaxHeight()
                 .combinedClickable(
                     onClick = {},
@@ -148,140 +146,146 @@ private fun SlimMontageFaderWithVerticalKnobs(
             }
         }
 
-        LiveTimbreWaveMeter(
-            volume01 = clamped,
-            isAudiblyActive = active,
-            isSoundingNow = isSoundingNow,
-            activeNoteCount = activeNoteCount,
-            accentColor = accentColor,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .combinedClickable(
-                    onClick = {},
-                    onLongClick = onRequestVolumeMap
-                )
-        )
-
         Column(
             modifier = Modifier
-                .width(44.dp)
+                .weight(1f)
                 .fillMaxHeight()
                 .clip(StripPanelShape)
                 .background(StripWell)
                 .border(0.7.dp, StripBorder, StripPanelShape)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 2.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            ColorLedEncoderKnob(
-                label = "PAN:$panLabel",
-                value01 = ((panValue + 1f) * 0.5f).coerceIn(0f, 1f),
-                accentColor = StripMagenta,
-                knobSize = 22.dp,
-                onChange01 = { norm -> onChangePan((norm * 2f) - 1f) },
-                onResetCenter = { onChangePan(0f) },
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = panKey,
-                            title = "Pan P$chNum",
-                            currentMapping = midiMap[panKey].orEmpty()
+            // Par 1: PAN + BRILHO
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ColorLedEncoderKnob(
+                    label = "PAN:$panLabel",
+                    value01 = ((panValue + 1f) * 0.5f).coerceIn(0f, 1f),
+                    accentColor = StripMagenta,
+                    knobSize = 32.dp,
+                    onChange01 = { norm -> onChangePan((norm * 2f) - 1f) },
+                    onResetCenter = { onChangePan(0f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = panKey,
+                                title = "Pan P$chNum",
+                                currentMapping = midiMap[panKey].orEmpty()
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
 
-            ColorLedEncoderKnob(
-                label = "BRILHO",
-                value01 = brightValue.coerceIn(0f, 1f),
-                accentColor = accentColor,
-                knobSize = 22.dp,
-                onChange01 = onChangeBright,
-                onResetCenter = { onChangeBright(0.55f) },
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = toneKey,
-                            title = "Brilho P$chNum",
-                            currentMapping = midiMap[toneKey].orEmpty()
+                ColorLedEncoderKnob(
+                    label = "BRILHO",
+                    value01 = brightValue.coerceIn(0f, 1f),
+                    accentColor = accentColor,
+                    knobSize = 32.dp,
+                    onChange01 = onChangeBright,
+                    onResetCenter = { onChangeBright(0.55f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = toneKey,
+                                title = "Brilho P$chNum",
+                                currentMapping = midiMap[toneKey].orEmpty()
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
+            }
 
-            ColorLedEncoderKnob(
-                label = "GRAVE",
-                value01 = bassValue.coerceIn(0f, 1f),
-                accentColor = StripGreen,
-                knobSize = 22.dp,
-                onChange01 = onChangeBass,
-                onResetCenter = { onChangeBass(0.5f) },
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = bassKey,
-                            title = "Grave P$chNum",
-                            currentMapping = midiMap[bassKey].orEmpty()
+            // Par 2: GRAVE + MÉDIO
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ColorLedEncoderKnob(
+                    label = "GRAVE",
+                    value01 = bassValue.coerceIn(0f, 1f),
+                    accentColor = StripGreen,
+                    knobSize = 32.dp,
+                    onChange01 = onChangeBass,
+                    onResetCenter = { onChangeBass(0.5f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = bassKey,
+                                title = "Grave P$chNum",
+                                currentMapping = midiMap[bassKey].orEmpty()
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
 
-            ColorLedEncoderKnob(
-                label = "MÉDIO",
-                value01 = midValue.coerceIn(0f, 1f),
-                accentColor = StripAmber,
-                knobSize = 22.dp,
-                onChange01 = onChangeMid,
-                onResetCenter = { onChangeMid(0.5f) },
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = midKey,
-                            title = "Médio P$chNum",
-                            currentMapping = midiMap[midKey].orEmpty()
+                ColorLedEncoderKnob(
+                    label = "MÉDIO",
+                    value01 = midValue.coerceIn(0f, 1f),
+                    accentColor = StripAmber,
+                    knobSize = 32.dp,
+                    onChange01 = onChangeMid,
+                    onResetCenter = { onChangeMid(0.5f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = midKey,
+                                title = "Médio P$chNum",
+                                currentMapping = midiMap[midKey].orEmpty()
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
+            }
 
-            ColorLedEncoderKnob(
-                label = "AGUDO",
-                value01 = trebleValue.coerceIn(0f, 1f),
-                accentColor = StripBlueGlow,
-                knobSize = 22.dp,
-                onChange01 = onChangeTreble,
-                onResetCenter = { onChangeTreble(0.5f) },
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = trebleKey,
-                            title = "Agudo P$chNum",
-                            currentMapping = midiMap[trebleKey].orEmpty()
+            // Par 3: AGUDO + REVERB
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ColorLedEncoderKnob(
+                    label = "AGUDO",
+                    value01 = trebleValue.coerceIn(0f, 1f),
+                    accentColor = StripBlueGlow,
+                    knobSize = 32.dp,
+                    onChange01 = onChangeTreble,
+                    onResetCenter = { onChangeTreble(0.5f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = trebleKey,
+                                title = "Agudo P$chNum",
+                                currentMapping = midiMap[trebleKey].orEmpty()
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
 
-            ColorLedEncoderKnob(
-                label = "REVERB",
-                value01 = reverbValue.coerceIn(0f, 1f),
-                accentColor = StripGreen,
-                knobSize = 22.dp,
-                onChange01 = onChangeReverb,
-                onResetCenter = { onChangeReverb(0.25f) },
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = reverbKey,
-                            title = "Reverb P$chNum",
-                            currentMapping = midiMap[reverbKey].orEmpty()
+                ColorLedEncoderKnob(
+                    label = "REVERB",
+                    value01 = reverbValue.coerceIn(0f, 1f),
+                    accentColor = StripGreen,
+                    knobSize = 32.dp,
+                    onChange01 = onChangeReverb,
+                    onResetCenter = { onChangeReverb(0.25f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = reverbKey,
+                                title = "Reverb P$chNum",
+                                currentMapping = midiMap[reverbKey].orEmpty()
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
+            }
         }
     }
 }
@@ -613,12 +617,10 @@ internal fun MontageChannelStrip(
                 }
             }
         } else {
-            SlimMontageFaderWithVerticalKnobs(
+            SlimMontageFaderWithPairedKnobs(
                 chNum = chNum,
                 value01 = localVolume,
                 active = isAudiblyActive,
-                isSoundingNow = isSoundingNow,
-                activeNoteCount = activeNoteCount,
                 accentColor = channelAccent,
                 panValue = panValue,
                 panLabel = panLabel,
