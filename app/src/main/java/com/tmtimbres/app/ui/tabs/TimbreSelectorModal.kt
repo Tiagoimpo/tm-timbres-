@@ -40,6 +40,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
+data class TimbrePresetOption(
+    val presetIndex: Int,
+    val presetName: String,
+    val sfLabel: String
+)
+
 private val ModalBg = Color(0xFF060A14)
 private val ModalHeaderBg = Color(0xFF0B1120)
 private val ModalCardBg = Color(0xFF0A101D)
