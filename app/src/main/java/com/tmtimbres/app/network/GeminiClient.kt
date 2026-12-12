@@ -1,6 +1,5 @@
 package com.tmtimbres.app.network
 
-import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -12,12 +11,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 suspend fun askGemini(apiKey: String, prompt: String, chords: String): String = withContext(Dispatchers.IO) {
-    if (apiKey.isBlank()) return@withContext "Cole sua chave da API Gemini para usar o assistente."
+    val cleanKey = apiKey.trim()
+    if (cleanKey.isBlank()) return@withContext "Cole sua chave da API Gemini para usar o assistente."
     runCatching {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${Uri.encode(apiKey.trim())}")
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("x-goog-api-key", cleanKey)
             connectTimeout = 15000
             readTimeout = 25000
             doOutput = true
