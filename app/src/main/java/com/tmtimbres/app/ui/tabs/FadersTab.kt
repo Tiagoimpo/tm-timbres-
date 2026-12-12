@@ -19,7 +19,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,20 +65,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
+import com.tmtimbres.app.ui.ChunkyVerticalFader
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -1385,17 +1382,8 @@ private fun SlimMontageFader(
     modifier: Modifier = Modifier
 ) {
     val clamped = value01.coerceIn(0f, 1f)
-    var trackHeightPx by remember { mutableIntStateOf(1) }
-    val density = LocalDensity.current
     val safeHeight = faderHeight.coerceIn(52.dp, 200.dp)
-    val thumbHeightDp = 18.dp
-    val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
-
-    fun updateFromY(y: Float) {
-        val usable = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-        val normalized = 1f - ((y - thumbHeightPx / 2f) / usable).coerceIn(0f, 1f)
-        onValueChange(normalized)
-    }
+    val faderAccent = if (active) accentColor else MontageMuted
 
     Row(
         modifier = modifier
@@ -1404,102 +1392,26 @@ private fun SlimMontageFader(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        ChunkyVerticalFader(
+            value = clamped,
+            onValueChange = { newVal ->
+                if (!active) onActivateChannel()
+                onDraggingChange(true)
+                onValueChange(newVal)
+            },
+            onDragEnd = {
+                onDraggingChange(false)
+                onValueChangeFinished()
+            },
+            accentColor = faderAccent,
+            trackWidth = 10.dp,
+            knobWidth = 34.dp,
+            knobHeight = 18.dp,
             modifier = Modifier
-                .width(26.dp)
+                .width(44.dp)
                 .fillMaxHeight()
-                .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { offset ->
-                            onActivateChannel()
-                            updateFromY(offset.y)
-                            onValueChangeFinished()
-                        },
-                        onLongPress = { onRequestMap() }
-                    )
-                }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = { offset ->
-                            onActivateChannel()
-                            onDraggingChange(true)
-                            updateFromY(offset.y)
-                        },
-                        onVerticalDrag = { change, _ ->
-                            change.consume()
-                            updateFromY(change.position.y)
-                        },
-                        onDragEnd = {
-                            onDraggingChange(false)
-                            onValueChangeFinished()
-                        },
-                        onDragCancel = {
-                            onDraggingChange(false)
-                            onValueChangeFinished()
-                        }
-                    )
-                },
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 3.dp)
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MontageWell)
-                    .border(0.5.dp, MontageBorder, RoundedCornerShape(2.dp))
-            )
-
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 3.dp)
-                    .width(4.dp)
-                    .fillMaxHeight(clamped)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = if (active) {
-                                listOf(MontageGreen, accentColor)
-                            } else {
-                                listOf(MontageMuted, Color(0xFF2C394B))
-                            }
-                        )
-                    )
-            )
-
-            val usablePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
-            val topOffsetPx = ((1f - clamped) * usablePx).roundToInt()
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset { IntOffset(0, topOffsetPx) }
-                    .fillMaxWidth()
-                    .height(thumbHeightDp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF334155), Color(0xFF0B111C))
-                        )
-                    )
-                    .border(
-                        width = 1.2.dp,
-                        color = if (active) accentColor else MontageMuted,
-                        shape = RoundedCornerShape(5.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.70f)
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(if (active) MontageText else MontageMuted)
-                )
-            }
-        }
+                .clickable(onClick = onRequestMap)
+        )
 
         Column(
             modifier = Modifier
@@ -2312,7 +2224,7 @@ fun FadersTab(
     modifier: Modifier = Modifier
 ) {
     val maxFaders = layers.size.coerceAtLeast(1)
-    val shownCount = visibleFaders.coerceIn(4, maxFaders)
+    val shownCount = visibleFaders.coerceIn(1, maxFaders)
     val visibleList = layers.take(shownCount)
     var pianoBaseMidi by remember { mutableIntStateOf(48) }
 
