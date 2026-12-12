@@ -56,6 +56,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 
 class MainActivity : ComponentActivity() {
 
@@ -104,7 +105,7 @@ class MainActivity : ComponentActivity() {
     private var deviceCallback: MidiManager.DeviceCallback? = null
     private val midiDevices = mutableStateListOf<MidiDeviceEntry>()
     private val activeMidiIds = mutableStateListOf<Int>()
-    private val openedMidiDevices = mutableMapOf<Int, MidiDevice>()
+    private val openedMidiDevices = ConcurrentHashMap<Int, MidiDevice>()
     private var onMidiCode: ((String, Int) -> Unit)? = null
     private var onMidiAdded: ((MidiDeviceEntry) -> Unit)? = null
     private var onMidiRemoved: ((String) -> Unit)? = null
@@ -115,7 +116,7 @@ class MainActivity : ComponentActivity() {
     private var autoConnectMidiEnabled = true
     private var onAutoAudioSelected: ((Int, String) -> Unit)? = null
 
-    private val loadedSfPathByLayer = mutableMapOf<Int, String>()
+    private val loadedSfPathByLayer = ConcurrentHashMap<Int, String>()
     private val layerMutexes = Array(12) { Mutex() }
 
     companion object {
@@ -400,11 +401,20 @@ class MainActivity : ComponentActivity() {
             nativeSetLayerConfig(
                 l.index,
                 l.enabled,
-                l.presetIndex.coerceAtLeast(0),
+                l.presetIndex,
                 l.minKey,
                 l.maxKey,
                 l.octaveOffset,
                 l.volume01
+            )
+            applyLayerToneFx(
+                layerIndex = l.index,
+                pan = l.pan,
+                brightness01 = l.brightness01,
+                bass01 = l.bass01,
+                mid01 = l.mid01,
+                treble01 = l.treble01,
+                reverb01 = l.reverb01
             )
         }
     }
