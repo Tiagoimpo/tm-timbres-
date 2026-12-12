@@ -6,6 +6,8 @@ import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -46,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.documentfile.provider.DocumentFile
 import com.tmtimbres.app.audio.AudioEngineBridge
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
@@ -77,6 +78,16 @@ private data class ExternalSfEntry(
     val displayName: String,
     val uri: Uri
 )
+
+private fun queryDisplayName(context: Context, uri: Uri): String {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+        ?: (uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "Timbre.sf2")
+}
 
 private fun readSf2PresetNamesFromBytes(bytes: ByteArray, fallbackName: String): List<String> {
     if (bytes.size < 12) return listOf(fallbackName.substringBeforeLast("."))
@@ -152,24 +163,47 @@ private fun parseExternalSf2Options(context: Context, entry: ExternalSfEntry): L
 }
 
 private fun listSf2FilesFromTreeUri(context: Context, treeUri: Uri): List<ExternalSfEntry> {
-    val root: DocumentFile = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
-    val result = mutableListOf<ExternalSfEntry>()
+    return try {
+        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val result = mutableListOf<ExternalSfEntry>()
+        val queue = ArrayDeque<String>().apply { add(docId) }
 
-    fun walk(dir: DocumentFile) {
-        dir.listFiles().forEach { child: DocumentFile ->
-            if (child.isDirectory) {
-                walk(child)
-            } else if (child.isFile) {
-                val name = child.name.orEmpty()
-                if (name.endsWith(".sf2", ignoreCase = true)) {
-                    result.add(ExternalSfEntry(displayName = name, uri = child.uri))
+        while (queue.isNotEmpty()) {
+            val currentDocId = queue.removeFirst()
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentDocId)
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+                while (cursor.moveToNext()) {
+                    val childDocId = if (idCol >= 0) cursor.getString(idCol) else null ?: continue
+                    val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        queue.add(childDocId)
+                    } else if (name.endsWith(".sf2", ignoreCase = true)) {
+                        val itemUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId)
+                        result.add(ExternalSfEntry(displayName = name, uri = itemUri))
+                    }
                 }
             }
         }
+        result.sortedBy { it.displayName.lowercase() }
+    } catch (_: Exception) {
+        emptyList()
     }
-
-    walk(root)
-    return result.sortedBy { it.displayName.lowercase() }
 }
 
 private fun copyUriToLocalSf2(context: Context, uri: Uri, displayName: String): File? {
@@ -527,7 +561,7 @@ fun TmTimbresApp(
         if (uri != null) {
             scope.launch {
                 isImportingPreset = true
-                val docName = DocumentFile.fromSingleUri(context, uri)?.name ?: "Timbre.sf2"
+                val docName = queryDisplayName(context, uri)
                 val entry = ExternalSfEntry(displayName = docName, uri = uri)
                 val parsed = withContext(Dispatchers.IO) {
                     copyUriToLocalSf2(context, uri, docName)
