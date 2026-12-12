@@ -32,6 +32,9 @@ private val MapText = Color(0xFFF1F5F9)
 private val MapMuted = Color(0xFF64748B)
 private val MapInk = Color(0xFF050811)
 
+private val MapDialogShape = RoundedCornerShape(12.dp)
+private val MapBtnShape = RoundedCornerShape(7.dp)
+
 internal data class MappableTarget(
     val key: String,
     val title: String,
@@ -44,15 +47,17 @@ internal fun QuickMapDialog(
     onConfirmMap: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val displayTitle = target.title.ifBlank { target.key }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = MapDialogShape,
             color = MapCard
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.5.dp, MapAmber, RoundedCornerShape(12.dp))
+                    .border(1.5.dp, MapAmber, MapDialogShape)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -65,7 +70,7 @@ internal fun QuickMapDialog(
                 )
 
                 Text(
-                    text = target.title,
+                    text = displayTitle,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = MapText
@@ -95,9 +100,9 @@ internal fun QuickMapDialog(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(MapBtnShape)
                             .background(MapWell)
-                            .border(1.dp, MapBorder, RoundedCornerShape(7.dp))
+                            .border(1.dp, MapBorder, MapBtnShape)
                             .clickable(onClick = onDismiss)
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center
@@ -114,11 +119,11 @@ internal fun QuickMapDialog(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(MapBtnShape)
                             .background(MapAmber)
                             .clickable {
                                 onDismiss()
-                                onConfirmMap(target.key, target.title)
+                                onConfirmMap(target.key, displayTitle)
                             }
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center
