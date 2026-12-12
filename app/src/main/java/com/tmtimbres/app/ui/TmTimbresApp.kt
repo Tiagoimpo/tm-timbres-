@@ -70,6 +70,7 @@ private val AppBorder = Color(0xFF1E2B42)
 private val AppCyan = Color(0xFF00E5FF)
 private val AppAmber = Color(0xFFFFB300)
 private val AppGreen = Color(0xFF00E676)
+private val AppRedSoft = Color(0xFFFF6B6B)
 private val AppText = Color(0xFFF1F5F9)
 private val AppMuted = Color(0xFF64748B)
 private val AppInk = Color(0xFF050811)
@@ -412,7 +413,7 @@ fun TmTimbresApp(
         }
     }
 
-    var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceAtLeast(4)) }
+    var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceAtLeast(1)) }
     var activeTab by remember { mutableIntStateOf(0) }
     var showAudioMidi by remember { mutableStateOf(false) }
     var masterVol by remember { mutableFloatStateOf(prefs.getFloat("master_vol", 0.85f).coerceIn(0f, 1f)) }
@@ -454,6 +455,12 @@ fun TmTimbresApp(
     var selectedAudioId by remember { mutableIntStateOf(-1) }
     var bufferBursts by remember { mutableIntStateOf(3) }
     var latencyMs by remember { mutableFloatStateOf(12.0f) }
+
+    fun updateFaderCount(newCount: Int) {
+        val clamped = newCount.coerceIn(1, layers.size)
+        visibleFaders = clamped
+        prefs.edit().putInt("visible_faders", clamped).apply()
+    }
 
     fun refreshAudioDevicesList() {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -759,6 +766,48 @@ fun TmTimbresApp(
                 )
             }
 
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(AppWell)
+                    .border(1.dp, AppBorder, RoundedCornerShape(6.dp))
+                    .clickable { updateFaderCount(visibleFaders - 1) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "x",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppRedSoft
+                )
+            }
+
+            Text(
+                text = "$visibleFaders/${layers.size}",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                color = AppText
+            )
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(AppWell)
+                    .border(1.dp, AppGreen, RoundedCornerShape(6.dp))
+                    .clickable { updateFaderCount(visibleFaders + 1) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "+",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppGreen
+                )
+            }
+
             if (isListeningMidi) {
                 Box(
                     modifier = Modifier
@@ -801,10 +850,7 @@ fun TmTimbresApp(
                     FadersTab(
                         layers = layers,
                         visibleFaders = visibleFaders,
-                        onUpdateVisibleFaders = { count ->
-                            visibleFaders = count.coerceIn(4, layers.size)
-                            prefs.edit().putInt("visible_faders", visibleFaders).apply()
-                        },
+                        onUpdateVisibleFaders = { count -> updateFaderCount(count) },
                         sceneNames = emptyList(),
                         activeScene = "",
                         onApplyScene = {},
