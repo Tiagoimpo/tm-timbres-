@@ -76,13 +76,41 @@ private fun isInternalCallOrEarpiece(dev: AudioDeviceEntry): Boolean {
     return blockedTokens.any { combined.contains(it) }
 }
 
+private fun formatAudioDisplayTitle(dev: AudioDeviceEntry): String {
+    val cleanLabel = dev.label.trim()
+    val cleanType = dev.typeName.trim()
+    return when {
+        dev.isUsbPlate -> "Placa USB · $cleanLabel"
+        cleanType.contains("alto-falante", ignoreCase = true) -> {
+            if (cleanLabel.contains("alto-falante", ignoreCase = true)) cleanLabel
+            else "Alto-falante · $cleanLabel"
+        }
+        cleanType.contains("bluetooth", ignoreCase = true) -> {
+            if (cleanLabel.contains("bluetooth", ignoreCase = true)) cleanLabel
+            else "Bluetooth · $cleanLabel"
+        }
+        cleanType.contains("fone", ignoreCase = true) || cleanType.contains("headset", ignoreCase = true) -> {
+            if (cleanLabel.contains("fone", ignoreCase = true) || cleanLabel.contains("headset", ignoreCase = true)) {
+                cleanLabel
+            } else {
+                "Fone com fio · $cleanLabel"
+            }
+        }
+        cleanType.isNotBlank() && !cleanLabel.equals(cleanType, ignoreCase = true) -> {
+            "$cleanType · $cleanLabel"
+        }
+        else -> cleanLabel.ifBlank { cleanType.ifBlank { "Saída de Áudio #${dev.id}" } }
+    }
+}
+
 private fun filterPreferredAudioDevices(devices: List<AudioDeviceEntry>): List<AudioDeviceEntry> {
     val seen = LinkedHashSet<String>()
     val filtered = mutableListOf<AudioDeviceEntry>()
 
     devices.forEach { dev ->
         if (isInternalCallOrEarpiece(dev)) return@forEach
-        val key = "${dev.label.trim().lowercase()}|${dev.typeName.trim().lowercase()}|${dev.isUsbPlate}"
+        val displayTitle = formatAudioDisplayTitle(dev)
+        val key = "${displayTitle.lowercase()}|${dev.typeName.trim().lowercase()}|${dev.isUsbPlate}"
         if (seen.add(key)) {
             filtered.add(dev)
         }
@@ -150,9 +178,9 @@ fun StartupAudioMidiConfirmDialog(
         }
     }
 
-    val activeAudioLabel = filteredAudio.find { it.id == preferredAudioId }?.label
-        ?: audioDevices.find { it.id == preferredAudioId }?.label
-        ?: "Alto-falante do Celular"
+    val activeAudioObj = filteredAudio.find { it.id == preferredAudioId }
+        ?: audioDevices.find { it.id == preferredAudioId }
+    val activeAudioLabel = activeAudioObj?.let(::formatAudioDisplayTitle) ?: "Alto-falante do Celular"
 
     val activeMidiLabel = midiPorts.find { it.id == preferredMidiId }?.label
         ?: if (midiPorts.isEmpty()) "Sem controlador MIDI" else "Selecionar MIDI"
@@ -270,6 +298,7 @@ fun StartupAudioMidiConfirmDialog(
                                 } else {
                                     filteredAudio.forEach { dev ->
                                         val active = dev.id == preferredAudioId
+                                        val titleText = formatAudioDisplayTitle(dev)
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -290,7 +319,7 @@ fun StartupAudioMidiConfirmDialog(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = if (dev.isUsbPlate) "USB: ${dev.label}" else dev.label,
+                                                text = titleText,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (active) AccentGreen else TextMain,
@@ -418,7 +447,7 @@ fun StartupAudioMidiConfirmDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "MIDI: ${port.label}",
+                                            text = "MIDI · ${port.label}",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (active) AccentGreen else TextMain,
@@ -554,9 +583,9 @@ fun AudioMidiDialog(
         }
     }
 
-    val activeAudioName = filteredAudio.find { it.id == effectiveAudioId }?.label
-        ?: audioDevices.find { it.id == effectiveAudioId }?.label
-        ?: "Alto-falante do Celular"
+    val activeAudioObj = filteredAudio.find { it.id == effectiveAudioId }
+        ?: audioDevices.find { it.id == effectiveAudioId }
+    val activeAudioName = activeAudioObj?.let(::formatAudioDisplayTitle) ?: "Alto-falante do Celular"
 
     val selectedMidiPorts = midiPorts.filter { multiMidiIds.contains(it.id) || it.id == primaryMidiId }
     val activeMidiSummary = when {
@@ -749,6 +778,7 @@ fun AudioMidiDialog(
                                 } else {
                                     filteredAudio.forEach { dev ->
                                         val isSelected = dev.id == effectiveAudioId
+                                        val titleText = formatAudioDisplayTitle(dev)
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -768,7 +798,7 @@ fun AudioMidiDialog(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = if (dev.isUsbPlate) "USB: ${dev.label}" else dev.label,
+                                                text = titleText,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isSelected) AccentGreen else TextMain,
@@ -903,7 +933,7 @@ fun AudioMidiDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = port.label,
+                                            text = "MIDI · ${port.label}",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (isPrimary) AccentGreen else if (isInMulti) AccentAmber else TextMain,
