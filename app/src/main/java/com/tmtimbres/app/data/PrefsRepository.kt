@@ -245,19 +245,24 @@ class PrefsRepository(context: Context) {
         )
     }.getOrNull()
 
+    private fun sanitizeMapToken(raw: String): String =
+        raw.replace(";", "").replace("=", "").trim()
+
     private fun parseMap(raw: String?): MutableMap<String, String> =
         raw?.split(";")?.mapNotNull {
             val i = it.indexOf("=")
-            if (i > 0) it.substring(0, i).trim() to it.substring(i + 1).trim() else null
+            if (i > 0) {
+                val k = sanitizeMapToken(it.substring(0, i))
+                val v = sanitizeMapToken(it.substring(i + 1))
+                if (k.isNotEmpty()) k to v else null
+            } else null
         }?.toMap()?.toMutableMap() ?: mutableMapOf()
 
     private fun serializeMap(map: Map<String, String>): String =
-        map.entries.joinToString(";") { "${it.key}=${it.value}" }
-
-    private fun saveProfiles(profs: Map<String, Map<String, String>>, active: String) {
-        val obj = JSONObject().apply { profs.forEach { (k, v) -> put(k, serializeMap(v)) } }
-        prefs.edit().putString(KEY_PROFILES, obj.toString()).putString(KEY_ACTIVE_PROFILE, active).apply()
-    }
+        map.entries.mapNotNull { (k, v) ->
+            val cleanK = sanitizeMapToken(k)
+            if (cleanK.isNotEmpty()) "$cleanK=${sanitizeMapToken(v)}" else null
+        }.joinToString(";")
 
     private fun serializeLayers(list: List<LayerUiState>): String =
         list.joinToString("|") { l ->
@@ -288,6 +293,8 @@ class PrefsRepository(context: Context) {
             val idx = p.getOrNull(0)?.toIntOrNull()
             if (p.size >= 9 && idx != null && idx in 0 until 12) {
                 val pIdx = p[4].toIntOrNull() ?: -1
+                val safeMin = (p[6].toIntOrNull() ?: 0).coerceIn(0, 127)
+                val safeMax = (p[7].toIntOrNull() ?: 127).coerceIn(safeMin, 127)
                 base[idx] = LayerUiState(
                     index = idx,
                     enabled = p[1] == "1",
@@ -295,8 +302,8 @@ class PrefsRepository(context: Context) {
                     sfLabel = p[3],
                     presetIndex = if (pIdx >= 0) pIdx else -1,
                     presetName = p[5],
-                    minKey = (p[6].toIntOrNull() ?: 0).coerceIn(0, 127),
-                    maxKey = (p[7].toIntOrNull() ?: 127).coerceIn(0, 127),
+                    minKey = safeMin,
+                    maxKey = safeMax,
                     octaveOffset = (p[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
                     volume01 = (p.getOrNull(9)?.toFloatOrNull() ?: 1f).coerceIn(0f, 1f),
                     pan = (p.getOrNull(10)?.toFloatOrNull() ?: 0f).coerceIn(-1f, 1f),
@@ -309,6 +316,11 @@ class PrefsRepository(context: Context) {
             }
         }
         return base
+    }
+
+    private fun saveProfiles(profs: Map<String, Map<String, String>>, active: String) {
+        val obj = JSONObject().apply { profs.forEach { (k, v) -> put(k, serializeMap(v)) } }
+        prefs.edit().putString(KEY_PROFILES, obj.toString()).putString(KEY_ACTIVE_PROFILE, active).apply()
     }
 
     private fun saveScenes(scenes: Map<String, List<LayerUiState>>, active: String) {
