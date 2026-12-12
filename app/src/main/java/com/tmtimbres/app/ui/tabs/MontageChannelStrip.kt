@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,7 +42,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.ChunkyVerticalFader
+import kotlin.math.log10
 import kotlin.math.roundToInt
+
+internal fun formatDb(volume01: Float): String {
+    val v = volume01.coerceIn(0f, 1f)
+    if (v <= 0.0001f) return "-∞dB"
+    val db = 20.0 * log10(v.toDouble())
+    val rounded = db.roundToInt()
+    return if (rounded >= 0) "+${rounded}dB" else "${rounded}dB"
+}
 
 private val StripCard = Color(0xFF0D1322)
 private val StripCardActive = Color(0xFF101D34)
@@ -188,6 +198,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     value01 = ((panValue + 1f) * 0.5f).coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == panKey) StripGreen else StripMagenta,
                     knobSize = 32.dp,
+                    isLearningMidi = activeMidiKey == panKey,
                     onChange01 = { norm -> onChangePan((norm * 2f) - 1f) },
                     onResetCenter = { onChangePan(0f) },
                     onRequestMap = {
@@ -206,6 +217,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     value01 = brightValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == toneKey) StripGreen else accentColor,
                     knobSize = 32.dp,
+                    isLearningMidi = activeMidiKey == toneKey,
                     onChange01 = onChangeBright,
                     onResetCenter = { onChangeBright(0.55f) },
                     onRequestMap = {
@@ -230,6 +242,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     value01 = bassValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == bassKey) StripGreen else StripGreen,
                     knobSize = 32.dp,
+                    isLearningMidi = activeMidiKey == bassKey,
                     onChange01 = onChangeBass,
                     onResetCenter = { onChangeBass(0.5f) },
                     onRequestMap = {
@@ -248,6 +261,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     value01 = midValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == midKey) StripGreen else StripAmber,
                     knobSize = 32.dp,
+                    isLearningMidi = activeMidiKey == midKey,
                     onChange01 = onChangeMid,
                     onResetCenter = { onChangeMid(0.5f) },
                     onRequestMap = {
@@ -272,6 +286,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     value01 = trebleValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == trebleKey) StripGreen else StripBlueGlow,
                     knobSize = 32.dp,
+                    isLearningMidi = activeMidiKey == trebleKey,
                     onChange01 = onChangeTreble,
                     onResetCenter = { onChangeTreble(0.5f) },
                     onRequestMap = {
@@ -288,8 +303,9 @@ private fun SlimMontageFaderWithPairedKnobs(
                 ColorLedEncoderKnob(
                     label = "REVERB",
                     value01 = reverbValue.coerceIn(0f, 1f),
-                    accentColor = StripGreen,
+                    accentColor = if (activeMidiKey == reverbKey) StripGreen else StripGreen,
                     knobSize = 32.dp,
+                    isLearningMidi = activeMidiKey == reverbKey,
                     onChange01 = onChangeReverb,
                     onResetCenter = { onChangeReverb(0.25f) },
                     onRequestMap = {
