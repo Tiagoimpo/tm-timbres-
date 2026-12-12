@@ -77,7 +77,7 @@ public:
     bool startAudio();
     void stopAudio();
     bool setAudioOutputConfig(int32_t deviceId, int32_t bufferBursts);
-    int32_t getCurrentSampleRate() const { return sampleRate_; }
+    int32_t getCurrentSampleRate() const { return sampleRate_.load(std::memory_order_acquire); }
     float getEstimatedLatencyMs() const;
 
     bool loadSoundFontFromPath(const std::string& path);
@@ -130,13 +130,14 @@ private:
     int layerCrossfadeTotal_[kMaxLayers]{};
     bool sustainDown_ = false;
     float masterGain_ = 1.0f;
-    int sampleRate_ = 48000;
+    std::atomic<int32_t> sampleRate_{48000};
     int32_t targetDeviceId_ = 0;
     int32_t bufferBursts_ = 2;
 
     void triggerLayerSmoothTransitionOnAudioThread(int ch);
     void processCommandsOnAudioThread();
     void flushPendingSoundFontsOnAudioThread();
+    void releaseAllSoundFonts();
     void applyLayerConfigOnAudioThread(const LayerParams& params);
     void remapActiveNotesForOctaveChangeOnAudioThread(
         int ch,
