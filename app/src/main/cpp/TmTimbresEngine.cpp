@@ -8,7 +8,7 @@
 namespace {
 constexpr int kMaxMidiNotes = 128;
 constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
-constexpr float kSmoothTransitionSeconds = 0.045f; // 45 ms: transição rápida e limpa sem arrastar o som
+constexpr float kSmoothTransitionSeconds = 0.030f; // 30 ms: transição rápida e limpa sem arrastar o som
 constexpr float kPi = 3.14159265358979323846f;
 } // namespace
 
@@ -27,10 +27,10 @@ TmTimbresEngine::TmTimbresEngine() {
         layers_[ch].volume01 = 1.0f;
         layers_[ch].pan = 0.0f;
         layers_[ch].brightness01 = 0.55f;
-        layers_[ch].bass01 = 0.5f;
-        layers_[ch].mid01 = 0.5f;
-        layers_[ch].treble01 = 0.5f;
-        layers_[ch].reverb01 = 0.25f;
+        layers_[ch].bass01 = 0.45f;
+        layers_[ch].mid01 = 0.45f;
+        layers_[ch].treble01 = 0.55f;
+        layers_[ch].reverb01 = 0.0f; // Sem reverb automático por padrão para não embolar
         layers_[ch].lowStateL = 0.0f;
         layers_[ch].lowStateR = 0.0f;
         layers_[ch].highStateL = 0.0f;
@@ -417,9 +417,13 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                     if (cmd.key < cfg.minKey || cmd.key > cfg.maxKey) continue;
 
                     const int transposed = std::clamp(cmd.key + cfg.octaveOffset * 12, 0, 127);
+                    // Se a mesma nota já estava ativa ou sustentada neste canal, libera antes para não empilhar cauda
+                    if (activeLayerNotes_[ch][cmd.key] || sustainedLayerNotes_[ch][cmd.key]) {
+                        tsf_note_off(cfg.sf, cfg.presetIndex, transposed);
+                        sustainedLayerNotes_[ch][cmd.key] = false;
+                    }
                     const float vel = std::clamp(cmd.velocity, 0.0f, 1.0f);
                     lastLayerVelocity_[ch][cmd.key] = vel;
-                    sustainedLayerNotes_[ch][cmd.key] = false;
                     activeLayerNotes_[ch][cmd.key] = true;
                     tsf_note_on(cfg.sf, cfg.presetIndex, transposed, vel);
                 }
@@ -505,14 +509,19 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                 if (!down) {
                     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
                         const LayerConfig& cfg = layers_[ch];
+                        bool releasedAny = false;
                         for (int k = 0; k < kMaxMidiNotes; ++k) {
                             if (sustainedLayerNotes_[ch][k]) {
                                 sustainedLayerNotes_[ch][k] = false;
+                                releasedAny = true;
                                 if (cfg.sf) {
                                     const int transposed = std::clamp(k + cfg.octaveOffset * 12, 0, 127);
                                     tsf_note_off(cfg.sf, cfg.presetIndex, transposed);
                                 }
                             }
+                        }
+                        if (releasedAny) {
+                            triggerLayerSmoothTransitionOnAudioThread(ch);
                         }
                     }
                     if (audioThreadSf_) {
@@ -598,8 +607,8 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         const float panGainL = std::cos(panAngle);
         const float panGainR = std::sin(panAngle);
 
-        const float bassGain = 0.55f + cfg.bass01 * 1.15f;
-        const float midGain = 0.70f + cfg.mid01 * 0.80f;
+        const float bassGain = 0.50f + cfg.bass01 * 1.10f;
+        const float midGain = 0.65f + cfg.mid01 * 0.75f;
         const float brightCombined = std::clamp((cfg.treble01 * 0.65f) + (cfg.brightness01 * 0.55f), 0.0f, 1.3f);
         const float highGain = 0.55f + brightCombined * 1.10f;
         const float revSend = cfg.reverb01 * 0.36f;
