@@ -28,6 +28,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
@@ -101,10 +102,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var wavExporter: DawWavExporter
     private val infinitePad = InfinitePadController()
 
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(this, "Permissão de microfone negada.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private var midiManager: MidiManager? = null
     private var deviceCallback: MidiManager.DeviceCallback? = null
     private val midiDevices = mutableStateListOf<MidiDeviceEntry>()
     private val activeMidiIds = mutableStateListOf<Int>()
+    private val activeMidiIdSet = ConcurrentHashMap.newKeySet<Int>()
     private val openedMidiDevices = ConcurrentHashMap<Int, MidiDevice>()
     private var onMidiCode: ((String, Int) -> Unit)? = null
     private var onMidiAdded: ((MidiDeviceEntry) -> Unit)? = null
@@ -112,18 +122,21 @@ class MainActivity : ComponentActivity() {
 
     private var audioManager: AudioManager? = null
     private val audioDevices = mutableStateListOf<AudioDeviceEntry>()
-    private var currentBufferBursts = 2
+    private var currentBufferBursts = 3
     private var autoConnectMidiEnabled = true
     private var onAutoAudioSelected: ((Int, String) -> Unit)? = null
 
     private val loadedSfPathByLayer = ConcurrentHashMap<Int, String>()
     private val layerMutexes = Array(12) { Mutex() }
+    private val prefsCacheMutex = Mutex()
 
     companion object {
         init {
             runCatching { System.loadLibrary("tmtimbres") }
         }
         private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
+        private const val MIN_BURSTS = 2
+        private const val MAX_BURSTS = 8
     }
 
     private fun sanitizeFileName(rawName: String): String {
@@ -243,6 +256,7 @@ class MainActivity : ComponentActivity() {
         treble01: Float,
         reverb01: Float
     ) {
+        if (layerIndex !in 0 until 12) return
         runCatching {
             nativeSetLayerToneFx(
                 layerIndex = layerIndex,
@@ -302,7 +316,7 @@ class MainActivity : ComponentActivity() {
             scope = scope,
             onRequestMicPermission = {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1042)
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
         )
@@ -313,7 +327,7 @@ class MainActivity : ComponentActivity() {
         val layersInit = runCatching { prefsRepo.getLayers() }.getOrElse {
             List(12) { idx -> LayerUiState(index = idx) }
         }
-        val burstsInit = runCatching { prefsRepo.getBufferBursts() }.getOrDefault(2).coerceIn(1, 6)
+        val burstsInit = runCatching { prefsRepo.getBufferBursts() }.getOrDefault(3).coerceIn(MIN_BURSTS, MAX_BURSTS)
         val autoMidiInit = runCatching { prefsRepo.isAutoConnectMidi() }.getOrDefault(true)
         val orientInit = runCatching { prefsRepo.getOrientation() }.getOrDefault("auto")
 
@@ -327,7 +341,7 @@ class MainActivity : ComponentActivity() {
                     onStartAudioNative = { runCatching { nativeStartAudio() }.getOrDefault(false) },
                     onStopAudioNative = { runCatching { nativeStopAudio() } },
                     onSetAudioOutputConfigNative = { devId, bursts ->
-                        currentBufferBursts = bursts.coerceIn(1, 6)
+                        currentBufferBursts = bursts.coerceIn(MIN_BURSTS, MAX_BURSTS)
                         runCatching { nativeSetAudioOutputConfig(devId, currentBufferBursts) }.getOrDefault(false)
                     },
                     onGetEstimatedLatencyMsNative = { runCatching { nativeGetEstimatedLatencyMs() }.getOrDefault(0f) },
@@ -359,7 +373,6 @@ class MainActivity : ComponentActivity() {
 
         scope.launch(Dispatchers.IO) {
             runCatching { CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() } }
-            runCatching { nativeStartAudio() }
             runCatching { nativeSetMasterGain(if (volInit <= 0.01f) 0f else volInit) }
 
             layersInit.forEach { l ->
@@ -407,6 +420,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pushLayerConfigDirect(l: LayerUiState) {
+        if (l.index !in 0 until 12) return
         runCatching {
             nativeSetLayerConfig(
                 l.index,
@@ -443,29 +457,36 @@ class MainActivity : ComponentActivity() {
     private fun refreshAudio(autoPreferPlate: Boolean = false) {
         val am = audioManager ?: return
         scope.launch {
-            val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { dev ->
-                    val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                        dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
-                        dev.type == AudioDeviceInfo.TYPE_USB_HEADSET
-                    val typeName = when (dev.type) {
-                        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
-                        AudioDeviceInfo.TYPE_USB_HEADSET -> "Placa / DAC USB"
-                        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
-                        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
-                        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
-                        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Celular"
-                        else -> "Saída (${dev.type})"
+            val list = withContext(Dispatchers.IO) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { dev ->
+                        val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                            dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
+                            dev.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                        val typeName = when (dev.type) {
+                            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
+                            AudioDeviceInfo.TYPE_USB_HEADSET -> "Placa / DAC USB"
+                            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
+                            AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
+                            AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
+                            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Celular"
+                            else -> "Saída (${dev.type})"
+                        }
+                        val prod = dev.productName?.toString()?.takeIf { it.isNotBlank() }
+                        AudioDeviceEntry(
+                            dev.id,
+                            if (prod != null && prod != typeName) "$prod ($typeName)" else typeName,
+                            typeName,
+                            isUsb
+                        )
                     }
-                    val prod = dev.productName?.toString()?.takeIf { it.isNotBlank() }
-                    AudioDeviceEntry(dev.id, if (prod != null && prod != typeName) "$prod ($typeName)" else typeName, typeName, isUsb)
-                }
-            } else emptyList()
+                } else emptyList()
+            }
             audioDevices.clear()
             audioDevices.addAll(list)
 
             if (autoPreferPlate) {
-                val preferredPlate = list.firstOrNull { it.isUsbPlate }
+                val preferredPlate = list.firstOrNull { it.isUsb }
                 val savedId = prefsRepo.getSelectedAudioId()
                 val chosen = preferredPlate ?: list.firstOrNull { it.id == savedId } ?: list.firstOrNull()
                 if (chosen != null) {
@@ -473,16 +494,20 @@ class MainActivity : ComponentActivity() {
                     prefsRepo.saveAudioSettings(chosen.id, currentBufferBursts, autoConnectMidiEnabled, conc)
                     applyAudio(chosen.id, currentBufferBursts, conc)
                     onAutoAudioSelected?.invoke(chosen.id, chosen.label)
+                } else {
+                    runCatching { nativeStartAudio() }
                 }
             }
         }
     }
 
     private fun applyAudio(devId: Int, bursts: Int, concurrent: Boolean) {
+        val safeBursts = bursts.coerceIn(MIN_BURSTS, MAX_BURSTS)
+        currentBufferBursts = safeBursts
         runCatching { requestAudioFocus(concurrent) }
         @Suppress("DEPRECATION")
         runCatching { audioManager?.isSpeakerphoneOn = (devId <= 0) }
-        runCatching { nativeSetAudioOutputConfig(if (devId > 0) devId else 0, bursts.coerceIn(1, 6)) }
+        runCatching { nativeSetAudioOutputConfig(if (devId > 0) devId else 0, safeBursts) }
     }
 
     @Suppress("unused")
@@ -512,8 +537,30 @@ class MainActivity : ComponentActivity() {
         return emptyList()
     }
 
+    private fun copyUriToSoundFontFile(uri: Uri): Pair<SavedSfItem, File>? {
+        val name = sanitizeFileName(resolveDisplayName(uri))
+        val cat = detectCategory(name.lowercase())
+        val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
+        contentResolver.openInputStream(uri)?.use { inp ->
+            FileOutputStream(out).use { outStream -> inp.copyTo(outStream) }
+        } ?: return null
+        if (!out.exists() || out.length() <= 0L) return null
+        return SavedSfItem(cat, name, out.absolutePath) to out
+    }
+
+    private suspend fun updatePresetCacheSafe(updates: Map<String, List<String>>) {
+        if (updates.isEmpty()) return
+        prefsCacheMutex.withLock {
+            prefsRepo.savePresetCache(prefsRepo.getPresetCache() + updates)
+        }
+    }
+
     @Suppress("unused")
     private fun loadSfPath(layerIdx: Int, path: String, label: String, onResult: (LayerSfLoadResult) -> Unit) {
+        if (layerIdx !in 0 until 12) {
+            onResult(LayerSfLoadResult(false, path, label, emptyList()))
+            return
+        }
         val factoryPresets = prefsRepo.getPresetCacheWithFactory()[path]
         if (!factoryPresets.isNullOrEmpty() && !File(path).exists()) {
             onResult(LayerSfLoadResult(true, path, label, factoryPresets))
@@ -521,9 +568,8 @@ class MainActivity : ComponentActivity() {
         }
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                val mutex = layerMutexes.getOrNull(layerIdx)
                 val sfFile = File(path)
-                val block: suspend () -> LayerSfLoadResult = {
+                layerMutexes[layerIdx].withLock {
                     runCatching {
                         val loadedNative = nativeLoadLayerSoundFont(layerIdx, path)
                         if (loadedNative) {
@@ -531,7 +577,7 @@ class MainActivity : ComponentActivity() {
                         }
                         val real = readPresets(layerIdx, sfFile)
                         if (real.isNotEmpty()) {
-                            prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (path to real))
+                            updatePresetCacheSafe(mapOf(path to real))
                             LayerSfLoadResult(true, path, label, real)
                         } else if (!loadedNative && !factoryPresets.isNullOrEmpty()) {
                             LayerSfLoadResult(true, path, label, factoryPresets)
@@ -552,7 +598,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                if (mutex != null) mutex.withLock { block() } else block()
             }
             onResult(res)
         }
@@ -573,45 +618,18 @@ class MainActivity : ComponentActivity() {
 
     @Suppress("unused")
     private fun importSf(layerIdx: Int, uri: Uri, onResult: (LayerSfLoadResult) -> Unit) {
-        scope.launch {
-            val res = withContext(Dispatchers.IO) {
-                val mutex = layerMutexes.getOrNull(layerIdx)
-                val block: suspend () -> LayerSfLoadResult = {
-                    runCatching {
-                        val name = sanitizeFileName(resolveDisplayName(uri))
-                        val cat = detectCategory(name.lowercase())
-                        val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
-                        contentResolver.openInputStream(uri)?.use { inp -> FileOutputStream(out).use { inp.copyTo(it) } }
-                            ?: return@runCatching LayerSfLoadResult(false, "", name, emptyList())
-                        val loadedNative = nativeLoadLayerSoundFont(layerIdx, out.absolutePath)
-                        if (loadedNative) {
-                            loadedSfPathByLayer[layerIdx] = out.absolutePath
-                        }
-                        val presets = readPresets(layerIdx, out).ifEmpty {
-                            listOf(out.nameWithoutExtension.ifBlank { name })
-                        }
-                        val updatedSf = (prefsRepo.getSavedSoundFonts() + SavedSfItem(cat, name, out.absolutePath)).distinctBy { it.path }
-                        prefsRepo.saveSavedSoundFonts(updatedSf)
-                        prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (out.absolutePath to presets))
-                        LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
-                    }.getOrElse { LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList()) }
-                }
-                if (mutex != null) mutex.withLock { block() } else block()
-            }
-            onResult(res)
-        }
+        importSfBatch(layerIdx, listOf(uri), onResult)
     }
 
     @Suppress("unused")
     private fun importSfBatch(layerIdx: Int, uris: List<Uri>, onResult: (LayerSfLoadResult) -> Unit) {
-        if (uris.isEmpty()) {
+        if (layerIdx !in 0 until 12 || uris.isEmpty()) {
             onResult(LayerSfLoadResult(false, "", "", emptyList()))
             return
         }
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                val mutex = layerMutexes.getOrNull(layerIdx)
-                val block: suspend () -> LayerSfLoadResult = {
+                layerMutexes[layerIdx].withLock {
                     runCatching {
                         val importedItems = mutableListOf<SavedSfItem>()
                         val cacheUpdates = mutableMapOf<String, List<String>>()
@@ -619,45 +637,47 @@ class MainActivity : ComponentActivity() {
 
                         uris.forEachIndexed { idx, uri ->
                             runCatching {
-                                val name = sanitizeFileName(resolveDisplayName(uri))
-                                val cat = detectCategory(name.lowercase())
-                                val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
-                                contentResolver.openInputStream(uri)?.use { inp ->
-                                    FileOutputStream(out).use { inp.copyTo(it) }
+                                val copied = copyUriToSoundFontFile(uri) ?: return@runCatching
+                                val (item, out) = copied
+                                importedItems.add(item)
+                                val loadedNative = nativeLoadLayerSoundFont(layerIdx, out.absolutePath)
+                                if (loadedNative) {
+                                    loadedSfPathByLayer[layerIdx] = out.absolutePath
                                 }
-                                if (out.exists() && out.length() > 0L) {
-                                    val item = SavedSfItem(cat, name, out.absolutePath)
-                                    importedItems.add(item)
-                                    val loadedNative = nativeLoadLayerSoundFont(layerIdx, out.absolutePath)
-                                    if (loadedNative) {
-                                        loadedSfPathByLayer[layerIdx] = out.absolutePath
-                                    }
-                                    val presets = readPresets(layerIdx, out).ifEmpty {
-                                        listOf(out.nameWithoutExtension.ifBlank { name })
-                                    }
-                                    cacheUpdates[out.absolutePath] = presets
-                                    if (idx == uris.lastIndex) {
-                                        lastLoaded = LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
-                                    }
+                                val presets = readPresets(layerIdx, out).ifEmpty {
+                                    listOf(out.nameWithoutExtension.ifBlank { item.name })
+                                }
+                                cacheUpdates[out.absolutePath] = presets
+                                if (idx == uris.lastIndex) {
+                                    lastLoaded = LayerSfLoadResult(
+                                        true,
+                                        out.absolutePath,
+                                        "${item.category}/${item.name}",
+                                        presets
+                                    )
                                 }
                             }
                         }
 
                         if (importedItems.isNotEmpty()) {
-                            val updatedSf = (prefsRepo.getSavedSoundFonts() + importedItems).distinctBy { it.path }
-                            prefsRepo.saveSavedSoundFonts(updatedSf)
-                            if (cacheUpdates.isNotEmpty()) {
-                                prefsRepo.savePresetCache(prefsRepo.getPresetCache() + cacheUpdates)
+                            prefsCacheMutex.withLock {
+                                val updatedSf = (prefsRepo.getSavedSoundFonts() + importedItems).distinctBy { it.path }
+                                prefsRepo.saveSavedSoundFonts(updatedSf)
+                                if (cacheUpdates.isNotEmpty()) {
+                                    prefsRepo.savePresetCache(prefsRepo.getPresetCache() + cacheUpdates)
+                                }
                             }
                         }
 
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (importedItems.isNotEmpty()) "${importedItems.size} arquivo(s) salvo(s) na biblioteca!"
-                                else "Nenhum arquivo válido importado.",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                        if (uris.size > 1) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (importedItems.isNotEmpty()) "${importedItems.size} arquivo(s) salvo(s) na biblioteca!"
+                                    else "Nenhum arquivo válido importado.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
 
                         lastLoaded ?: LayerSfLoadResult(
@@ -670,14 +690,17 @@ class MainActivity : ComponentActivity() {
                         LayerSfLoadResult(false, "", "Erro ao importar arquivos", emptyList())
                     }
                 }
-                if (mutex != null) mutex.withLock { block() } else block()
             }
             onResult(res)
         }
     }
 
     private fun makeMidi(info: MidiDeviceInfo) =
-        MidiDeviceEntry(info.id, info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Teclado MIDI #${info.id}", info)
+        MidiDeviceEntry(
+            info.id,
+            info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Teclado MIDI #${info.id}",
+            info
+        )
 
     private fun setupMidi() {
         val mgr = getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
@@ -699,6 +722,7 @@ class MainActivity : ComponentActivity() {
                 val nm = d.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI #${d.id}"
                 mainHandler.post {
                     val active = activeMidiIds.remove(d.id)
+                    activeMidiIdSet.remove(d.id)
                     val closedDev = openedMidiDevices.remove(d.id)
                     if (closedDev != null) {
                         midiIoHandler.post { runCatching { closedDev.close() } }
@@ -726,6 +750,7 @@ class MainActivity : ComponentActivity() {
                 val removedIds = activeMidiIds.filter { it !in ids }
                 removedIds.forEach { removedId ->
                     activeMidiIds.remove(removedId)
+                    activeMidiIdSet.remove(removedId)
                     val closedDev = openedMidiDevices.remove(removedId)
                     if (closedDev != null) {
                         midiIoHandler.post { runCatching { closedDev.close() } }
@@ -750,6 +775,7 @@ class MainActivity : ComponentActivity() {
         val mgr = midiManager ?: return
         if (enable) {
             if (!activeMidiIds.contains(entry.id)) activeMidiIds.add(entry.id)
+            activeMidiIdSet.add(entry.id)
             if (!openedMidiDevices.containsKey(entry.id)) {
                 mgr.openDevice(entry.info, { dev ->
                     if (dev == null) return@openDevice
@@ -757,7 +783,7 @@ class MainActivity : ComponentActivity() {
                     for (p in 0 until entry.info.outputPortCount) {
                         dev.openOutputPort(p)?.connect(object : MidiReceiver() {
                             override fun onSend(msg: ByteArray, off: Int, cnt: Int, ts: Long) {
-                                if (activeMidiIds.contains(entry.id)) parseMidi(msg, off, cnt)
+                                if (activeMidiIdSet.contains(entry.id)) parseMidi(msg, off, cnt)
                             }
                         })
                     }
@@ -765,6 +791,7 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             activeMidiIds.remove(entry.id)
+            activeMidiIdSet.remove(entry.id)
             val closedDev = openedMidiDevices.remove(entry.id)
             if (closedDev != null) {
                 midiIoHandler.post { runCatching { closedDev.close() } }
@@ -775,6 +802,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun parseMidi(msg: ByteArray, offset: Int, count: Int) {
+        if (offset < 0 || count <= 0 || offset + count > msg.size) return
         var i = offset
         val end = offset + count
         while (i < end) {
@@ -785,50 +813,46 @@ class MainActivity : ComponentActivity() {
             }
             when (st and 0xF0) {
                 0x90 -> {
-                    if (i + 2 < end) {
-                        val n = msg[i + 1].toInt() and 0x7F
-                        val v = msg[i + 2].toInt() and 0x7F
-                        if (v == 0) {
-                            mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
-                            runCatching { nativeNoteOff(n) }
-                        } else {
-                            mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }
-                            runCatching { nativeNoteOn(n, v / 127f) }
-                        }
+                    if (i + 2 >= end) break
+                    val n = msg[i + 1].toInt() and 0x7F
+                    val v = msg[i + 2].toInt() and 0x7F
+                    if (v == 0) {
+                        mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
+                        runCatching { nativeNoteOff(n) }
+                    } else {
+                        mainHandler.post { onMidiCode?.invoke("NOTE:$n", v) }
+                        runCatching { nativeNoteOn(n, v / 127f) }
                     }
                     i += 3
                 }
                 0x80 -> {
-                    if (i + 2 < end) {
-                        val n = msg[i + 1].toInt() and 0x7F
-                        mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
-                        runCatching { nativeNoteOff(n) }
-                    }
+                    if (i + 2 >= end) break
+                    val n = msg[i + 1].toInt() and 0x7F
+                    mainHandler.post { onMidiCode?.invoke("NOTE_OFF:$n", 0) }
+                    runCatching { nativeNoteOff(n) }
                     i += 3
                 }
                 0xB0 -> {
-                    if (i + 2 < end) {
-                        val cc = msg[i + 1].toInt() and 0x7F
-                        val v7 = msg[i + 2].toInt() and 0x7F
-                        if (cc == 64) {
-                            val down = v7 >= 64
-                            runCatching { nativeSetSustain(down) }
-                            mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
-                        } else if (cc == 120 || cc == 123) {
-                            runCatching { nativeSetSustain(false) }
-                            runCatching { nativeAllNotesOff() }
-                            mainHandler.post { onMidiCode?.invoke("PANIC", 0) }
-                        } else {
-                            mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
-                        }
+                    if (i + 2 >= end) break
+                    val cc = msg[i + 1].toInt() and 0x7F
+                    val v7 = msg[i + 2].toInt() and 0x7F
+                    if (cc == 64) {
+                        val down = v7 >= 64
+                        runCatching { nativeSetSustain(down) }
+                        mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
+                    } else if (cc == 120 || cc == 123) {
+                        runCatching { nativeSetSustain(false) }
+                        runCatching { nativeAllNotesOff() }
+                        mainHandler.post { onMidiCode?.invoke("PANIC", 0) }
+                    } else {
+                        mainHandler.post { onMidiCode?.invoke("CC:$cc", v7) }
                     }
                     i += 3
                 }
                 0xE0 -> {
-                    if (i + 2 < end) {
-                        runCatching {
-                            nativeSetPitchBend(((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F))
-                        }
+                    if (i + 2 >= end) break
+                    runCatching {
+                        nativeSetPitchBend(((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F))
                     }
                     i += 3
                 }
@@ -849,6 +873,7 @@ class MainActivity : ComponentActivity() {
         runCatching { wavExporter.stopMicCapture() }
         runCatching { nativeSetSustain(false) }
         runCatching { nativeAllNotesOff() }
+        activeMidiIdSet.clear()
         scope.cancel()
         val devicesToClose = openedMidiDevices.values.toList()
         openedMidiDevices.clear()
