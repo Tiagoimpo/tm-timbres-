@@ -134,15 +134,12 @@ private fun formatPanLabel(pan: Float): String {
 
 private fun detectAutoCategory(presetName: String, sfLabel: String): String {
     val text = "${presetName.lowercase()} ${sfLabel.lowercase()}"
-    val hasElectricPiano = listOf(
-        "electric piano", "e.piano", "epiano", "dx7", "dx ", "dx-", "rhodes", "wurlitzer", "cp80", "stage piano"
+    val hasPianoOrElPiano = listOf(
+        "piano", "e.piano", "epiano", "electric piano", "dx7", "dx ", "dx-",
+        "rhodes", "wurlitzer", "cp80", "stage piano", "grand", "upright",
+        "amber", "blugrand", "c7", "keyscape", "aevopianos"
     ).any { text.contains(it) }
-    if (hasElectricPiano) return "PIANOS ELÉTRICOS"
-
-    val hasPiano = listOf(
-        "piano", "grand", "upright", "amber", "blugrand", "c7", "keyscape", "aevopianos"
-    ).any { text.contains(it) }
-    if (hasPiano) return "PIANOS"
+    if (hasPianoOrElPiano) return "PIANO & E.PIANO"
 
     val hasStrings = listOf(
         "string", "strings", "violino", "violin", "cello", "viola", "choir", "orchestra"
@@ -301,10 +298,9 @@ fun TimbreSelectorModal(
 
     val groupedByCategory = remember(options) {
         val order = listOf(
-            "PIANOS",
-            "PIANOS ELÉTRICOS",
-            "STRINGS",
+            "PIANO & E.PIANO",
             "PADS",
+            "STRINGS",
             "ORGAN & KEYS",
             "GUITARRAS",
             "BAIXOS",
@@ -476,7 +472,7 @@ fun TimbreSelectorModal(
                                 .padding(horizontal = 7.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "LER PASTA",
+                                text = "LER",
                                 fontSize = 8.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
@@ -497,7 +493,7 @@ fun TimbreSelectorModal(
                                 .padding(horizontal = 7.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "PASTA SF2",
+                                text = "SF2",
                                 fontSize = 8.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
@@ -613,7 +609,7 @@ fun TimbreSelectorModal(
                                                         .padding(horizontal = 14.dp, vertical = 8.dp)
                                                 ) {
                                                     Text(
-                                                        text = "ESCOLHER PASTA .SF2",
+                                                        text = "CARREGAR .SF2",
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.ExtraBold,
                                                         color = MontageInk
@@ -643,15 +639,26 @@ fun TimbreSelectorModal(
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             rowItems.forEach { (catName, catItems) ->
+                                                val isPriority = catName == "PIANO & E.PIANO"
                                                 val isActiveCat = catName == activeCategory
                                                 Box(
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .clip(RoundedCornerShape(6.dp))
-                                                        .background(if (isActiveCat) MontageCardActive else MontageWell)
+                                                        .background(
+                                                            when {
+                                                                isActiveCat -> MontageCardActive
+                                                                isPriority -> Color(0xFF132238)
+                                                                else -> MontageWell
+                                                            }
+                                                        )
                                                         .border(
-                                                            width = if (isActiveCat) 1.5.dp else 1.dp,
-                                                            color = if (isActiveCat) MontageCyan else MontageAmber.copy(alpha = 0.7f),
+                                                            width = if (isActiveCat || isPriority) 1.5.dp else 1.dp,
+                                                            color = when {
+                                                                isActiveCat -> MontageCyan
+                                                                isPriority -> MontageAmber
+                                                                else -> MontageBorder
+                                                            },
                                                             shape = RoundedCornerShape(6.dp)
                                                         )
                                                         .clickable {
@@ -667,7 +674,11 @@ fun TimbreSelectorModal(
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.ExtraBold,
                                                         fontFamily = FontFamily.Monospace,
-                                                        color = if (isActiveCat) MontageCyan else MontageText,
+                                                        color = when {
+                                                            isActiveCat -> MontageCyan
+                                                            isPriority -> MontageAmber
+                                                            else -> MontageText
+                                                        },
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -1001,7 +1012,7 @@ private fun FaderAudioPlateModal(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (dev.isUsbPlate) "🔌 ${dev.label}" else dev.label,
+                                        text = dev.label,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isSelected) MontageCyan else MontageText,
