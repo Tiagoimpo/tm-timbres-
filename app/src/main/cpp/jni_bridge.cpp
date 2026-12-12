@@ -1,14 +1,20 @@
 #include <jni.h>
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
 #include "TmTimbresEngine.h"
 
 namespace {
 std::unique_ptr<TmTimbresEngine> g_engine;
+std::array<LayerParams, TmTimbresEngine::kMaxLayers> g_lastLayerParams{};
 
 TmTimbresEngine& engine() {
     if (!g_engine) {
         g_engine = std::make_unique<TmTimbresEngine>();
+        for (int i = 0; i < TmTimbresEngine::kMaxLayers; ++i) {
+            g_lastLayerParams[i].layerIndex = i;
+        }
     }
     return *g_engine;
 }
@@ -81,7 +87,10 @@ Java_com_tmtimbres_app_MainActivity_nativeSetLayerConfig(
         jint octaveOffset,
         jfloat volume01
 ) {
-    LayerParams params{};
+    TmTimbresEngine& eng = engine();
+    if (layerIndex < 0 || layerIndex >= TmTimbresEngine::kMaxLayers) return;
+
+    LayerParams params = g_lastLayerParams[layerIndex];
     params.layerIndex = layerIndex;
     params.enabled = (enabled == JNI_TRUE);
     params.presetIndex = presetIndex;
@@ -89,7 +98,36 @@ Java_com_tmtimbres_app_MainActivity_nativeSetLayerConfig(
     params.maxKey = maxKey;
     params.octaveOffset = octaveOffset;
     params.volume01 = volume01;
-    engine().setLayerConfig(params);
+
+    g_lastLayerParams[layerIndex] = params;
+    eng.setLayerConfig(params);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_MainActivity_nativeSetLayerToneFx(
+        JNIEnv*, jobject,
+        jint layerIndex,
+        jfloat pan,
+        jfloat brightness01,
+        jfloat bass01,
+        jfloat mid01,
+        jfloat treble01,
+        jfloat reverb01
+) {
+    TmTimbresEngine& eng = engine();
+    if (layerIndex < 0 || layerIndex >= TmTimbresEngine::kMaxLayers) return;
+
+    LayerParams params = g_lastLayerParams[layerIndex];
+    params.layerIndex = layerIndex;
+    params.pan = std::clamp(pan, -1.0f, 1.0f);
+    params.brightness01 = std::clamp(brightness01, 0.0f, 1.0f);
+    params.bass01 = std::clamp(bass01, 0.0f, 1.0f);
+    params.mid01 = std::clamp(mid01, 0.0f, 1.0f);
+    params.treble01 = std::clamp(treble01, 0.0f, 1.0f);
+    params.reverb01 = std::clamp(reverb01, 0.0f, 1.0f);
+
+    g_lastLayerParams[layerIndex] = params;
+    eng.setLayerConfig(params);
 }
 
 extern "C" JNIEXPORT void JNICALL
