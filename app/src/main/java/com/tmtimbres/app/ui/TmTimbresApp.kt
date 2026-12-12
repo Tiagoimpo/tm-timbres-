@@ -1,3 +1,8 @@
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class
+)
+
 package com.tmtimbres.app.ui
 
 import android.app.Activity
@@ -685,7 +690,7 @@ fun TmTimbresApp(
             layers.forEach { layer ->
                 if (layer.enabled && layer.sfLabel.isNotBlank() && note in layer.minKey..layer.maxKey) {
                     val shifted = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
-                    audioEngine.noteOn(layer.index, shifted, velocity * layer.volume01 * masterVol)
+                    audioEngine.noteOn(layer.index, shifted, velocity.coerceIn(0f, 1f))
                 }
             }
         }
