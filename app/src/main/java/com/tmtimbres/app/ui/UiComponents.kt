@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+
+private val PickerDialogShape = RoundedCornerShape(14.dp)
+private val PickerItemShape = RoundedCornerShape(10.dp)
 
 /**
  * Representa um item real da estrutura de timbres:
@@ -67,15 +71,14 @@ fun TimbrePickerDialog(
     val folderStack = remember { mutableStateListOf<TimbreNodeItem>() }
     var lastOpenedFolderId by remember(slotTitle) { mutableStateOf<String?>(null) }
 
-    // Ao abrir o diálogo pela primeira vez no slot, tenta focar na pasta do timbre atual se existir
-    remember(slotTitle, rootItems) {
-        if (folderStack.isEmpty() && lastOpenedFolderId != null) {
-            val found = findFolderById(rootItems, lastOpenedFolderId!!)
+    LaunchedEffect(slotTitle, rootItems, lastOpenedFolderId) {
+        val targetId = lastOpenedFolderId
+        if (folderStack.isEmpty() && targetId != null) {
+            val found = findFolderById(rootItems, targetId)
             if (found != null) {
                 folderStack.add(found)
             }
         }
-        true
     }
 
     val currentFolder = folderStack.lastOrNull()
@@ -89,18 +92,17 @@ fun TimbrePickerDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = PickerDialogShape,
             color = Color(0xFF101622),
             tonalElevation = 6.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, Color(0xFF283449), RoundedCornerShape(14.dp))
+                    .border(1.dp, Color(0xFF283449), PickerDialogShape)
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Topo limpo: Voltar (quando dentro de pasta), caminho e Fechar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -114,8 +116,10 @@ fun TimbrePickerDialog(
                         if (folderStack.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = {
-                                    folderStack.removeAt(folderStack.lastIndex)
-                                    lastOpenedFolderId = folderStack.lastOrNull()?.id
+                                    if (folderStack.isNotEmpty()) {
+                                        folderStack.removeAt(folderStack.lastIndex)
+                                        lastOpenedFolderId = folderStack.lastOrNull()?.id
+                                    }
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 modifier = Modifier.height(30.dp)
@@ -174,7 +178,6 @@ fun TimbrePickerDialog(
                     }
                 }
 
-                // Lista limpa: pastas reais abrem nível; instrumentos soltos tocam e mantêm aberto
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -186,9 +189,9 @@ fun TimbrePickerDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(PickerItemShape)
                                     .background(Color(0xFF172030))
-                                    .border(1.dp, Color(0xFF2B384E), RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color(0xFF2B384E), PickerItemShape)
                                     .clickable {
                                         folderStack.add(item)
                                         lastOpenedFolderId = item.id
@@ -230,17 +233,16 @@ fun TimbrePickerDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(PickerItemShape)
                                     .background(
                                         if (isSelected) Color(0xFF223047) else Color(0xFF141C2A)
                                     )
                                     .border(
                                         width = if (isSelected) 1.5.dp else 1.dp,
                                         color = if (isSelected) Color(0xFFFFB300) else Color(0xFF242F42),
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = PickerItemShape
                                     )
                                     .clickable {
-                                        // Seleciona e dispara o som na hora SEM fechar o diálogo
                                         onSelectInstrument(item)
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
