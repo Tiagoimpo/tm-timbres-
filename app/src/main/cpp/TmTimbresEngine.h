@@ -1,101 +1,118 @@
 #pragma once
 
+#include "LockFreeAudioQueue.h"
+#include "tsf.h"
+
+#include <oboe/Oboe.h>
+
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
-#include <oboe/Oboe.h>
-#include "LockFreeAudioQueue.h"
-#include "tsf.h"
 
-struct LayerParams {
-    int layerIndex = 0;
-    bool enabled = false;
-    int presetIndex = 0;
-    int minKey = 0;
-    int maxKey = 127;
-    int octaveOffset = 0;
-    float volume01 = 1.0f;
-    float pan = 0.0f;
-    float brightness01 = 0.55f;
-    float bass01 = 0.45f;
-    float mid01 = 0.45f;
-    float treble01 = 0.55f;
-    float reverb01 = 0.0f;
-};
-
-struct LayerConfig {
-    bool enabled = false;
-    int presetIndex = 0;
-    int minKey = 0;
-    int maxKey = 127;
-    int octaveOffset = 0;
-    float volume01 = 1.0f;
-    float pan = 0.0f;
-    float brightness01 = 0.55f;
-    float bass01 = 0.45f;
-    float mid01 = 0.45f;
-    float treble01 = 0.55f;
-    float reverb01 = 0.0f;
-    float lowStateL = 0.0f;
-    float lowStateR = 0.0f;
-    float highStateL = 0.0f;
-    float highStateR = 0.0f;
-    tsf* sf = nullptr;
-};
-
-enum class AudioCommandType {
-    NoteOn,
-    NoteOff,
-    SetPreset,
-    SetLayerConfig,
-    SetLayerSoundFont,
-    SetPitchBend,
-    SetSustain,
-    SetMasterGain,
-    AllNotesOff,
-    SwapSoundFont
-};
-
-struct AudioCommand {
-    AudioCommandType type = AudioCommandType::AllNotesOff;
-    int key = 0;
-    float velocity = 0.0f;
-    int value = 0;
-    LayerParams layer{};
-    tsf* newSf = nullptr;
-};
-
-class TmTimbresEngine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
+class TmTimbresEngine : public oboe::AudioStreamCallback {
 public:
     static constexpr int kMaxLayers = 12;
+    static constexpr size_t kQueueCapacity = 256;
+
+    enum class CommandType : uint8_t {
+        NoteOn,
+        NoteOff,
+        AllNotesOff,
+        SetSustain,
+        SetPitchBend,
+        SetMasterGain,
+        SetLayerConfig,
+        SetLayerToneFx,
+        LoadSoundFont
+    };
+
+    struct AudioCommand {
+        CommandType type = CommandType::AllNotesOff;
+        int layerIndex = 0;
+        int key = 60;
+        float velocity = 0.8f;
+        bool enabled = true;
+        int presetIndex = 0;
+        int minKey = 0;
+        int maxKey = 127;
+        int octaveOffset = 0;
+        float volume01 = 0.8f;
+        float pan = 0.0f;
+        float brightness01 = 0.5f;
+        float bass01 = 0.5f;
+        float mid01 = 0.5f;
+        float treble01 = 0.5f;
+        float reverb01 = 0.2f;
+        bool sustainDown = false;
+        int pitchBend14Bit = 8192;
+        float masterGain = 0.85f;
+        char sfPath[512] = {0};
+    };
+
+    struct LayerRuntime {
+        bool enabled = true;
+        int presetIndex = 0;
+        int minKey = 0;
+        int maxKey = 127;
+        int octaveOffset = 0;
+        float volume01 = 0.8f;
+        float pan = 0.0f;
+        float brightness01 = 0.5f;
+        float bass01 = 0.5f;
+        float mid01 = 0.5f;
+        float treble01 = 0.5f;
+        float reverb01 = 0.2f;
+        float lowStateL = 0.0f;
+        float lowStateR = 0.0f;
+        tsf* soundFont = nullptr;
+        std::string sfPath;
+    };
 
     TmTimbresEngine();
     ~TmTimbresEngine() override;
 
+    TmTimbresEngine(const TmTimbresEngine&) = delete;
+    TmTimbresEngine& operator=(const TmTimbresEngine&) = delete;
+
     bool startAudio();
     void stopAudio();
-    bool setAudioOutputConfig(int32_t deviceId, int32_t bufferBursts);
-    int32_t getCurrentSampleRate() const noexcept { return sampleRate_.load(std::memory_order_acquire); }
-    float getEstimatedLatencyMs() const noexcept;
+    bool setAudioOutputConfig(int deviceId, int bufferBursts);
+    float getEstimatedLatencyMs();
 
-    bool loadSoundFontFromPath(const std::string& path);
-    bool loadLayerSoundFontFromPath(int layerIndex, const std::string& path);
-    int getPresetCount() const;
-    int getLayerPresetCount(int layerIndex) const;
-    std::string getPresetName(int index) const;
-    std::string getLayerPresetName(int layerIndex, int presetIndex) const;
+    bool loadLayerSoundFont(int layerIndex, const std::string& path);
+    int getLayerPresetCount(int layerIndex);
+    std::string getLayerPresetName(int layerIndex, int presetIndex);
 
-    void noteOn(int key, float velocity) noexcept;
-    void noteOff(int key) noexcept;
-    void setMainPreset(int presetIndex) noexcept;
-    void setLayerConfig(const LayerParams& params) noexcept;
-    void setPitchBend(int pitchWheel14Bit) noexcept;
-    void setSustain(bool down) noexcept;
-    void setMasterGain(float gain) noexcept;
-    void allNotesOff() noexcept;
+    void noteOn(int key, float velocity);
+    void noteOff(int key);
+    void allNotesOff();
+    void setSustain(bool down);
+    void setPitchBend(int pitchWheel14Bit);
+    void setMasterGain(float gain);
+
+    void setLayerConfig(
+        int layerIndex,
+        bool enabled,
+        int presetIndex,
+        int minKey,
+        int maxKey,
+        int octaveOffset,
+        float volume01
+    );
+
+    void setLayerToneFx(
+        int layerIndex,
+        float pan,
+        float brightness01,
+        float bass01,
+        float mid01,
+        float treble01,
+        float reverb01
+    );
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream* audioStream,
@@ -103,58 +120,50 @@ public:
         int32_t numFrames
     ) override;
 
-    void onErrorAfterClose(oboe::AudioStream* audioStream, oboe::Result error) override;
+    void onErrorAfterClose(
+        oboe::AudioStream* audioStream,
+        oboe::Result error
+    ) override;
 
 private:
-    static constexpr int kReverbDelayL = 1489;
-    static constexpr int kReverbDelayR = 2017;
-    static constexpr size_t kInitialScratchSamples = 16384;
+    static float sanitizeFinite(float value, float fallback);
+    static float flushDenormal(float value);
+    static int clampLayerIndex(int index);
+    static int clampMidiKey(int key);
+    static int clampOctave(int octave);
+    static int clampPitchBend(int bend14Bit);
+    static int clampBursts(int bursts);
 
-    std::atomic<std::shared_ptr<oboe::AudioStream>> stream_{};
-    LockFreeAudioQueue<AudioCommand, 512> commandQueue_;
+    void drainCommandsOnAudioThread();
+    void applyCommandOnAudioThread(const AudioCommand& cmd);
+    void retireSoundFont(tsf* sf);
+    void drainRetiredSoundFonts();
+    void refreshPresetCache(int layerIndex, tsf* sf);
 
-    mutable std::mutex presetCacheMutex_;
-    tsf* audioThreadSf_ = nullptr;
-    tsf* pendingDeleteSf_ = nullptr;
-    tsf* pendingDeleteLayerSf_[kMaxLayers]{};
-    std::vector<float> mixScratchBuffer_;
-    std::vector<float> reverbBufL_;
-    std::vector<float> reverbBufR_;
-    int reverbIdxL_ = 0;
-    int reverbIdxR_ = 0;
-    std::vector<std::string> cachedPresetNames_;
-    std::vector<std::vector<std::string>> cachedLayerPresetNames_{kMaxLayers};
+    std::mutex streamMutex_;
+    std::shared_ptr<oboe::AudioStream> audioStream_;
+    std::atomic<bool> streamNeedsRestart_{false};
 
-    LayerConfig layers_[kMaxLayers]{};
-    bool activeLayerNotes_[kMaxLayers][128]{};
-    bool sustainedLayerNotes_[kMaxLayers][128]{};
-    float lastLayerVelocity_[kMaxLayers][128]{};
-    int layerCrossfadeRemaining_[kMaxLayers]{};
-    int layerCrossfadeTotal_[kMaxLayers]{};
+    std::mutex presetCacheMutex_;
+    std::array<std::vector<std::string>, kMaxLayers> cachedLayerPresetNames_;
+
+    std::mutex retiredSfMutex_;
+    std::vector<tsf*> retiredSoundFonts_;
+
+    std::atomic<int> sampleRate_{48000};
+    std::atomic<int> targetDeviceId_{0};
+    std::atomic<int> bufferBursts_{3};
     std::atomic<bool> sustainDown_{false};
-    std::atomic<float> masterGain_{1.0f};
-    std::atomic<int32_t> sampleRate_{48000};
-    int32_t cachedFilterSr_ = 0;
-    float cachedLowAlpha_ = 0.028f;
-    float cachedHighAlpha_ = 0.37f;
-    std::atomic<int32_t> targetDeviceId_{0};
-    std::atomic<int32_t> bufferBursts_{3};
+    std::atomic<float> masterGain_{0.85f};
+    std::atomic<float> pitchBendNorm_{0.0f};
+    std::atomic<float> estimatedLatencyMs_{0.0f};
 
-    void triggerLayerSmoothTransitionOnAudioThread(int ch) noexcept;
-    void processCommandsOnAudioThread() noexcept;
-    void flushPendingSoundFontsOnAudioThread() noexcept;
-    void releaseAllSoundFonts() noexcept;
-    void applyLayerConfigOnAudioThread(const LayerParams& params) noexcept;
-    void remapActiveNotesForOctaveChangeOnAudioThread(
-        int ch,
-        int oldOctaveOffset,
-        const LayerConfig& newConfig
-    ) noexcept;
-    void stopNotesOutsideRangeOnAudioThread(
-        int ch,
-        int minKey,
-        int maxKey,
-        int octaveOffset,
-        bool enabled
-    ) noexcept;
+    LockFreeAudioQueue<AudioCommand, kQueueCapacity> commandQueue_;
+    std::array<LayerRuntime, kMaxLayers> layers_;
+    std::vector<float> mixScratchBuffer_;
+
+    static constexpr size_t kReverbDelaySize = 4096;
+    std::array<float, kReverbDelaySize> reverbBufL_{};
+    std::array<float, kReverbDelaySize> reverbBufR_{};
+    size_t reverbIdx_ = 0;
 };
