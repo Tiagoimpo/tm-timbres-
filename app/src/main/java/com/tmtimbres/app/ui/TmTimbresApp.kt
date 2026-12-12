@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.tmtimbres.app.audio.AudioEngineBridge
 import com.tmtimbres.app.audio.ExternalSfFileEntry
+import com.tmtimbres.app.audio.SavedScenePreset
+import com.tmtimbres.app.audio.ScenesLibraryManager
 import com.tmtimbres.app.audio.Sf2LibraryManager
 import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AudioDeviceEntry
@@ -124,6 +126,9 @@ fun TmTimbresApp(
     val midiMap = remember { mutableStateMapOf<String, String>() }
     val sfUriByLabel = remember { mutableStateMapOf<String, Uri>() }
     val localSfPathByLabel = remember { mutableStateMapOf<String, String>() }
+
+    val savedScenes = remember { mutableStateListOf<SavedScenePreset>() }
+    var activeSceneName by remember { mutableStateOf("CENA 1") }
 
     var isListeningMidi by remember { mutableStateOf(false) }
     var midiLearnKey by remember { mutableStateOf<String?>(null) }
@@ -278,6 +283,77 @@ fun TmTimbresApp(
         }
     }
 
+    fun saveCurrentSceneSnapshot(sceneName: String = activeSceneName) {
+        val cleanName = sceneName.trim().ifBlank { "CENA 1" }
+        activeSceneName = cleanName
+        val snapshotLayers = layers.map { it.copy() }
+        val preset = SavedScenePreset(
+            name = cleanName,
+            visibleFaders = visibleFaders,
+            masterVol = masterVol,
+            layers = snapshotLayers
+        )
+        scope.launch(Dispatchers.IO) {
+            val updatedList = ScenesLibraryManager.saveOrUpdateScene(context, preset)
+            withContext(Dispatchers.Main) {
+                savedScenes.clear()
+                savedScenes.addAll(updatedList)
+                prefs.edit().putString("active_scene_name", cleanName).apply()
+                lastMidiStatus = "Cena salva: $cleanName"
+                Toast.makeText(context, "Cena '$cleanName' salva!", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun applySceneByName(sceneName: String) {
+        val cleanName = sceneName.trim()
+        if (cleanName.isBlank()) return
+        val preset = savedScenes.find { it.name.equals(cleanName, ignoreCase = true) }
+        if (preset == null) {
+            activeSceneName = cleanName
+            prefs.edit().putString("active_scene_name", cleanName).apply()
+            lastMidiStatus = "Cena selecionada: $cleanName"
+            return
+        }
+
+        activeSceneName = preset.name
+        updateFaderCount(preset.visibleFaders)
+        masterVol = preset.masterVol.coerceIn(0f, 1f)
+        audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+        prefs.edit()
+            .putString("active_scene_name", preset.name)
+            .putFloat("master_vol", masterVol)
+            .apply()
+
+        preset.layers.forEach { savedLayer ->
+            if (savedLayer.index in layers.indices) {
+                val restored = savedLayer.copy(
+                    sfPath = savedLayer.sfPath.ifBlank {
+                        localSfPathByLabel[savedLayer.sfLabel].orEmpty()
+                    }
+                )
+                layers[savedLayer.index] = restored
+                if (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) {
+                    applyLayerToEngine(restored, sfUriByLabel[restored.sfLabel])
+                } else {
+                    audioEngine.setLayerToneFx(
+                        layerIndex = restored.index,
+                        pan = restored.pan,
+                        brightness01 = restored.brightness01,
+                        bass01 = restored.bass01,
+                        mid01 = restored.mid01,
+                        treble01 = restored.treble01,
+                        reverb01 = restored.reverb01
+                    )
+                    playback.applyLayerFxAndConfig(restored)
+                }
+            }
+        }
+
+        lastMidiStatus = "Cena carregada: ${preset.name}"
+        Toast.makeText(context, "Cena '${preset.name}' carregada!", Toast.LENGTH_SHORT).show()
+    }
+
     fun pressNote(note: Int, velocity: Float) {
         if (!pressedNotes.contains(note)) {
             pressedNotes.add(note)
@@ -404,9 +480,8 @@ fun TmTimbresApp(
                         continue
                     }
                     val msgType = statusByte and 0xF0
-                    val channel = statusByte and 0x0F
                     when (msgType) {
-                        0xB0 -> { // Control Change (CC / Fader / Knob / Botão)
+                        0xB0 -> {
                             if (i + 2 < end) {
                                 val ccNum = msg[i + 1].toInt() and 0x7F
                                 val ccVal = msg[i + 2].toInt() and 0x7F
@@ -420,7 +495,7 @@ fun TmTimbresApp(
                                 break
                             }
                         }
-                        0x90 -> { // Note On (pode servir para pad/botão MIDI durante o mapeamento)
+                        0x90 -> {
                             if (i + 2 < end) {
                                 val note = msg[i + 1].toInt() and 0x7F
                                 val vel = msg[i + 2].toInt() and 0x7F
@@ -739,6 +814,9 @@ fun TmTimbresApp(
     LaunchedEffect(Unit) {
         loadMidiMapFromPrefs()
         val localCount = withContext(Dispatchers.IO) { indexLocalSoundFontsFromDisk() }
+        val loadedScenes = withContext(Dispatchers.IO) {
+            ScenesLibraryManager.loadScenes(context)
+        }
         val savedItems = withContext(Dispatchers.IO) {
             runCatching { Sf2LibraryManager.loadLibraryFromDisk(context) }
                 .getOrDefault(emptyList())
@@ -746,6 +824,15 @@ fun TmTimbresApp(
         if (savedItems.isNotEmpty() && timbreOptions.isEmpty()) {
             timbreOptions.addAll(savedItems)
             lastMidiStatus = "Salvos no app: ${timbreOptions.size} timbres ($localCount SF2)"
+        }
+
+        if (loadedScenes.isNotEmpty()) {
+            savedScenes.clear()
+            savedScenes.addAll(loadedScenes)
+            val prefScene = prefs.getString("active_scene_name", null)
+            val initialScene = loadedScenes.find { it.name.equals(prefScene, ignoreCase = true) }
+                ?: loadedScenes.first()
+            activeSceneName = initialScene.name
         }
 
         refreshAudioDevicesList()
@@ -939,13 +1026,20 @@ fun TmTimbresApp(
         ) {
             when (activeTab) {
                 0 -> {
+                    val displayScenes = remember(savedScenes.toList()) {
+                        if (savedScenes.isNotEmpty()) {
+                            savedScenes.map { it.name }
+                        } else {
+                            listOf("CENA 1", "CENA 2", "CENA 3")
+                        }
+                    }
                     FadersTab(
                         layers = layers,
                         visibleFaders = visibleFaders,
                         onUpdateVisibleFaders = { count -> updateFaderCount(count) },
-                        sceneNames = emptyList(),
-                        activeScene = "",
-                        onApplyScene = {},
+                        sceneNames = displayScenes,
+                        activeScene = activeSceneName,
+                        onApplyScene = { chosenScene -> applySceneByName(chosenScene) },
                         masterVol = masterVol,
                         muted = muted,
                         sustain = sustain,
@@ -959,6 +1053,7 @@ fun TmTimbresApp(
                         },
                         onMasterVolDone = {
                             prefs.edit().putFloat("master_vol", masterVol).apply()
+                            saveCurrentSceneSnapshot(activeSceneName)
                         },
                         onToggleMute = {
                             muted = !muted
@@ -983,6 +1078,7 @@ fun TmTimbresApp(
                         onSaveAll = {
                             prefs.edit().putFloat("master_vol", masterVol).apply()
                             saveMidiMapToPrefs()
+                            saveCurrentSceneSnapshot(activeSceneName)
                         },
                         onPressNote = ::pressNote,
                         onReleaseNote = ::releaseNote,
@@ -1026,7 +1122,8 @@ fun TmTimbresApp(
                         onSaveAll = {
                             prefs.edit().putFloat("master_vol", masterVol).apply()
                             saveMidiMapToPrefs()
-                            Toast.makeText(context, "Configuração salva!", Toast.LENGTH_SHORT).show()
+                            saveCurrentSceneSnapshot(activeSceneName)
+                            Toast.makeText(context, "Configuração e cena salvas!", Toast.LENGTH_SHORT).show()
                         },
                         onRequestMapTarget = { target ->
                             requestDoubleClickMapConfirm(target.key, target.title)
@@ -1050,6 +1147,13 @@ fun TmTimbresApp(
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
                             color = AppCyan
+                        )
+
+                        Text(
+                            text = "Cenas salvas no disco: ${savedScenes.size}",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppAmber
                         )
 
                         Text(
@@ -1373,6 +1477,22 @@ fun TmTimbresApp(
                     }
                 )
                 applyLayerToEngine(updated, sfUriByLabel[option.sfLabel])
+            },
+            onDoubleSelectPreset = { option ->
+                val sfChanged = !currentLayer.sfLabel.equals(option.sfLabel, ignoreCase = true)
+                val updated = currentLayer.copy(
+                    enabled = true,
+                    presetIndex = option.presetIndex,
+                    presetName = option.presetName,
+                    sfLabel = option.sfLabel,
+                    sfPath = if (sfChanged) {
+                        localSfPathByLabel[option.sfLabel].orEmpty()
+                    } else {
+                        currentLayer.sfPath
+                    }
+                )
+                applyLayerToEngine(updated, sfUriByLabel[option.sfLabel])
+                sfSelectorSlot = null
             },
             onDismiss = { sfSelectorSlot = null }
         )
