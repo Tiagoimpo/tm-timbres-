@@ -77,10 +77,10 @@ class AudioEngineBridge(
         onSetLayerConfigNative?.invoke(
             layer.index,
             layer.enabled,
-            layer.presetIndex.coerceAtLeast(0),
+            layer.presetIndex.coerceAtLeast(-1),
             safeMin,
             safeMax,
-            layer.octaveOffset.coerceIn(-4, 4),
+            layer.octaveOffset.coerceIn(-3, 3),
             layer.volume01.coerceIn(0f, 1f)
         )
     }
