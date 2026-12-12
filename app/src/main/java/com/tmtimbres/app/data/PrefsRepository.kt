@@ -271,7 +271,13 @@ class PrefsRepository(context: Context) {
                 l.minKey,
                 l.maxKey,
                 l.octaveOffset,
-                l.volume01
+                l.volume01,
+                l.pan,
+                l.brightness01,
+                l.bass01,
+                l.mid01,
+                l.treble01,
+                l.reverb01
             ).joinToString("~~")
         }
 
@@ -292,7 +298,13 @@ class PrefsRepository(context: Context) {
                     minKey = (p[6].toIntOrNull() ?: 0).coerceIn(0, 127),
                     maxKey = (p[7].toIntOrNull() ?: 127).coerceIn(0, 127),
                     octaveOffset = (p[8].toIntOrNull() ?: 0).coerceIn(-3, 3),
-                    volume01 = (p.getOrNull(9)?.toFloatOrNull() ?: 1f).coerceIn(0f, 1f)
+                    volume01 = (p.getOrNull(9)?.toFloatOrNull() ?: 1f).coerceIn(0f, 1f),
+                    pan = (p.getOrNull(10)?.toFloatOrNull() ?: 0f).coerceIn(-1f, 1f),
+                    brightness01 = (p.getOrNull(11)?.toFloatOrNull() ?: 0.55f).coerceIn(0f, 1f),
+                    bass01 = (p.getOrNull(12)?.toFloatOrNull() ?: 0.5f).coerceIn(0f, 1f),
+                    mid01 = (p.getOrNull(13)?.toFloatOrNull() ?: 0.5f).coerceIn(0f, 1f),
+                    treble01 = (p.getOrNull(14)?.toFloatOrNull() ?: 0.5f).coerceIn(0f, 1f),
+                    reverb01 = (p.getOrNull(15)?.toFloatOrNull() ?: 0.25f).coerceIn(0f, 1f)
                 )
             }
         }
