@@ -22,6 +22,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tmtimbres.app.model.AudioDeviceEntry
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private val PanelBg = Color(0xFF050811)
@@ -61,7 +63,7 @@ data class MidiPortOption(
 )
 
 private fun isInternalCallOrEarpiece(dev: AudioDeviceEntry): Boolean {
-    val combined = "${dev.label} ${dev.typeName}".lowercase()
+    val combined = "${dev.label} ${dev.typeName}".lowercase(Locale.ROOT)
     val blockedTokens = listOf(
         "earpiece",
         "voice",
@@ -110,7 +112,7 @@ private fun filterPreferredAudioDevices(devices: List<AudioDeviceEntry>): List<A
     devices.forEach { dev ->
         if (isInternalCallOrEarpiece(dev)) return@forEach
         val displayTitle = formatAudioDisplayTitle(dev)
-        val key = "${displayTitle.lowercase()}|${dev.typeName.trim().lowercase()}|${dev.isUsbPlate}"
+        val key = "${displayTitle.lowercase(Locale.ROOT)}|${dev.typeName.trim().lowercase(Locale.ROOT)}|${dev.isUsbPlate}"
         if (seen.add(key)) {
             filtered.add(dev)
         }
@@ -564,6 +566,12 @@ fun AudioMidiDialog(
         }
     }
 
+    LaunchedEffect(selectedMidiId) {
+        if (selectedMidiId >= 0 && !multiMidiIds.contains(selectedMidiId)) {
+            multiMidiIds.add(0, selectedMidiId)
+        }
+    }
+
     val effectiveAudioId = remember(filteredAudio, selectedAudioId) {
         val savedAudio = prefs.getInt("preferred_audio_id", -1)
         when {
@@ -600,6 +608,8 @@ fun AudioMidiDialog(
         bufferBursts <= 2 -> "MENOR LATÊNCIA (${bufferBursts}x)"
         else -> "EQUILIBRADO (${bufferBursts}x)"
     }
+
+    val formattedLatency = String.format(Locale.getDefault(), "%.1f", latencyMs)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -749,7 +759,7 @@ fun AudioMidiDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Perfil: $audioModeLabel · ${String.format("%.1f", latencyMs)} ms",
+                                    text = "Perfil: $audioModeLabel · $formattedLatency ms",
                                     fontSize = 9.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = AccentGreen,
@@ -1001,7 +1011,7 @@ fun AudioMidiDialog(
                                 color = AccentCyan
                             )
                             Text(
-                                text = "LATÊNCIA: ${String.format("%.1f", latencyMs)} ms",
+                                text = "LATÊNCIA: $formattedLatency ms",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
