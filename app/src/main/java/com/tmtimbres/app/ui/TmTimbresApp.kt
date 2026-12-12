@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -76,6 +77,7 @@ import kotlinx.coroutines.withContext
 
 private val AppBg = Color(0xFF050811)
 private val AppTopBar = Color(0xFF0B1120)
+private val AppCard = Color(0xFF0D1424)
 private val AppScanBanner = Color(0xFF142238)
 private val AppWell = Color(0xFF070B14)
 private val AppBorder = Color(0xFF1E2B42)
@@ -165,6 +167,15 @@ fun TmTimbresApp(
         return if (nativeLatency > 0f) nativeLatency else (bursts.coerceAtLeast(1) * 6.0f)
     }
 
+    fun releaseAllPressedNotes() {
+        val snapshot = pressedNotes.toList()
+        pressedNotes.clear()
+        snapshot.forEach { note ->
+            playback.releaseNoteOnLayers(layers.size, note)
+        }
+        audioEngine.allNotesOff()
+    }
+
     fun saveMidiMapToPrefs() {
         val serialized = midiMap.entries.joinToString(";") { "${it.key}=${it.value}" }
         prefs.edit().putString("midi_map_entries", serialized).apply()
@@ -198,9 +209,9 @@ fun TmTimbresApp(
     fun indexLocalSoundFontsFromDisk(): Int {
         val sfDir = Sf2LibraryManager.getSoundFontsDir(context)
         if (!sfDir.exists() || !sfDir.isDirectory) return 0
-        val files = sfDir.listFiles { f -> f.isFile && f.name.endsWith(".sf2", ignoreCase = true) && f.length() > 0L }
-            .orEmpty()
-            .sortedBy { it.name.lowercase() }
+        val files = sfDir.listFiles { f ->
+            f.isFile && f.name.endsWith(".sf2", ignoreCase = true) && f.length() > 0L
+        }.orEmpty().sortedBy { it.name.lowercase() }
         files.forEach { file ->
             localSfPathByLabel[file.name] = file.absolutePath
         }
@@ -223,7 +234,7 @@ fun TmTimbresApp(
             sfPath = if (sfChanged) {
                 localSfPathByLabel[option.sfLabel].orEmpty()
             } else {
-                baseLayer.sfPath
+                baseLayer.sfPath.ifBlank { localSfPathByLabel[option.sfLabel].orEmpty() }
             }
         )
     }
@@ -359,6 +370,7 @@ fun TmTimbresApp(
             return
         }
 
+        releaseAllPressedNotes()
         activeSceneName = preset.name
         updateFaderCount(preset.visibleFaders)
         masterVol = preset.masterVol.coerceIn(0f, 1f)
@@ -396,15 +408,18 @@ fun TmTimbresApp(
     }
 
     fun pressNote(note: Int, velocity: Float) {
-        if (!pressedNotes.contains(note)) {
-            pressedNotes.add(note)
+        val safeNote = note.coerceIn(0, 127)
+        val safeVel = velocity.coerceIn(0f, 1f)
+        if (!pressedNotes.contains(safeNote)) {
+            pressedNotes.add(safeNote)
         }
-        playback.playNoteOnLayers(layers, note, velocity, muted)
+        playback.playNoteOnLayers(layers, safeNote, safeVel, muted)
     }
 
     fun releaseNote(note: Int) {
-        pressedNotes.remove(note)
-        playback.releaseNoteOnLayers(layers.size, note)
+        val safeNote = note.coerceIn(0, 127)
+        pressedNotes.remove(safeNote)
+        playback.releaseNoteOnLayers(layers.size, safeNote)
     }
 
     fun handleIncomingMidiControl(controlTag: String, normalizedValue: Float) {
@@ -420,6 +435,12 @@ fun TmTimbresApp(
             midiLearnLabel = null
             Toast.makeText(context, confirmMsg, Toast.LENGTH_SHORT).show()
             return
+        }
+
+        if (controlTag.equals("cc_64", ignoreCase = true)) {
+            val sustDown = normalizedValue >= 0.5f
+            sustain = sustDown
+            audioEngine.setSustain(sustDown)
         }
 
         val mappedEntry = midiMap.entries.find { it.value.equals(controlTag, ignoreCase = true) } ?: return
@@ -557,14 +578,24 @@ fun TmTimbresApp(
                                 break
                             }
                         }
+                        0xE0 -> {
+                            if (i + 2 < end) {
+                                val lsb = msg[i + 1].toInt() and 0x7F
+                                val msb = msg[i + 2].toInt() and 0x7F
+                                val bend14 = ((msb shl 7) or lsb).coerceIn(0, 16383)
+                                mainHandler.post {
+                                    audioEngine.setPitchBend(bend14)
+                                }
+                                i += 3
+                            } else {
+                                break
+                            }
+                        }
                         0x80 -> {
                             if (i + 2 < end) i += 3 else break
                         }
                         0xC0, 0xD0 -> {
                             if (i + 1 < end) i += 2 else break
-                        }
-                        0xE0 -> {
-                            if (i + 2 < end) i += 3 else break
                         }
                         else -> i++
                     }
@@ -814,7 +845,11 @@ fun TmTimbresApp(
                 if (parsed.isNotEmpty()) {
                     var addedAny = false
                     parsed.forEach { opt ->
-                        if (timbreOptions.none { it.sfLabel == opt.sfLabel && it.presetIndex == opt.presetIndex && it.presetName == opt.presetName }) {
+                        if (timbreOptions.none {
+                                it.sfLabel == opt.sfLabel &&
+                                    it.presetIndex == opt.presetIndex &&
+                                    it.presetName == opt.presetName
+                            }) {
                             timbreOptions.add(opt)
                             addedAny = true
                         }
@@ -848,6 +883,8 @@ fun TmTimbresApp(
         onDispose {
             layerLoadJobs.values.forEach { it.cancel() }
             layerLoadJobs.clear()
+            lastNoteTriggerMs.clear()
+            pressedNotes.clear()
             openedMidiDevices.values.forEach { dev ->
                 runCatching { dev.close() }
             }
@@ -1110,6 +1147,9 @@ fun TmTimbresApp(
                         onToggleMute = {
                             muted = !muted
                             prefs.edit().putBoolean("master_muted", muted).apply()
+                            if (muted) {
+                                releaseAllPressedNotes()
+                            }
                             audioEngine.setMasterVolume(if (muted) 0f else masterVol)
                         },
                         midiMap = midiMap,
@@ -1190,49 +1230,90 @@ fun TmTimbresApp(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(AppBg, Color(0xFF080E1C))
+                                )
+                            )
                             .verticalScroll(rememberScrollState())
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "BIBLIOTECA DE TIMBRES (.SF2) · ${timbreOptions.size} SALVOS",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppCyan
-                        )
-
-                        Text(
-                            text = "Cenas salvas no disco: ${savedScenes.size}",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppAmber
-                        )
-
-                        Text(
-                            text = "Armazenamento interno: ${File(context.filesDir, "soundfonts").absolutePath}",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppGreen
-                        )
-
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(AppGreen)
-                                .clickable {
-                                    importTargetSlot = null
-                                    singleSfPickerLauncher.launch(arrayOf("*/*"))
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppCard)
+                                .border(1.dp, AppCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "+SF2 (BAIXAR E SALVAR)",
-                                fontSize = 10.sp,
+                                text = "BIBLIOTECA DE TIMBRES (.SF2) · ${timbreOptions.size} SALVOS",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
-                                color = AppInk
+                                color = AppCyan
                             )
+
+                            Text(
+                                text = "Cena ativa: $activeSceneName · Cenas salvas no disco: ${savedScenes.size}",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppAmber
+                            )
+
+                            Text(
+                                text = "Armazenamento interno: ${File(context.filesDir, "soundfonts").absolutePath}",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppGreen,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(AppGreen)
+                                        .clickable {
+                                            importTargetSlot = null
+                                            singleSfPickerLauncher.launch(arrayOf("*/*"))
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "+SF2 (BAIXAR E SALVAR)",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = AppInk
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(AppWell)
+                                        .border(1.dp, AppCyan, RoundedCornerShape(7.dp))
+                                        .clickable {
+                                            folderPickerLauncher.launch(null)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "PASTA .SF2",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = AppCyan
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1306,6 +1387,9 @@ fun TmTimbresApp(
             onToggleMute = {
                 muted = !muted
                 prefs.edit().putBoolean("master_muted", muted).apply()
+                if (muted) {
+                    releaseAllPressedNotes()
+                }
                 audioEngine.setMasterVolume(if (muted) 0f else masterVol)
             },
             onCancelMidiLearn = {
