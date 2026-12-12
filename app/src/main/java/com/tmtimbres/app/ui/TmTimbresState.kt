@@ -33,10 +33,10 @@ class TmTimbresState(
     var desktopMode by mutableStateOf(false)
 
     var configSection by mutableStateOf("audio")
-    var orient by mutableStateOf(initialOrientationMode)
-    var octave by mutableIntStateOf(initialOctave)
+    var orient by mutableStateOf(initialOrientationMode.ifBlank { "auto" })
+    var octave by mutableIntStateOf(initialOctave.coerceIn(-3, 3))
     var sustain by mutableStateOf(false)
-    var masterVol by mutableFloatStateOf(initialMasterVolume)
+    var masterVol by mutableFloatStateOf(initialMasterVolume.coerceIn(0f, 1f))
     var muted by mutableStateOf(false)
     var audioId by mutableIntStateOf(initialSelectedAudioId)
     var bufferBursts by mutableIntStateOf(2)
@@ -52,7 +52,13 @@ class TmTimbresState(
     var rhythmVol by mutableFloatStateOf(0.55f)
     var step by mutableIntStateOf(0)
 
-    val layers = mutableStateListOf<LayerUiState>().apply { addAll(initialLayers.take(12)) }
+    val layers = mutableStateListOf<LayerUiState>().apply {
+        val normalized = List(12) { idx ->
+            val found = initialLayers.getOrNull(idx)
+            (found ?: LayerUiState(index = idx)).copy(index = idx)
+        }
+        addAll(normalized)
+    }
     var visibleFaders by mutableIntStateOf(4)
 
     val padSlotIndex = 11
@@ -66,7 +72,7 @@ class TmTimbresState(
     var selectedSfGroup by mutableStateOf<String?>(null)
     var insideSfPresets by mutableStateOf(false)
 
-    var activeProf by mutableStateOf(initialActiveProfileName)
+    var activeProf by mutableStateOf(initialActiveProfileName.ifBlank { "Padrão" })
     val profiles = mutableStateMapOf<String, MutableMap<String, String>>()
     val midiMap = mutableStateMapOf<String, String>()
     val scenes = mutableStateMapOf<String, List<LayerUiState>>()
