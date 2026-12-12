@@ -29,6 +29,10 @@ import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.MidiDeviceEntry
 import com.tmtimbres.app.network.AppUpdateInfo
 
+private val TopBarShape = RoundedCornerShape(14.dp)
+private val PillShape = RoundedCornerShape(10.dp)
+private val BannerShape = RoundedCornerShape(8.dp)
+
 @Composable
 fun TmTopBar(
     currentTab: Int = 0,
@@ -38,26 +42,32 @@ fun TmTopBar(
     onOpenAudioMidi: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val tabLabel = when (currentTab) {
+        1 -> "SETUPS"
+        2 -> "PIANO"
+        else -> "FADERS"
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(TopBarShape)
             .background(Color(0xFF0E131B))
-            .border(1.dp, Color(0xFF232C3D), RoundedCornerShape(14.dp))
+            .border(1.dp, Color(0xFF232C3D), TopBarShape)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(PillShape)
                 .background(Color(0xFF241B08))
-                .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(10.dp))
+                .border(1.dp, Color(0xFFFFB300), PillShape)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "TM TIMBRES · FADERS",
+                text = "TM TIMBRES · $tabLabel",
                 color = Color(0xFFFFCA28),
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 12.sp,
@@ -73,7 +83,7 @@ fun TmTopBar(
             OutlinedButton(
                 onClick = onOpenAudioMidi,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = PillShape,
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = Color(0xFF08222B),
                     contentColor = Color(0xFF00E5FF)
@@ -91,7 +101,7 @@ fun TmTopBar(
             Button(
                 onClick = onSave,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = PillShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xFF1E3A5F),
                     contentColor = Color(0xFFE0F2FE)
@@ -104,7 +114,7 @@ fun TmTopBar(
             OutlinedButton(
                 onClick = onPanic,
                 contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = PillShape,
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = Color(0xFF2B1114),
                     contentColor = Color(0xFFFF6B6B)
@@ -132,16 +142,16 @@ fun TmUpdateBanner(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(BannerShape)
             .background(Color(0xFF28200B))
-            .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(8.dp))
+            .border(1.dp, Color(0xFFFFB300), BannerShape)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                if (update.versionName.isNotBlank()) "${update.title} (${update.versionName})"
+                text = if (update.versionName.isNotBlank()) "${update.title} (${update.versionName})"
                 else update.title,
                 color = Color(0xFFFFCA28),
                 fontWeight = FontWeight.Bold,
@@ -151,7 +161,7 @@ fun TmUpdateBanner(
             )
             if (update.notes.isNotBlank()) {
                 Text(
-                    update.notes,
+                    text = update.notes,
                     color = Color(0xFFF8FAFC),
                     fontSize = 10.sp,
                     maxLines = 1,
@@ -159,11 +169,13 @@ fun TmUpdateBanner(
                 )
             }
         }
-        Button(
-            onClick = { onUpdateClick(update.apkUrl) },
-            contentPadding = PaddingValues(horizontal = 10.dp),
-            modifier = Modifier.height(28.dp)
-        ) { Text("Atualizar", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        if (update.apkUrl.isNotBlank()) {
+            Button(
+                onClick = { onUpdateClick(update.apkUrl) },
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier.height(28.dp)
+            ) { Text("Atualizar", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        }
         TextButton(
             onClick = onDismiss,
             contentPadding = PaddingValues(horizontal = 4.dp),
@@ -181,14 +193,14 @@ fun TmDisconnectBanner(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(BannerShape)
             .background(Color(0xFF3B1518))
             .padding(horizontal = 10.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            message,
+            text = message,
             color = Color(0xFFFFCDD2),
             fontSize = 11.sp,
             modifier = Modifier.weight(1f)
@@ -209,7 +221,7 @@ fun TmPendingMidiDialog(
         containerColor = Color(0xFF10141C),
         title = {
             Text(
-                "MIDI DETECTADO",
+                text = "MIDI DETECTADO",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFFFFB300)
