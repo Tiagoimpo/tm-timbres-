@@ -32,6 +32,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -213,7 +214,11 @@ fun TmAppDialogs(
     },
     onUpdateLayerRange: (Int, Int, Int) -> Unit = { idx, minK, maxK ->
         if (idx in layers.indices) {
-            val updated = layers[idx].copy(minKey = minK, maxKey = maxK, enabled = true)
+            val safeMin = minK.coerceIn(0, 127)
+            val safeMax = maxK.coerceIn(0, 127)
+            val orderedMin = minOf(safeMin, safeMax)
+            val orderedMax = maxOf(safeMin, safeMax)
+            val updated = layers[idx].copy(minKey = orderedMin, maxKey = orderedMax, enabled = true)
             layers[idx] = updated
             onLayerChanged(updated)
             onSaveAll()
@@ -221,7 +226,7 @@ fun TmAppDialogs(
     },
     onUpdateLayerOctave: (Int, Int) -> Unit = { idx, octOffset ->
         if (idx in layers.indices) {
-            val updated = layers[idx].copy(octaveOffset = octOffset, enabled = true)
+            val updated = layers[idx].copy(octaveOffset = octOffset.coerceIn(-4, 4), enabled = true)
             layers[idx] = updated
             onLayerChanged(updated)
             onSaveAll()
@@ -229,7 +234,7 @@ fun TmAppDialogs(
     },
     onChangeLayerVol: (Int, Float) -> Unit = { idx, vol ->
         if (idx in layers.indices) {
-            val updated = layers[idx].copy(volume01 = vol, enabled = true)
+            val updated = layers[idx].copy(volume01 = vol.coerceIn(0f, 1f), enabled = true)
             layers[idx] = updated
             onLayerChanged(updated)
         }
@@ -239,6 +244,7 @@ fun TmAppDialogs(
 ) {
     val activeSlot = if (selectedLayerIdx != slotIdx && selectedLayerIdx in layers.indices) selectedLayerIdx else slotIdx
     val safeIdx = activeSlot.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+
     val effectiveSfList = remember(sfItems, savedSfList) {
         val raw = if (sfItems.isNotEmpty()) sfItems else savedSfList
         raw.filterNot(::isFactoryTimbre)
@@ -260,6 +266,11 @@ fun TmAppDialogs(
             var searchQuery by remember(dialog, safeIdx, activeSfLabel) { mutableStateOf("") }
             var selectedCategory by remember(dialog, safeIdx) { mutableStateOf("BIBLIOTECA") }
             var favorites by remember { mutableStateOf(setOf<String>()) }
+
+            LaunchedEffect(dialog, safeIdx) {
+                onSelectLayer(safeIdx)
+                selectedCategory = "BIBLIOTECA"
+            }
 
             val categories = listOf(
                 "BIBLIOTECA",
@@ -315,14 +326,23 @@ fun TmAppDialogs(
             fun dismissPickSf(restorePreview: Boolean) {
                 if (restorePreview && safeIdx in layers.indices) {
                     previewLayerBackup?.let { orig ->
-                        layers[safeIdx] = orig
-                        onLayerChanged(orig)
+                        val restored = orig.copy(index = safeIdx)
+                        layers[safeIdx] = restored
+                        onLayerChanged(restored)
                     }
                 }
                 onClearPreviewBackup()
                 onSelectSfGroup(null)
                 onSetInsideSfPresets(false)
                 onCloseDialog()
+            }
+
+            fun selectSoundFontItem(item: SavedSfItem, isSingleDirect: Boolean, groupLabel: String) {
+                if (!isSingleDirect) {
+                    onSelectSfGroup(groupLabel)
+                    onSetInsideSfPresets(true)
+                }
+                onSelectSfItemForLayer(safeIdx, item)
             }
 
             Dialog(
@@ -548,11 +568,7 @@ fun TmAppDialogs(
                                             shape = DialogCardShape
                                         )
                                         .clickable {
-                                            if (!isSingleDirect) {
-                                                onSelectSfGroup(lbl)
-                                                onSetInsideSfPresets(true)
-                                            }
-                                            onSelectSfItemForLayer(safeIdx, item)
+                                            selectSoundFontItem(item, isSingleDirect, lbl)
                                         }
                                         .padding(10.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -686,7 +702,7 @@ fun TmAppDialogs(
                                         val target = (0 until maxSlot).firstOrNull {
                                             it != safeIdx && !layers[it].enabled && layers[it].sfPath.isBlank()
                                         } ?: ((safeIdx + 1) % maxSlot)
-                                        if (target in layers.indices) {
+                                        if (target in layers.indices && target != safeIdx) {
                                             val dup = l.copy(index = target, enabled = true)
                                             layers[target] = dup
                                             onLayerChanged(dup)
