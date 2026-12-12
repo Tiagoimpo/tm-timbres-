@@ -52,7 +52,7 @@ class AudioEngineBridge(
             layer.presetIndex,
             layer.minKey,
             layer.maxKey,
-            layer.octaveShift,
+            layer.octaveOffset,
             layer.volume01
         )
     }
