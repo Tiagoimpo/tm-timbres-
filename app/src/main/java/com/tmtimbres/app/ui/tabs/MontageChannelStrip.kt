@@ -57,6 +57,11 @@ private val StripText = Color(0xFFF1F5F9)
 private val StripMuted = Color(0xFF64748B)
 private val StripInk = Color(0xFF050811)
 
+private val StripShape = RoundedCornerShape(10.dp)
+private val StripPanelShape = RoundedCornerShape(6.dp)
+private val StripActionShape = RoundedCornerShape(5.dp)
+private val StripBadgeShape = RoundedCornerShape(4.dp)
+
 @Composable
 private fun SlimMontageFader(
     value01: Float,
@@ -88,7 +93,7 @@ private fun SlimMontageFader(
             onValueChange = { newVal ->
                 if (!active) onActivateChannel()
                 onDraggingChange(true)
-                onValueChange(newVal)
+                onValueChange(newVal.coerceIn(0f, 1f))
             },
             onDragEnd = {
                 onDraggingChange(false)
@@ -176,13 +181,13 @@ internal fun MontageChannelStrip(
     onRequestMapTarget: (MappableTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var localVolume by remember(layer.index) { mutableFloatStateOf(layer.volume01) }
+    var localVolume by remember(layer.index) { mutableFloatStateOf(layer.volume01.coerceIn(0f, 1f)) }
     var isDragging by remember(layer.index) { mutableStateOf(false) }
     var activeTopPanel by remember(layer.index) { mutableStateOf("NONE") }
 
-    LaunchedEffect(layer.volume01, isDragging) {
+    LaunchedEffect(layer.index, layer.volume01, isDragging) {
         if (!isDragging) {
-            localVolume = layer.volume01
+            localVolume = layer.volume01.coerceIn(0f, 1f)
         }
     }
 
@@ -210,13 +215,23 @@ internal fun MontageChannelStrip(
     val muteKey = "slot_${chNum}_mute"
     val presetKey = "slot_${chNum}_preset"
 
+    fun requestVolumeMap() {
+        onRequestMapTarget(
+            MappableTarget(
+                key = volKey,
+                title = "Volume Fader P$chNum",
+                currentMapping = midiMap[volKey].orEmpty()
+            )
+        )
+    }
+
     val panLabel = formatPanLabel(panValue)
 
     Column(
         modifier = modifier
             .width(cardWidth)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(StripShape)
             .background(
                 Brush.verticalGradient(
                     colors = if (isAudiblyActive) {
@@ -234,7 +249,7 @@ internal fun MontageChannelStrip(
                     isAudiblyActive -> channelAccent.copy(alpha = 0.8f)
                     else -> StripBorder
                 },
-                shape = RoundedCornerShape(10.dp)
+                shape = StripShape
             )
             .padding(horizontal = 5.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -256,9 +271,9 @@ internal fun MontageChannelStrip(
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(StripBadgeShape)
                         .background(StripWell)
-                        .border(0.7.dp, StripCyan.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                        .border(0.7.dp, StripCyan.copy(alpha = 0.75f), StripBadgeShape)
                         .clickable { onOpenAudioPlateForChannel(layer.index) }
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
@@ -273,9 +288,9 @@ internal fun MontageChannelStrip(
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(StripBadgeShape)
                         .background(if (activeTopPanel == "CFG") StripAmber else StripWell)
-                        .border(0.7.dp, StripAmber, RoundedCornerShape(4.dp))
+                        .border(0.7.dp, StripAmber, StripBadgeShape)
                         .clickable {
                             activeTopPanel = if (activeTopPanel == "CFG") "NONE" else "CFG"
                         }
@@ -295,9 +310,9 @@ internal fun MontageChannelStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(StripPanelShape)
                 .background(StripWell)
-                .border(0.7.dp, StripBorder, RoundedCornerShape(6.dp))
+                .border(0.7.dp, StripBorder, StripPanelShape)
                 .padding(horizontal = 3.dp, vertical = 3.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
@@ -325,7 +340,7 @@ internal fun MontageChannelStrip(
 
                 ColorLedEncoderKnob(
                     label = "BRILHO",
-                    value01 = brightValue,
+                    value01 = brightValue.coerceIn(0f, 1f),
                     accentColor = channelAccent,
                     onChange01 = onChangeBright,
                     onResetCenter = { onChangeBright(0.55f) },
@@ -342,7 +357,7 @@ internal fun MontageChannelStrip(
 
                 ColorLedEncoderKnob(
                     label = "GRAVE",
-                    value01 = bassValue,
+                    value01 = bassValue.coerceIn(0f, 1f),
                     accentColor = StripGreen,
                     onChange01 = onChangeBass,
                     onResetCenter = { onChangeBass(0.5f) },
@@ -365,7 +380,7 @@ internal fun MontageChannelStrip(
             ) {
                 ColorLedEncoderKnob(
                     label = "MÉDIO",
-                    value01 = midValue,
+                    value01 = midValue.coerceIn(0f, 1f),
                     accentColor = StripAmber,
                     onChange01 = onChangeMid,
                     onResetCenter = { onChangeMid(0.5f) },
@@ -382,7 +397,7 @@ internal fun MontageChannelStrip(
 
                 ColorLedEncoderKnob(
                     label = "AGUDO",
-                    value01 = trebleValue,
+                    value01 = trebleValue.coerceIn(0f, 1f),
                     accentColor = StripBlueGlow,
                     onChange01 = onChangeTreble,
                     onResetCenter = { onChangeTreble(0.5f) },
@@ -399,7 +414,7 @@ internal fun MontageChannelStrip(
 
                 ColorLedEncoderKnob(
                     label = "REVERB",
-                    value01 = reverbValue,
+                    value01 = reverbValue.coerceIn(0f, 1f),
                     accentColor = StripGreen,
                     onChange01 = onChangeReverb,
                     onResetCenter = { onChangeReverb(0.25f) },
@@ -419,12 +434,12 @@ internal fun MontageChannelStrip(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(StripPanelShape)
                 .background(if (isAudiblyActive) StripCardActive else StripWell)
                 .border(
                     width = if (isSoundingNow && isAudiblyActive) 1.2.dp else 0.9.dp,
                     color = if (isSoundingNow && isAudiblyActive) StripGreen else channelAccent.copy(alpha = 0.7f),
-                    shape = RoundedCornerShape(6.dp)
+                    shape = StripPanelShape
                 )
                 .combinedClickable(
                     onClick = {
@@ -479,9 +494,9 @@ internal fun MontageChannelStrip(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(StripActionShape)
                         .background(StripCardActive)
-                        .border(0.9.dp, StripCyan, RoundedCornerShape(5.dp))
+                        .border(0.9.dp, StripCyan, StripActionShape)
                         .clickable {
                             activeTopPanel = "NONE"
                             if (!isEnabled) onToggleEnabled(true)
@@ -502,9 +517,9 @@ internal fun MontageChannelStrip(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(StripActionShape)
                         .background(StripWell)
-                        .border(0.8.dp, StripBorder, RoundedCornerShape(5.dp))
+                        .border(0.8.dp, StripBorder, StripActionShape)
                         .clickable {
                             activeTopPanel = "NONE"
                             onOpenConfig(layer.index)
@@ -524,18 +539,12 @@ internal fun MontageChannelStrip(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(StripActionShape)
                         .background(StripWell)
-                        .border(0.8.dp, StripAmber, RoundedCornerShape(5.dp))
+                        .border(0.8.dp, StripAmber, StripActionShape)
                         .clickable {
                             activeTopPanel = "NONE"
-                            onRequestMapTarget(
-                                MappableTarget(
-                                    key = volKey,
-                                    title = "Volume Fader P$chNum",
-                                    currentMapping = midiMap[volKey].orEmpty()
-                                )
-                            )
+                            requestVolumeMap()
                         }
                         .padding(horizontal = 6.dp, vertical = 5.dp)
                 ) {
@@ -552,9 +561,9 @@ internal fun MontageChannelStrip(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(StripActionShape)
                         .background(StripWell)
-                        .border(0.8.dp, StripBorder, RoundedCornerShape(5.dp))
+                        .border(0.8.dp, StripBorder, StripActionShape)
                         .clickable {
                             activeTopPanel = "NONE"
                             onImportSlotSf(layer.index)
@@ -575,9 +584,9 @@ internal fun MontageChannelStrip(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(StripActionShape)
                             .background(StripWell)
-                            .border(0.8.dp, StripGreen.copy(alpha = 0.7f), RoundedCornerShape(5.dp))
+                            .border(0.8.dp, StripGreen.copy(alpha = 0.7f), StripActionShape)
                             .clickable {
                                 activeTopPanel = "NONE"
                                 onAddNextFader()
@@ -615,15 +624,7 @@ internal fun MontageChannelStrip(
                     onChangeVolume(clampedVol)
                 },
                 onValueChangeFinished = onSaveVolume,
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = volKey,
-                            title = "Volume Fader P$chNum",
-                            currentMapping = midiMap[volKey].orEmpty()
-                        )
-                    )
-                }
+                onRequestMap = ::requestVolumeMap
             )
         }
 
@@ -634,9 +635,9 @@ internal fun MontageChannelStrip(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(StripBadgeShape)
                     .background(if (isSolo) StripAmber.copy(alpha = 0.22f) else StripWell)
-                    .border(0.8.dp, if (isSolo) StripAmber else StripBorder, RoundedCornerShape(4.dp))
+                    .border(0.8.dp, if (isSolo) StripAmber else StripBorder, StripBadgeShape)
                     .combinedClickable(
                         onClick = onToggleSolo,
                         onLongClick = {
@@ -677,9 +678,9 @@ internal fun MontageChannelStrip(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(StripBadgeShape)
                     .background(if (!isEnabled) StripRed.copy(alpha = 0.24f) else StripWell)
-                    .border(0.8.dp, if (!isEnabled) StripRed else StripBorder, RoundedCornerShape(4.dp))
+                    .border(0.8.dp, if (!isEnabled) StripRed else StripBorder, StripBadgeShape)
                     .combinedClickable(
                         onClick = { onToggleEnabled(!isEnabled) },
                         onLongClick = {
@@ -728,15 +729,7 @@ internal fun MontageChannelStrip(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.combinedClickable(
                 onClick = {},
-                onLongClick = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = volKey,
-                            title = "Volume Fader P$chNum",
-                            currentMapping = midiMap[volKey].orEmpty()
-                        )
-                    )
-                }
+                onLongClick = ::requestVolumeMap
             )
         )
     }
