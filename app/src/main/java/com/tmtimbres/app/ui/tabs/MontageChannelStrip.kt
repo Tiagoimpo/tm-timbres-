@@ -76,6 +76,7 @@ private fun SlimMontageFaderWithPairedKnobs(
     trebleValue: Float,
     reverbValue: Float,
     midiMap: Map<String, String>,
+    activeMidiKey: String?,
     onActivateChannel: () -> Unit,
     onDraggingChange: (Boolean) -> Unit,
     onValueChange: (Float) -> Unit,
@@ -93,6 +94,7 @@ private fun SlimMontageFaderWithPairedKnobs(
     val clamped = value01.coerceIn(0f, 1f)
     val faderAccent = if (active) accentColor else StripMuted
 
+    val volKey = "slot_${chNum}_vol"
     val panKey = "slot_${chNum}_pan"
     val toneKey = "slot_${chNum}_tone"
     val bassKey = "slot_${chNum}_bass"
@@ -100,34 +102,52 @@ private fun SlimMontageFaderWithPairedKnobs(
     val trebleKey = "slot_${chNum}_treble"
     val reverbKey = "slot_${chNum}_reverb"
 
+    val isVolLearning = activeMidiKey == volKey
+
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ChunkyVerticalFader(
-            value = clamped,
-            onValueChange = { newVal ->
-                if (!active) onActivateChannel()
-                onDraggingChange(true)
-                onValueChange(newVal.coerceIn(0f, 1f))
-            },
-            onDragEnd = {
-                onDraggingChange(false)
-                onValueChangeFinished()
-            },
-            accentColor = faderAccent,
-            trackWidth = 12.dp,
-            knobWidth = 38.dp,
-            knobHeight = 20.dp,
+        Box(
             modifier = Modifier
                 .width(46.dp)
                 .fillMaxHeight()
                 .combinedClickable(
                     onClick = {},
+                    onDoubleClick = onRequestVolumeMap,
                     onLongClick = onRequestVolumeMap
                 )
-        )
+        ) {
+            ChunkyVerticalFader(
+                value = clamped,
+                onValueChange = { newVal ->
+                    if (!active) onActivateChannel()
+                    onDraggingChange(true)
+                    onValueChange(newVal.coerceIn(0f, 1f))
+                },
+                onDragEnd = {
+                    onDraggingChange(false)
+                    onValueChangeFinished()
+                },
+                accentColor = if (isVolLearning) StripGreen else faderAccent,
+                trackWidth = 12.dp,
+                knobWidth = 38.dp,
+                knobHeight = 20.dp,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (isVolLearning) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 2.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(StripGreen)
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -158,7 +178,6 @@ private fun SlimMontageFaderWithPairedKnobs(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Par 1: PAN + BRILHO
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -167,7 +186,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                 ColorLedEncoderKnob(
                     label = "PAN:$panLabel",
                     value01 = ((panValue + 1f) * 0.5f).coerceIn(0f, 1f),
-                    accentColor = StripMagenta,
+                    accentColor = if (activeMidiKey == panKey) StripGreen else StripMagenta,
                     knobSize = 32.dp,
                     onChange01 = { norm -> onChangePan((norm * 2f) - 1f) },
                     onResetCenter = { onChangePan(0f) },
@@ -185,7 +204,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                 ColorLedEncoderKnob(
                     label = "BRILHO",
                     value01 = brightValue.coerceIn(0f, 1f),
-                    accentColor = accentColor,
+                    accentColor = if (activeMidiKey == toneKey) StripGreen else accentColor,
                     knobSize = 32.dp,
                     onChange01 = onChangeBright,
                     onResetCenter = { onChangeBright(0.55f) },
@@ -201,7 +220,6 @@ private fun SlimMontageFaderWithPairedKnobs(
                 )
             }
 
-            // Par 2: GRAVE + MÉDIO
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -210,7 +228,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                 ColorLedEncoderKnob(
                     label = "GRAVE",
                     value01 = bassValue.coerceIn(0f, 1f),
-                    accentColor = StripGreen,
+                    accentColor = if (activeMidiKey == bassKey) StripGreen else StripGreen,
                     knobSize = 32.dp,
                     onChange01 = onChangeBass,
                     onResetCenter = { onChangeBass(0.5f) },
@@ -228,7 +246,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                 ColorLedEncoderKnob(
                     label = "MÉDIO",
                     value01 = midValue.coerceIn(0f, 1f),
-                    accentColor = StripAmber,
+                    accentColor = if (activeMidiKey == midKey) StripGreen else StripAmber,
                     knobSize = 32.dp,
                     onChange01 = onChangeMid,
                     onResetCenter = { onChangeMid(0.5f) },
@@ -244,7 +262,6 @@ private fun SlimMontageFaderWithPairedKnobs(
                 )
             }
 
-            // Par 3: AGUDO + REVERB
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -253,7 +270,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                 ColorLedEncoderKnob(
                     label = "AGUDO",
                     value01 = trebleValue.coerceIn(0f, 1f),
-                    accentColor = StripBlueGlow,
+                    accentColor = if (activeMidiKey == trebleKey) StripGreen else StripBlueGlow,
                     knobSize = 32.dp,
                     onChange01 = onChangeTreble,
                     onResetCenter = { onChangeTreble(0.5f) },
@@ -294,6 +311,7 @@ private fun SlimMontageFaderWithPairedKnobs(
 internal fun MontageChannelStrip(
     layer: LayerUiState,
     midiMap: Map<String, String>,
+    activeMidiKey: String? = null,
     cardWidth: Dp,
     faderHeight: Dp,
     canAddMoreFaders: Boolean,
@@ -353,11 +371,16 @@ internal fun MontageChannelStrip(
     val muteKey = "slot_${chNum}_mute"
     val presetKey = "slot_${chNum}_preset"
 
+    val isSoloLearning = activeMidiKey == soloKey
+    val isMuteLearning = activeMidiKey == muteKey
+    val isPresetLearning = activeMidiKey == presetKey
+    val isVolLearning = activeMidiKey == volKey
+
     fun requestVolumeMap() {
         onRequestMapTarget(
             MappableTarget(
                 key = volKey,
-                title = "Volume Fader P$chNum",
+                title = "Volume P$chNum",
                 currentMapping = midiMap[volKey].orEmpty()
             )
         )
@@ -451,14 +474,23 @@ internal fun MontageChannelStrip(
                 .clip(StripPanelShape)
                 .background(if (isAudiblyActive) StripCardActive else StripWell)
                 .border(
-                    width = if (isSoundingNow && isAudiblyActive) 1.2.dp else 0.9.dp,
-                    color = if (isSoundingNow && isAudiblyActive) StripGreen else channelAccent.copy(alpha = 0.7f),
+                    width = if (isPresetLearning || (isSoundingNow && isAudiblyActive)) 1.3.dp else 0.9.dp,
+                    color = if (isPresetLearning || (isSoundingNow && isAudiblyActive)) StripGreen else channelAccent.copy(alpha = 0.7f),
                     shape = StripPanelShape
                 )
                 .combinedClickable(
                     onClick = {
                         if (!isEnabled) onToggleEnabled(true)
                         onOpenTimbre(layer.index)
+                    },
+                    onDoubleClick = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = presetKey,
+                                title = "Timbre P$chNum",
+                                currentMapping = midiMap[presetKey].orEmpty()
+                            )
+                        )
                     },
                     onLongClick = {
                         onRequestMapTarget(
@@ -481,7 +513,7 @@ internal fun MontageChannelStrip(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (isSoundingNow && isAudiblyActive) StripGreen else channelAccent)
+                        .background(if (isPresetLearning || (isSoundingNow && isAudiblyActive)) StripGreen else channelAccent)
                 )
                 Text(
                     text = presetDisplayName,
@@ -630,6 +662,7 @@ internal fun MontageChannelStrip(
                 trebleValue = trebleValue,
                 reverbValue = reverbValue,
                 midiMap = midiMap,
+                activeMidiKey = activeMidiKey,
                 onActivateChannel = {
                     if (!isEnabled) {
                         onToggleEnabled(true)
@@ -662,10 +695,23 @@ internal fun MontageChannelStrip(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(StripBadgeShape)
-                    .background(if (isSolo) StripAmber.copy(alpha = 0.22f) else StripWell)
-                    .border(0.8.dp, if (isSolo) StripAmber else StripBorder, StripBadgeShape)
+                    .background(if (isSoloLearning) StripGreen.copy(alpha = 0.22f) else if (isSolo) StripAmber.copy(alpha = 0.22f) else StripWell)
+                    .border(
+                        0.9.dp,
+                        if (isSoloLearning) StripGreen else if (isSolo) StripAmber else StripBorder,
+                        StripBadgeShape
+                    )
                     .combinedClickable(
                         onClick = onToggleSolo,
+                        onDoubleClick = {
+                            onRequestMapTarget(
+                                MappableTarget(
+                                    key = soloKey,
+                                    title = "Botão SOLO P$chNum",
+                                    currentMapping = midiMap[soloKey].orEmpty()
+                                )
+                            )
+                        },
                         onLongClick = {
                             onRequestMapTarget(
                                 MappableTarget(
@@ -683,20 +729,33 @@ internal fun MontageChannelStrip(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(1.5.dp)
                 ) {
-                    Text(
-                        text = if (isSolo) "SOLO ON" else "SOLO",
-                        fontSize = 7.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (isSolo) StripAmber else StripText,
-                        maxLines = 1
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isSoloLearning) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(StripGreen)
+                            )
+                        }
+                        Text(
+                            text = if (isSolo) "SOLO ON" else "SOLO",
+                            fontSize = 7.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (isSoloLearning) StripGreen else if (isSolo) StripAmber else StripText,
+                            maxLines = 1
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.75f)
                             .height(2.5.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(if (isSolo) StripAmber else StripGreen.copy(alpha = 0.75f))
+                            .background(if (isSoloLearning) StripGreen else if (isSolo) StripAmber else StripGreen.copy(alpha = 0.75f))
                     )
                 }
             }
@@ -705,10 +764,23 @@ internal fun MontageChannelStrip(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(StripBadgeShape)
-                    .background(if (!isEnabled) StripRed.copy(alpha = 0.24f) else StripWell)
-                    .border(0.8.dp, if (!isEnabled) StripRed else StripBorder, StripBadgeShape)
+                    .background(if (isMuteLearning) StripGreen.copy(alpha = 0.22f) else if (!isEnabled) StripRed.copy(alpha = 0.24f) else StripWell)
+                    .border(
+                        0.9.dp,
+                        if (isMuteLearning) StripGreen else if (!isEnabled) StripRed else StripBorder,
+                        StripBadgeShape
+                    )
                     .combinedClickable(
                         onClick = { onToggleEnabled(!isEnabled) },
+                        onDoubleClick = {
+                            onRequestMapTarget(
+                                MappableTarget(
+                                    key = muteKey,
+                                    title = "Botão MUTE P$chNum",
+                                    currentMapping = midiMap[muteKey].orEmpty()
+                                )
+                            )
+                        },
                         onLongClick = {
                             onRequestMapTarget(
                                 MappableTarget(
@@ -726,37 +798,64 @@ internal fun MontageChannelStrip(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(1.5.dp)
                 ) {
-                    Text(
-                        text = if (!isEnabled) "MUTE ON" else "MUTE",
-                        fontSize = 7.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (!isEnabled) StripRed else StripText,
-                        maxLines = 1
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isMuteLearning) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(StripGreen)
+                            )
+                        }
+                        Text(
+                            text = if (!isEnabled) "MUTE ON" else "MUTE",
+                            fontSize = 7.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (isMuteLearning) StripGreen else if (!isEnabled) StripRed else StripText,
+                            maxLines = 1
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.75f)
                             .height(2.5.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(if (!isEnabled) StripRed else StripMagenta.copy(alpha = 0.8f))
+                            .background(if (isMuteLearning) StripGreen else if (!isEnabled) StripRed else StripMagenta.copy(alpha = 0.8f))
                     )
                 }
             }
         }
 
-        Text(
-            text = "$volPct% · $dbText",
-            fontSize = 7.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            color = if (isSoundingNow && isAudiblyActive) StripGreen else channelAccent,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.combinedClickable(
                 onClick = {},
+                onDoubleClick = ::requestVolumeMap,
                 onLongClick = ::requestVolumeMap
             )
-        )
+        ) {
+            if (isVolLearning) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(StripGreen)
+                )
+            }
+            Text(
+                text = "$volPct% · $dbText",
+                fontSize = 7.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = if (isVolLearning || (isSoundingNow && isAudiblyActive)) StripGreen else channelAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
