@@ -91,7 +91,7 @@ data class StemTrackUi(
 )
 
 data class BackupBundle(
-    val profiles: Map<String, MutableMap<String, String>>,
+    val profiles: Map<String, Map<String, String>>,
     val scenes: Map<String, List<LayerUiState>>,
     val activeProfile: String,
     val activeScene: String
