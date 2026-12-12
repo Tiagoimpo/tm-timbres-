@@ -33,7 +33,13 @@ class DawWavExporter(
     private val scope: CoroutineScope,
     private val onRequestMicPermission: () -> Unit = {}
 ) {
+    private companion object {
+        const val SAMPLE_RATE = 44100
+        const val MAX_EXPORT_DURATION_MS = 600_000L
+    }
+
     private var audioRecord: AudioRecord? = null
+    private var micThread: Thread? = null
 
     @Volatile
     private var recordingMic = false
@@ -45,9 +51,9 @@ class DawWavExporter(
             return
         }
         stopMicCapture()
-        val sampleRate = 44100
+
         val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate,
+            SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(2048)
@@ -55,27 +61,38 @@ class DawWavExporter(
         runCatching {
             val rec = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
-                sampleRate,
+                SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 minBuf * 2
             )
             if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                micBufferOut.reset()
+                synchronized(micBufferOut) {
+                    micBufferOut.reset()
+                }
                 recordingMic = true
                 audioRecord = rec
                 rec.startRecording()
-                Thread {
+
+                val thread = Thread({
                     val buf = ByteArray(minBuf)
                     while (recordingMic) {
-                        val read = rec.read(buf, 0, buf.size)
+                        val read = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
                         if (read > 0) {
                             synchronized(micBufferOut) {
-                                micBufferOut.write(buf, 0, read)
+                                if (recordingMic) {
+                                    micBufferOut.write(buf, 0, read)
+                                }
                             }
+                        } else if (read < 0) {
+                            break
                         }
                     }
-                }.start()
+                }, "TmTimbres-MicCapture").apply {
+                    isDaemon = true
+                }
+                micThread = thread
+                thread.start()
             } else {
                 rec.release()
             }
@@ -84,11 +101,21 @@ class DawWavExporter(
 
     fun stopMicCapture(): ByteArray {
         recordingMic = false
-        runCatching {
-            audioRecord?.stop()
-            audioRecord?.release()
+        val currentThread = micThread
+        micThread = null
+        if (currentThread != null && currentThread.isAlive) {
+            runCatching { currentThread.join(250L) }
         }
+        val currentRecord = audioRecord
         audioRecord = null
+        if (currentRecord != null) {
+            runCatching {
+                if (currentRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    currentRecord.stop()
+                }
+            }
+            runCatching { currentRecord.release() }
+        }
         synchronized(micBufferOut) {
             val out = micBufferOut.toByteArray()
             micBufferOut.reset()
@@ -104,38 +131,42 @@ class DawWavExporter(
         scope.launch {
             val exportedLabel = withContext(Dispatchers.IO) {
                 runCatching {
-                    val sampleRate = 44100
-                    val maxMidiMs = tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }
+                    val activeTracks = tracks.filter { !it.muted }
+                    val maxMidiMs = activeTracks
+                        .filter { it.sourceType != "VOZ / MIC" }
                         .flatMap { it.events }
-                        .maxOfOrNull { ev: RecordedEvent -> ev.timeMs } ?: 0L
-                    val micSamples = tracks.filter { !it.muted && it.sourceType == "VOZ / MIC" }
+                        .maxOfOrNull { ev: RecordedEvent -> ev.timeMs.coerceAtLeast(0L) } ?: 0L
+                    val micSamples = activeTracks
+                        .filter { it.sourceType == "VOZ / MIC" }
                         .maxOfOrNull { it.pcmBytes.size / 2 } ?: 0
-                    val totalMs = maxOf(maxMidiMs + 1200L, (micSamples * 1000L) / sampleRate, 2000L)
-                    val totalSamples = ((totalMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
+                    val micDurationMs = (micSamples.toLong() * 1000L) / SAMPLE_RATE
+                    val totalMs = maxOf(maxMidiMs + 1200L, micDurationMs, 2000L)
+                        .coerceAtMost(MAX_EXPORT_DURATION_MS)
+                    val totalSamples = ((totalMs * SAMPLE_RATE) / 1000L).toInt().coerceAtLeast(SAMPLE_RATE)
                     val mixBuffer = DoubleArray(totalSamples)
 
-                    tracks.filter { !it.muted && it.sourceType == "VOZ / MIC" && it.pcmBytes.size >= 2 }.forEach { tr ->
+                    activeTracks.filter { it.sourceType == "VOZ / MIC" && it.pcmBytes.size >= 2 }.forEach { tr ->
                         val bb = ByteBuffer.wrap(tr.pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
                         var i = 0
                         while (bb.remaining() >= 2 && i < totalSamples) {
                             val s = bb.short / 32768.0
-                            mixBuffer[i] += s * 0.85
+                            mixBuffer[i] = (mixBuffer[i] + s * 0.85).coerceIn(-1.2, 1.2)
                             i++
                         }
                     }
 
-                    tracks.filter { !it.muted && it.sourceType != "VOZ / MIC" }.forEach { tr ->
+                    activeTracks.filter { it.sourceType != "VOZ / MIC" }.forEach { tr ->
                         val activeMap = mutableMapOf<Int, Pair<Long, Float>>()
                         val sorted = tr.events.sortedBy { ev: RecordedEvent -> ev.timeMs }
                         sorted.forEach { ev: RecordedEvent ->
                             if (ev.isNoteOn) {
-                                activeMap[ev.key] = ev.timeMs to ev.velocity
+                                activeMap[ev.key] = ev.timeMs.coerceAtLeast(0L) to ev.velocity
                             } else {
                                 val startPair = activeMap.remove(ev.key)
                                 if (startPair != null) {
                                     addSynthNoteToMix(
                                         mixBuffer = mixBuffer,
-                                        sampleRate = sampleRate,
+                                        sampleRate = SAMPLE_RATE,
                                         midiNote = ev.key,
                                         velocity = startPair.second,
                                         startMs = startPair.first,
@@ -147,7 +178,7 @@ class DawWavExporter(
                         activeMap.forEach { (key, startPair) ->
                             addSynthNoteToMix(
                                 mixBuffer = mixBuffer,
-                                sampleRate = sampleRate,
+                                sampleRate = SAMPLE_RATE,
                                 midiNote = key,
                                 velocity = startPair.second,
                                 startMs = startPair.first,
@@ -169,7 +200,7 @@ class DawWavExporter(
                         val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                         if (uri != null) {
                             context.contentResolver.openOutputStream(uri)?.use { out ->
-                                writePcm16WavToStream(out, mixBuffer, sampleRate)
+                                writePcm16WavToStream(out, mixBuffer, SAMPLE_RATE)
                             }
                             values.clear()
                             values.put(MediaStore.Downloads.IS_PENDING, 0)
@@ -186,7 +217,7 @@ class DawWavExporter(
 
                     val outFile = File(targetDir, fileName)
                     FileOutputStream(outFile).use { fos ->
-                        writePcm16WavToStream(fos, mixBuffer, sampleRate)
+                        writePcm16WavToStream(fos, mixBuffer, SAMPLE_RATE)
                     }
                     outFile.absolutePath
                 }.getOrNull()
@@ -222,7 +253,7 @@ class DawWavExporter(
             val wave = sin(2.0 * PI * freq * t) * 0.72 +
                 sin(2.0 * PI * freq * 2.0 * t) * 0.20 +
                 sin(2.0 * PI * freq * 3.0 * t) * 0.08
-            mixBuffer[i] += wave * amp * env
+            mixBuffer[i] = (mixBuffer[i] + wave * amp * env).coerceIn(-1.2, 1.2)
         }
     }
 
