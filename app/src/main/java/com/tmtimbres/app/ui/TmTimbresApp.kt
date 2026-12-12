@@ -56,7 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.tmtimbres.app.audio.AudioEngineBridge
 import com.tmtimbres.app.audio.ExternalSfFileEntry
 import com.tmtimbres.app.audio.SavedScenePreset
@@ -362,7 +361,7 @@ fun TmTimbresApp(
             val targetTitle = midiLearnLabel ?: targetKey
             midiMap[targetKey] = controlTag
             saveMidiMapToPrefs()
-            val confirmMsg = "Mapeado: $targetTitle -> $controlTag"
+            val confirmMsg = "MIDI OK: $targetTitle -> $controlTag"
             lastMidiStatus = confirmMsg
             isListeningMidi = false
             midiLearnKey = null
@@ -548,7 +547,7 @@ fun TmTimbresApp(
         midiLearnKey = key
         midiLearnLabel = label
         isListeningMidi = true
-        lastMidiStatus = "MIDI: mexa no controle para $label..."
+        lastMidiStatus = "MIDI PRONTO: $label"
         openMidiInputsForListening()
     }
 
@@ -977,24 +976,33 @@ fun TmTimbresApp(
             }
 
             if (isListeningMidi) {
-                Box(
+                Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(AppAmber)
+                        .background(AppWell)
+                        .border(1.dp, AppGreen, RoundedCornerShape(6.dp))
                         .clickable {
                             isListeningMidi = false
                             midiLearnKey = null
                             midiLearnLabel = null
                             lastMidiStatus = "Mapeamento cancelado"
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(AppGreen)
+                    )
                     Text(
-                        text = "MIDI: ${midiLearnLabel ?: ""} (TOCAR P/ CANCELAR)",
+                        text = "MIDI: ${midiLearnLabel ?: ""} (TOQUE NO CONTROLADOR)",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = AppInk
+                        color = AppGreen
                     )
                 }
             } else {
@@ -1171,68 +1179,6 @@ fun TmTimbresApp(
                             )
                         }
                     }
-                }
-            }
-        }
-    }
-
-    if (isListeningMidi && midiLearnKey != null) {
-        val listeningTitle = midiLearnLabel ?: midiLearnKey.orEmpty()
-        Dialog(onDismissRequest = {
-            isListeningMidi = false
-            midiLearnKey = null
-            midiLearnLabel = null
-            lastMidiStatus = "Mapeamento cancelado"
-        }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(AppTopBar)
-                    .border(1.5.dp, AppCyan, RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "MIDI · AGUARDANDO SINAL",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppCyan
-                )
-                Text(
-                    text = "Mexa o controle no teclado MIDI para:\n$listeningTitle",
-                    fontSize = 11.sp,
-                    color = AppText
-                )
-                Text(
-                    text = "Fecha e confirma automaticamente ao receber o sinal.",
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppGreen
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(AppWell)
-                        .border(1.dp, AppRedSoft, RoundedCornerShape(8.dp))
-                        .clickable {
-                            isListeningMidi = false
-                            midiLearnKey = null
-                            midiLearnLabel = null
-                            lastMidiStatus = "Mapeamento cancelado"
-                        }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "CANCELAR",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = AppRedSoft
-                    )
                 }
             }
         }
