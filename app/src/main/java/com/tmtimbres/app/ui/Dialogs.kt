@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +52,55 @@ import com.tmtimbres.app.model.LayerSfLoadResult
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.model.SavedSfItem
 import java.util.Locale
+
+private val DialogCardShape = RoundedCornerShape(10.dp)
+private val DialogPanelShape = RoundedCornerShape(8.dp)
+
+@Composable
+private fun KontaktModuleCard(
+    title: String,
+    badge: String,
+    accent: Color,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(DialogPanelShape)
+            .background(Color(0xFF0A0F1A))
+            .border(1.dp, accent.copy(alpha = 0.65f), DialogPanelShape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (badge.isNotBlank()) {
+                Text(
+                    text = badge,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = Color(0xFFF8FAFC),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        content()
+    }
+}
 
 private fun timbreIconForItem(item: SavedSfItem): String {
     val text = "${item.category} ${item.name}".lowercase(Locale.ROOT)
@@ -195,7 +246,7 @@ fun TmAppDialogs(
 
     when (dialog) {
         "pick_sf" -> {
-            if (layers.isEmpty()) return
+            if (layers.isEmpty() || safeIdx !in layers.indices) return
             val l = layers[safeIdx]
             val activeSfLabel = if (insideSfPresets) {
                 selectedSfGroup ?: l.sfLabel.takeIf { it.isNotBlank() }
@@ -423,12 +474,12 @@ fun TmAppDialogs(
                                 val selectedPreset = l.presetIndex == pi
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(DialogCardShape)
                                         .background(if (selectedPreset) Color(0xFF252419) else Color(0xFF141C2B))
                                         .border(
                                             width = if (selectedPreset) 2.dp else 1.dp,
                                             color = if (selectedPreset) Color(0xFFFFCA28) else Color(0xFF28354B),
-                                            shape = RoundedCornerShape(10.dp)
+                                            shape = DialogCardShape
                                         )
                                         .clickable {
                                             onSelectPresetForLayer(safeIdx, pi, pn)
@@ -489,12 +540,12 @@ fun TmAppDialogs(
 
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(DialogCardShape)
                                         .background(if (isSelectedNow) Color(0xFF252419) else Color(0xFF141C2B))
                                         .border(
                                             width = if (isSelectedNow) 2.dp else 1.dp,
                                             color = if (isSelectedNow) Color(0xFFFFCA28) else Color(0xFF28354B),
-                                            shape = RoundedCornerShape(10.dp)
+                                            shape = DialogCardShape
                                         )
                                         .clickable {
                                             if (!isSingleDirect) {
@@ -598,7 +649,7 @@ fun TmAppDialogs(
         }
 
         "slot_config" -> {
-            if (layers.isEmpty()) return
+            if (layers.isEmpty() || safeIdx !in layers.indices) return
             val l = layers[safeIdx]
             AlertDialog(
                 onDismissRequest = onCloseDialog,
@@ -606,7 +657,7 @@ fun TmAppDialogs(
                 title = { Text("Fader ${safeIdx + 1}", fontWeight = FontWeight.Bold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Volume: ${(l.volume01 * 100).toInt()}%")
+                        Text("Volume: ${(l.volume01.coerceIn(0f, 1f) * 100).toInt()}%")
                         Slider(
                             value = l.volume01.coerceIn(0f, 1f),
                             onValueChange = { onChangeLayerVol(safeIdx, it.coerceIn(0f, 1f)) },
@@ -635,11 +686,13 @@ fun TmAppDialogs(
                                         val target = (0 until maxSlot).firstOrNull {
                                             it != safeIdx && !layers[it].enabled && layers[it].sfPath.isBlank()
                                         } ?: ((safeIdx + 1) % maxSlot)
-                                        val dup = l.copy(index = target, enabled = true)
-                                        layers[target] = dup
-                                        onLayerChanged(dup)
-                                        if (target >= visibleFaders) {
-                                            onUpdateVisibleFaders((target + 1).coerceAtMost(maxSlot))
+                                        if (target in layers.indices) {
+                                            val dup = l.copy(index = target, enabled = true)
+                                            layers[target] = dup
+                                            onLayerChanged(dup)
+                                            if (target >= visibleFaders) {
+                                                onUpdateVisibleFaders((target + 1).coerceAtMost(maxSlot))
+                                            }
                                         }
                                     }
                                     onSaveAll()
@@ -674,11 +727,31 @@ fun TmAppDialogs(
                     onClearLearn()
                 },
                 containerColor = Color(0xFF10141C),
-                title = { Text("MIDI LEARN · $learnLabel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300)) },
+                title = {
+                    Text(
+                        text = "MIDI LEARN · $learnLabel",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFFB300)
+                    )
+                },
                 text = {
-                    KontaktModuleCard(title = "SINAL RECEBIDO", badge = lastMidiSignal, accent = Color(0xFF4FC3F7)) {
-                        Text("Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                        OutlinedTextField(ccInput, { onCcInputChange(it.filter(Char::isDigit)) }, singleLine = true, label = { Text("CC (0-127)") })
+                    KontaktModuleCard(
+                        title = "SINAL RECEBIDO",
+                        badge = lastMidiSignal,
+                        accent = Color(0xFF4FC3F7)
+                    ) {
+                        Text(
+                            text = "Mova um fader/botão no controlador ou informe o CC manualmente (atual: ${midiMap[id] ?: "Nenhum"}).",
+                            fontSize = 11.sp,
+                            color = Color(0xFFCBD5E1)
+                        )
+                        OutlinedTextField(
+                            value = ccInput,
+                            onValueChange = { onCcInputChange(it.filter(Char::isDigit)) },
+                            singleLine = true,
+                            label = { Text("CC (0-127)") }
+                        )
                     }
                 },
                 confirmButton = {
@@ -707,29 +780,38 @@ fun TmAppDialogs(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        backupText,
-                        onBackupTextChange,
-                        Modifier
+                        value = backupText,
+                        onValueChange = onBackupTextChange,
+                        modifier = Modifier
                             .fillMaxWidth()
                             .height(150.dp)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalButton(onClick = { onCopyClipboard("TM Backup", backupText) }, Modifier.weight(1f)) { Text("Copiar", fontSize = 11.sp) }
-                        FilledTonalButton(onClick = { onPasteClipboard().takeIf { p -> p.isNotBlank() }?.let(onBackupTextChange) }, Modifier.weight(1f)) { Text("Colar", fontSize = 11.sp) }
-                        Button(onClick = {
-                            onImportBackupJson(backupText)?.let { b ->
-                                if (b.profiles.isNotEmpty()) {
-                                    onReplaceProfiles(b.profiles)
-                                    onSwitchProfile(b.activeProfile.ifBlank { b.profiles.keys.first() }, false)
+                        FilledTonalButton(
+                            onClick = { onCopyClipboard("TM Backup", backupText) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Copiar", fontSize = 11.sp) }
+                        FilledTonalButton(
+                            onClick = { onPasteClipboard().takeIf { p -> p.isNotBlank() }?.let(onBackupTextChange) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Colar", fontSize = 11.sp) }
+                        Button(
+                            onClick = {
+                                onImportBackupJson(backupText)?.let { b ->
+                                    if (b.profiles.isNotEmpty()) {
+                                        onReplaceProfiles(b.profiles)
+                                        onSwitchProfile(b.activeProfile.ifBlank { b.profiles.keys.first() }, false)
+                                    }
+                                    if (b.scenes.isNotEmpty()) {
+                                        onReplaceScenes(b.scenes)
+                                        onApplyScene(b.activeScene.ifBlank { b.scenes.keys.first() })
+                                    }
+                                    onSaveAll()
+                                    onCloseDialog()
                                 }
-                                if (b.scenes.isNotEmpty()) {
-                                    onReplaceScenes(b.scenes)
-                                    onApplyScene(b.activeScene.ifBlank { b.scenes.keys.first() })
-                                }
-                                onSaveAll()
-                                onCloseDialog()
-                            }
-                        }, Modifier.weight(1f)) { Text("Restaurar", fontSize = 11.sp) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Restaurar", fontSize = 11.sp) }
                     }
                 }
             },
