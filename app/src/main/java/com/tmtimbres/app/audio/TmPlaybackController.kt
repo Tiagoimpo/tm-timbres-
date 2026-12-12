@@ -124,18 +124,26 @@ class TmPlaybackController(
             folderUriString = folderUriString
         ) ?: return false to null
 
-        val loaded = audioEngine.loadSoundFontForLayer(
+        val loaded = audioEngine.loadLayerSoundFont(
             layerIndex = layer.index,
-            filePath = localFile.absolutePath,
-            presetIndex = layer.presetIndex.coerceAtLeast(0)
+            filePath = localFile.absolutePath
         )
+        if (loaded) {
+            applyLayerFxAndConfig(layer)
+        }
         return loaded to localFile
     }
 
     fun applyLayerFxAndConfig(layer: LayerUiState) {
-        audioEngine.setLayerEnabled(layer.index, layer.enabled)
-        audioEngine.setLayerVolume(layer.index, layer.volume01.coerceIn(0f, 1f))
-        audioEngine.setLayerPan(layer.index, layer.pan.coerceIn(-1f, 1f))
+        audioEngine.setLayerConfig(
+            layerIndex = layer.index,
+            enabled = layer.enabled,
+            presetIndex = layer.presetIndex.coerceAtLeast(0),
+            minKey = layer.minKey.coerceIn(0, 127),
+            maxKey = layer.maxKey.coerceIn(0, 127),
+            octaveOffset = layer.octaveOffset.coerceIn(-4, 4),
+            volume01 = layer.volume01.coerceIn(0f, 1f)
+        )
         audioEngine.setLayerToneFx(
             layerIndex = layer.index,
             pan = layer.pan.coerceIn(-1f, 1f),
@@ -157,11 +165,10 @@ class TmPlaybackController(
         val vel = velocity.coerceIn(0.05f, 1f)
         layers.forEach { layer ->
             if (!layer.enabled || layer.volume01 <= 0.001f) return@forEach
-            val transposed = (note + (layer.octaveOffset * 12) + layer.transposeSemitones).coerceIn(0, 127)
+            val transposed = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
             if (transposed in layer.minKey..layer.maxKey) {
                 audioEngine.noteOn(
-                    layerIndex = layer.index,
-                    note = transposed,
+                    key = transposed,
                     velocity = vel
                 )
             }
@@ -169,8 +176,7 @@ class TmPlaybackController(
     }
 
     fun releaseNoteOnLayers(layerCount: Int, note: Int) {
-        for (i in 0 until layerCount) {
-            audioEngine.noteOff(i, note)
-        }
+        val safeKey = note.coerceIn(0, 127)
+        audioEngine.noteOff(key = safeKey)
     }
 }
