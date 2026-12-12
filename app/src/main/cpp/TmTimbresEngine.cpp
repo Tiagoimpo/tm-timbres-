@@ -287,7 +287,7 @@ void TmTimbresEngine::remapActiveNotesForOctaveChangeOnAudioThread(
 
         if (newConfig.enabled && k >= newConfig.minKey && k <= newConfig.maxKey) {
             const int newTransposed = std::clamp(k + newConfig.octaveOffset * 12, 0, 127);
-            const float vel = std::clamp(lastLayerVelocity_[ch][k] * newConfig.volume01, 0.0f, 1.0f);
+            const float vel = std::clamp(lastLayerVelocity_[ch][k], 0.0f, 1.0f);
             if (vel > 0.001f) {
                 tsf_note_on(newConfig.sf, newConfig.presetIndex, newTransposed, vel);
                 activeLayerNotes_[ch][k] = true;
@@ -361,8 +361,18 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
 }
 
 void TmTimbresEngine::flushPendingSoundFontsOnAudioThread() {
-    // Nunca fecha tsf_close dentro do callback de áudio em tempo real para evitar travadas/estalos.
-    // A liberação definitiva ocorre na destruição do motor ou fora da callback de áudio.
+    if (pendingDeleteSf_) {
+        tsf_close(pendingDeleteSf_);
+        pendingDeleteSf_ = nullptr;
+    }
+    if (!pendingDeleteLayerSfs_.empty()) {
+        for (tsf* oldSf : pendingDeleteLayerSfs_) {
+            if (oldSf) {
+                tsf_close(oldSf);
+            }
+        }
+        pendingDeleteLayerSfs_.clear();
+    }
 }
 
 void TmTimbresEngine::processCommandsOnAudioThread() {
@@ -376,11 +386,11 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                     if (cmd.key < cfg.minKey || cmd.key > cfg.maxKey) continue;
 
                     const int transposed = std::clamp(cmd.key + cfg.octaveOffset * 12, 0, 127);
-                    const float gain = std::clamp(cmd.velocity * cfg.volume01, 0.0f, 1.0f);
-                    lastLayerVelocity_[ch][cmd.key] = cmd.velocity;
+                    const float vel = std::clamp(cmd.velocity, 0.0f, 1.0f);
+                    lastLayerVelocity_[ch][cmd.key] = vel;
                     sustainedLayerNotes_[ch][cmd.key] = false;
                     activeLayerNotes_[ch][cmd.key] = true;
-                    tsf_note_on(cfg.sf, cfg.presetIndex, transposed, gain);
+                    tsf_note_on(cfg.sf, cfg.presetIndex, transposed, vel);
                 }
                 if (audioThreadSf_) {
                     tsf_note_on(audioThreadSf_, 0, cmd.key, cmd.velocity);
@@ -512,7 +522,6 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
             }
         }
     }
-    flushPendingSoundFontsOnAudioThread();
 }
 
 oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
