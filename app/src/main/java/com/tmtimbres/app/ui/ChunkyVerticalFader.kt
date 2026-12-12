@@ -56,6 +56,11 @@ fun ChunkyVerticalFader(
 
         // 1.0f = topo (y = 0), 0.0f = base (y = usableTravelPx)
         val knobOffsetYpx = ((1f - clamped) * usableTravelPx).coerceIn(0f, usableTravelPx)
+        val activeFillHeightDp = with(density) {
+            ((usableTravelPx - knobOffsetYpx) + (knobHeightPx / 2f))
+                .coerceIn(0f, totalHeightPx)
+                .toDp()
+        }
 
         fun updateFromY(localY: Float) {
             val posInTravel = (localY - (knobHeightPx / 2f)).coerceIn(0f, usableTravelPx)
@@ -66,13 +71,13 @@ fun ChunkyVerticalFader(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(totalHeightPx) {
+                .pointerInput(usableTravelPx) {
                     detectTapGestures { offset ->
                         updateFromY(offset.y)
                         onDragEnd()
                     }
                 }
-                .pointerInput(totalHeightPx) {
+                .pointerInput(usableTravelPx) {
                     detectDragGestures(
                         onDragEnd = { onDragEnd() },
                         onDragCancel = { onDragEnd() }
@@ -98,7 +103,7 @@ fun ChunkyVerticalFader(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .width(trackWidth)
-                    .fillMaxHeight(clamped)
+                    .height(activeFillHeightDp)
                     .clip(RoundedCornerShape(trackWidth / 2))
                     .background(
                         Brush.verticalGradient(
