@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tmtimbres.app.model.AudioDeviceEntry
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -46,6 +47,11 @@ private val PlateRed = Color(0xFFFF1744)
 private val PlateText = Color(0xFFF1F5F9)
 private val PlateMuted = Color(0xFF64748B)
 private val PlateInk = Color(0xFF050811)
+
+private val PlateDialogShape = RoundedCornerShape(12.dp)
+private val PlateCardShape = RoundedCornerShape(8.dp)
+private val PlateBtnShape = RoundedCornerShape(6.dp)
+private val PlateMiniBtnShape = RoundedCornerShape(5.dp)
 
 internal fun formatPanLabel(pan: Float): String {
     val p = pan.coerceIn(-1f, 1f)
@@ -76,6 +82,8 @@ internal fun FaderAudioPlateModal(
     onOpenChannelConfig: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val formattedLatency = String.format(Locale.getDefault(), "%.1f", latencyMs)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -84,13 +92,13 @@ internal fun FaderAudioPlateModal(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.92f),
-            shape = RoundedCornerShape(12.dp),
+            shape = PlateDialogShape,
             color = PlateBg
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(1.5.dp, PlateCyan, RoundedCornerShape(12.dp))
+                    .border(1.5.dp, PlateCyan, PlateDialogShape)
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -106,9 +114,9 @@ internal fun FaderAudioPlateModal(
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(PlateBtnShape)
                                 .background(PlateCardActive)
-                                .border(1.dp, PlateCyan, RoundedCornerShape(6.dp))
+                                .border(1.dp, PlateCyan, PlateBtnShape)
                                 .clickable(onClick = onDismiss)
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
@@ -135,9 +143,9 @@ internal fun FaderAudioPlateModal(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(PlateBtnShape)
                                 .background(PlateCardActive)
-                                .border(1.dp, PlateAmber, RoundedCornerShape(6.dp))
+                                .border(1.dp, PlateAmber, PlateBtnShape)
                                 .clickable {
                                     onDismiss()
                                     onOpenChannelConfig()
@@ -155,9 +163,9 @@ internal fun FaderAudioPlateModal(
 
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(PlateBtnShape)
                                 .background(PlateWell)
-                                .border(1.dp, PlateGreen, RoundedCornerShape(6.dp))
+                                .border(1.dp, PlateGreen, PlateBtnShape)
                                 .clickable(onClick = onRefreshAudio)
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
@@ -182,9 +190,9 @@ internal fun FaderAudioPlateModal(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(PlateCardShape)
                             .background(PlateCard)
-                            .border(1.dp, PlateBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, PlateBorder, PlateCardShape)
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -203,9 +211,9 @@ internal fun FaderAudioPlateModal(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(PlateBtnShape)
                                     .background(if (channelMuted) PlateRed else PlateWell)
-                                    .border(1.dp, if (channelMuted) PlateRed else PlateBorder, RoundedCornerShape(6.dp))
+                                    .border(1.dp, if (channelMuted) PlateRed else PlateBorder, PlateBtnShape)
                                     .clickable(onClick = onToggleChannelMute)
                                     .padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
@@ -222,9 +230,9 @@ internal fun FaderAudioPlateModal(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(PlateBtnShape)
                                     .background(if (channelSolo) PlateAmber else PlateWell)
-                                    .border(1.dp, PlateAmber, RoundedCornerShape(6.dp))
+                                    .border(1.dp, PlateAmber, PlateBtnShape)
                                     .clickable(onClick = onToggleChannelSolo)
                                     .padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
@@ -241,9 +249,9 @@ internal fun FaderAudioPlateModal(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(PlateBtnShape)
                                     .background(PlateWell)
-                                    .border(1.dp, PlateCyan, RoundedCornerShape(6.dp))
+                                    .border(1.dp, PlateCyan, PlateBtnShape)
                                     .clickable { onChangeChannelPan(0f) }
                                     .padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
@@ -273,9 +281,9 @@ internal fun FaderAudioPlateModal(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(PlateCardShape)
                             .background(PlateCard)
-                            .border(1.dp, PlateBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, PlateBorder, PlateCardShape)
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -299,12 +307,12 @@ internal fun FaderAudioPlateModal(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(PlateBtnShape)
                                         .background(if (isSelected) PlateCardActive else PlateWell)
                                         .border(
                                             width = if (isSelected) 1.2.dp else 1.dp,
                                             color = if (isSelected) PlateCyan else PlateBorder,
-                                            shape = RoundedCornerShape(6.dp)
+                                            shape = PlateBtnShape
                                         )
                                         .clickable { onSelectAudioDevice(dev.id, bufferBursts) }
                                         .padding(horizontal = 8.dp, vertical = 7.dp),
@@ -335,9 +343,9 @@ internal fun FaderAudioPlateModal(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(PlateCardShape)
                             .background(PlateCard)
-                            .border(1.dp, PlateBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, PlateBorder, PlateCardShape)
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -353,7 +361,7 @@ internal fun FaderAudioPlateModal(
                                 color = PlateMuted
                             )
                             Text(
-                                text = "LATÊNCIA: ${String.format("%.1f", latencyMs)} ms",
+                                text = "LATÊNCIA: $formattedLatency ms",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
@@ -370,9 +378,9 @@ internal fun FaderAudioPlateModal(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(PlateBtnShape)
                                         .background(if (active) PlateCyan else PlateWell)
-                                        .border(1.dp, if (active) PlateCyan else PlateBorder, RoundedCornerShape(6.dp))
+                                        .border(1.dp, if (active) PlateCyan else PlateBorder, PlateBtnShape)
                                         .clickable { onSelectAudioDevice(selectedAudioId, b) }
                                         .padding(vertical = 6.dp),
                                     contentAlignment = Alignment.Center
@@ -402,9 +410,9 @@ internal fun FaderAudioPlateModal(
                             )
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(PlateMiniBtnShape)
                                     .background(if (muted) PlateRed else PlateWell)
-                                    .border(1.dp, if (muted) PlateRed else PlateAmber, RoundedCornerShape(5.dp))
+                                    .border(1.dp, if (muted) PlateRed else PlateAmber, PlateMiniBtnShape)
                                     .clickable(onClick = onToggleMute)
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
