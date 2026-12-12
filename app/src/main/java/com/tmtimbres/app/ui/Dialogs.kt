@@ -49,9 +49,10 @@ import com.tmtimbres.app.model.BackupBundle
 import com.tmtimbres.app.model.LayerSfLoadResult
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.model.SavedSfItem
+import java.util.Locale
 
 private fun timbreIconForItem(item: SavedSfItem): String {
-    val text = "${item.category} ${item.name}".lowercase()
+    val text = "${item.category} ${item.name}".lowercase(Locale.ROOT)
     return when {
         "piano" in text || "grand" in text || "rhodes" in text || "dx7" in text -> "🎹"
         "string" in text || "viol" in text || "orchest" in text -> "🎻"
@@ -63,7 +64,7 @@ private fun timbreIconForItem(item: SavedSfItem): String {
 }
 
 private fun isFactoryTimbre(item: SavedSfItem): Boolean {
-    val text = "${item.category} ${item.name} ${item.path}".lowercase()
+    val text = "${item.category} ${item.name} ${item.path}".lowercase(Locale.ROOT)
     return "factory" in text ||
         "fabrica" in text ||
         "fábrica" in text ||
@@ -223,7 +224,7 @@ fun TmAppDialogs(
 
             val filteredItems = remember(effectiveSfList, searchQuery, selectedCategory, favorites) {
                 effectiveSfList.filter { item ->
-                    val text = "${item.category} ${item.name} ${item.path}".lowercase()
+                    val text = "${item.category} ${item.name} ${item.path}".lowercase(Locale.ROOT)
                     val isImported = "import" in text ||
                         item.path.startsWith("/storage") ||
                         item.path.startsWith("content://") ||
@@ -261,7 +262,7 @@ fun TmAppDialogs(
             }
 
             fun dismissPickSf(restorePreview: Boolean) {
-                if (restorePreview) {
+                if (restorePreview && safeIdx in layers.indices) {
                     previewLayerBackup?.let { orig ->
                         layers[safeIdx] = orig
                         onLayerChanged(orig)
@@ -607,8 +608,8 @@ fun TmAppDialogs(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Volume: ${(l.volume01 * 100).toInt()}%")
                         Slider(
-                            value = l.volume01,
-                            onValueChange = { onChangeLayerVol(safeIdx, it) },
+                            value = l.volume01.coerceIn(0f, 1f),
+                            onValueChange = { onChangeLayerVol(safeIdx, it.coerceIn(0f, 1f)) },
                             onValueChangeFinished = onSaveLayerVol
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -618,7 +619,10 @@ fun TmAppDialogs(
                             ) { Text(if (l.enabled) "Desativar" else "Ativar", fontSize = 11.sp) }
 
                             OutlinedButton(
-                                onClick = { onUpdateLayerOctave(safeIdx, ((l.octaveOffset + 1).coerceIn(-2, 2))) },
+                                onClick = {
+                                    val nextOct = if (l.octaveOffset >= 3) -3 else l.octaveOffset + 1
+                                    onUpdateLayerOctave(safeIdx, nextOct.coerceIn(-3, 3))
+                                },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Oit (${l.octaveOffset})", fontSize = 11.sp) }
                         }
@@ -628,10 +632,15 @@ fun TmAppDialogs(
                                     onUpdateLayerRange(safeIdx, 0, 127)
                                     val maxSlot = layers.size.coerceAtMost(11)
                                     if (maxSlot > 0) {
-                                        val target = (0 until maxSlot).firstOrNull { it != safeIdx && !layers[it].enabled && layers[it].sfPath.isBlank() }
-                                            ?: ((safeIdx + 1) % maxSlot)
-                                        layers[target] = l.copy(index = target, enabled = true).also(onLayerChanged)
-                                        if (target >= visibleFaders) onUpdateVisibleFaders((target + 1).coerceAtMost(maxSlot))
+                                        val target = (0 until maxSlot).firstOrNull {
+                                            it != safeIdx && !layers[it].enabled && layers[it].sfPath.isBlank()
+                                        } ?: ((safeIdx + 1) % maxSlot)
+                                        val dup = l.copy(index = target, enabled = true)
+                                        layers[target] = dup
+                                        onLayerChanged(dup)
+                                        if (target >= visibleFaders) {
+                                            onUpdateVisibleFaders((target + 1).coerceAtMost(maxSlot))
+                                        }
                                     }
                                     onSaveAll()
                                     onCloseDialog()
@@ -640,8 +649,12 @@ fun TmAppDialogs(
                             ) { Text("Duplicar", fontSize = 11.sp) }
                             OutlinedButton(
                                 onClick = {
-                                    layers[safeIdx] = LayerUiState(safeIdx, enabled = false, presetIndex = -1).also(onLayerChanged)
-                                    if (visibleFaders > 4 && safeIdx == visibleFaders - 1) onUpdateVisibleFaders(visibleFaders - 1)
+                                    val cleared = LayerUiState(safeIdx, enabled = false, presetIndex = -1)
+                                    layers[safeIdx] = cleared
+                                    onLayerChanged(cleared)
+                                    if (visibleFaders > 4 && safeIdx == visibleFaders - 1) {
+                                        onUpdateVisibleFaders(visibleFaders - 1)
+                                    }
                                     onSaveAll()
                                     onCloseDialog()
                                 },
