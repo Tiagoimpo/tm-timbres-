@@ -54,12 +54,6 @@ private val ModalInk = Color(0xFF050811)
 
 private const val DOUBLE_TAP_WINDOW_MS = 350L
 
-data class TimbrePresetOption(
-    val presetIndex: Int,
-    val presetName: String,
-    val sfLabel: String
-)
-
 @Composable
 fun TimbreSelectorModal(
     channelIndex: Int,
