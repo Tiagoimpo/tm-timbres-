@@ -17,6 +17,12 @@ struct LayerParams {
     int maxKey = 127;
     int octaveOffset = 0;
     float volume01 = 1.0f;
+    float pan = 0.0f;
+    float brightness01 = 0.55f;
+    float bass01 = 0.5f;
+    float mid01 = 0.5f;
+    float treble01 = 0.5f;
+    float reverb01 = 0.25f;
 };
 
 struct LayerConfig {
@@ -26,6 +32,16 @@ struct LayerConfig {
     int maxKey = 127;
     int octaveOffset = 0;
     float volume01 = 1.0f;
+    float pan = 0.0f;
+    float brightness01 = 0.55f;
+    float bass01 = 0.5f;
+    float mid01 = 0.5f;
+    float treble01 = 0.5f;
+    float reverb01 = 0.25f;
+    float lowStateL = 0.0f;
+    float lowStateR = 0.0f;
+    float highStateL = 0.0f;
+    float highStateR = 0.0f;
     tsf* sf = nullptr;
 };
 
@@ -89,6 +105,9 @@ public:
     void onErrorAfterClose(oboe::AudioStream* audioStream, oboe::Result error) override;
 
 private:
+    static constexpr int kReverbDelayL = 1489;
+    static constexpr int kReverbDelayR = 2017;
+
     std::shared_ptr<oboe::AudioStream> stream_;
     LockFreeAudioQueue<AudioCommand, 512> commandQueue_;
 
@@ -96,6 +115,10 @@ private:
     tsf* pendingDeleteSf_ = nullptr;
     std::vector<tsf*> pendingDeleteLayerSfs_;
     std::vector<float> mixScratchBuffer_;
+    std::vector<float> reverbBufL_;
+    std::vector<float> reverbBufR_;
+    int reverbIdxL_ = 0;
+    int reverbIdxR_ = 0;
     std::vector<std::string> cachedPresetNames_;
     std::vector<std::vector<std::string>> cachedLayerPresetNames_{kMaxLayers};
 
