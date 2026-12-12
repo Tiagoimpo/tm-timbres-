@@ -35,6 +35,7 @@ fun TmTopBar(
     onSelectTab: (Int) -> Unit = {},
     onSave: () -> Unit,
     onPanic: () -> Unit,
+    onOpenAudioMidi: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -69,6 +70,24 @@ fun TmTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            OutlinedButton(
+                onClick = onOpenAudioMidi,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Color(0xFF08222B),
+                    contentColor = Color(0xFF00E5FF)
+                ),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Text(
+                    text = "ÁUDIO & MIDI",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+            }
+
             Button(
                 onClick = onSave,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
