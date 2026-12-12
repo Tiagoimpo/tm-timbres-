@@ -9,11 +9,14 @@ namespace {
 constexpr int kMaxMidiNotes = 128;
 constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
 constexpr float kSmoothTransitionSeconds = 0.045f; // 45 ms: transição rápida e limpa sem arrastar o som
+constexpr float kPi = 3.14159265358979323846f;
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine() {
     sustainDown_ = false;
     mixScratchBuffer_.reserve(4096);
+    reverbBufL_.assign(static_cast<size_t>(kReverbDelayL), 0.0f);
+    reverbBufR_.assign(static_cast<size_t>(kReverbDelayR), 0.0f);
 
     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
         layers_[ch].enabled = false;
@@ -22,6 +25,16 @@ TmTimbresEngine::TmTimbresEngine() {
         layers_[ch].maxKey = 127;
         layers_[ch].octaveOffset = 0;
         layers_[ch].volume01 = 1.0f;
+        layers_[ch].pan = 0.0f;
+        layers_[ch].brightness01 = 0.55f;
+        layers_[ch].bass01 = 0.5f;
+        layers_[ch].mid01 = 0.5f;
+        layers_[ch].treble01 = 0.5f;
+        layers_[ch].reverb01 = 0.25f;
+        layers_[ch].lowStateL = 0.0f;
+        layers_[ch].lowStateR = 0.0f;
+        layers_[ch].highStateL = 0.0f;
+        layers_[ch].highStateR = 0.0f;
         layers_[ch].sf = nullptr;
         layerCrossfadeRemaining_[ch] = 0;
         layerCrossfadeTotal_[ch] = 0;
@@ -332,6 +345,12 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
     cfg.maxKey = std::clamp(params.maxKey, cfg.minKey, 127);
     cfg.octaveOffset = std::clamp(params.octaveOffset, -4, 4);
     cfg.volume01 = std::clamp(params.volume01, 0.0f, 1.0f);
+    cfg.pan = std::clamp(params.pan, -1.0f, 1.0f);
+    cfg.brightness01 = std::clamp(params.brightness01, 0.0f, 1.0f);
+    cfg.bass01 = std::clamp(params.bass01, 0.0f, 1.0f);
+    cfg.mid01 = std::clamp(params.mid01, 0.0f, 1.0f);
+    cfg.treble01 = std::clamp(params.treble01, 0.0f, 1.0f);
+    cfg.reverb01 = std::clamp(params.reverb01, 0.0f, 1.0f);
 
     if (cfg.sf) {
         const int presetCount = tsf_get_presetcount(cfg.sf);
@@ -543,33 +562,81 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         mixScratchBuffer_.resize(totalSamples, 0.0f);
     }
 
+    const float sr = static_cast<float>(sampleRate_ > 0 ? sampleRate_ : 48000);
+    const float lowAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * 220.0f / sr), 0.001f, 0.5f);
+    const float highAlpha = std::clamp(1.0f - std::exp(-2.0f * kPi * 3600.0f / sr), 0.01f, 0.95f);
+
     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
-        const LayerConfig& cfg = layers_[ch];
+        LayerConfig& cfg = layers_[ch];
         if (!cfg.enabled || !cfg.sf || cfg.volume01 <= 0.0001f) continue;
 
         std::fill(mixScratchBuffer_.begin(), mixScratchBuffer_.begin() + totalSamples, 0.0f);
         tsf_render_float(cfg.sf, mixScratchBuffer_.data(), numFrames, 0);
 
-        if (layerCrossfadeRemaining_[ch] > 0 && layerCrossfadeTotal_[ch] > 0) {
-            const int total = layerCrossfadeTotal_[ch];
-            int rem = layerCrossfadeRemaining_[ch];
-            for (int f = 0; f < numFrames; ++f) {
-                float env = 1.0f;
-                if (rem > 0) {
-                    const float progress = 1.0f - (static_cast<float>(rem) / static_cast<float>(total));
-                    env = std::clamp(progress, 0.0f, 1.0f);
-                    --rem;
-                }
-                const size_t idx = static_cast<size_t>(f) * 2;
-                out[idx] += mixScratchBuffer_[idx] * env;
-                out[idx + 1] += mixScratchBuffer_[idx + 1] * env;
+        const float panAngle = (cfg.pan + 1.0f) * 0.25f * kPi;
+        const float panGainL = std::cos(panAngle);
+        const float panGainR = std::sin(panAngle);
+
+        const float bassGain = 0.55f + cfg.bass01 * 1.15f;
+        const float midGain = 0.70f + cfg.mid01 * 0.80f;
+        const float brightCombined = std::clamp((cfg.treble01 * 0.65f) + (cfg.brightness01 * 0.55f), 0.0f, 1.3f);
+        const float highGain = 0.55f + brightCombined * 1.10f;
+        const float revSend = cfg.reverb01 * 0.36f;
+
+        int rem = layerCrossfadeRemaining_[ch];
+        const int total = layerCrossfadeTotal_[ch];
+
+        for (int f = 0; f < numFrames; ++f) {
+            float env = 1.0f;
+            if (rem > 0 && total > 0) {
+                const float progress = 1.0f - (static_cast<float>(rem) / static_cast<float>(total));
+                env = std::clamp(progress, 0.0f, 1.0f);
+                --rem;
             }
-            layerCrossfadeRemaining_[ch] = rem;
-        } else {
-            for (size_t i = 0; i < totalSamples; ++i) {
-                out[i] += mixScratchBuffer_[i];
+
+            const size_t idx = static_cast<size_t>(f) * 2;
+            const float inL = mixScratchBuffer_[idx] * env;
+            const float inR = mixScratchBuffer_[idx + 1] * env;
+
+            cfg.lowStateL += lowAlpha * (inL - cfg.lowStateL);
+            cfg.lowStateR += lowAlpha * (inR - cfg.lowStateR);
+
+            const float highTmpL = inL - cfg.lowStateL;
+            const float highTmpR = inR - cfg.lowStateR;
+            cfg.highStateL += highAlpha * (highTmpL - cfg.highStateL);
+            cfg.highStateR += highAlpha * (highTmpR - cfg.highStateR);
+
+            const float lowBandL = cfg.lowStateL;
+            const float lowBandR = cfg.lowStateR;
+            const float midBandL = cfg.highStateL;
+            const float midBandR = cfg.highStateR;
+            const float highBandL = highTmpL - cfg.highStateL;
+            const float highBandR = highTmpR - cfg.highStateR;
+
+            const float procL = (lowBandL * bassGain) + (midBandL * midGain) + (highBandL * highGain);
+            const float procR = (lowBandR * bassGain) + (midBandR * midGain) + (highBandR * highGain);
+
+            const float chL = procL * panGainL;
+            const float chR = procR * panGainR;
+
+            out[idx] += chL;
+            out[idx + 1] += chR;
+
+            if (revSend > 0.001f) {
+                const float delayedL = reverbBufL_[static_cast<size_t>(reverbIdxL_)];
+                const float delayedR = reverbBufR_[static_cast<size_t>(reverbIdxR_)];
+
+                reverbBufL_[static_cast<size_t>(reverbIdxL_)] = (chL * 0.55f) + (delayedR * 0.42f);
+                reverbBufR_[static_cast<size_t>(reverbIdxR_)] = (chR * 0.55f) + (delayedL * 0.42f);
+
+                reverbIdxL_ = (reverbIdxL_ + 1) % kReverbDelayL;
+                reverbIdxR_ = (reverbIdxR_ + 1) % kReverbDelayR;
+
+                out[idx] += delayedL * revSend;
+                out[idx + 1] += delayedR * revSend;
             }
         }
+        layerCrossfadeRemaining_[ch] = rem;
     }
 
     if (audioThreadSf_) {
