@@ -56,6 +56,36 @@ private fun noteNamePt(note: Int): String {
     return "${NOTE_NAMES_PT[safe % 12]}${(safe / 12) - 1}"
 }
 
+private fun build49KeyWhiteOffsets(): List<Int> {
+    val offsets = ArrayList<Int>(29)
+    for (oct in 0 until 4) {
+        val base = oct * 12
+        offsets.add(base + 0)  // C
+        offsets.add(base + 2)  // D
+        offsets.add(base + 4)  // E
+        offsets.add(base + 5)  // F
+        offsets.add(base + 7)  // G
+        offsets.add(base + 9)  // A
+        offsets.add(base + 11) // B
+    }
+    offsets.add(48) // C final (49.ª tecla: 0..48 semitons)
+    return offsets
+}
+
+private fun build49KeyBlackSpecs(): List<Pair<Int, Int>> {
+    val specs = ArrayList<Pair<Int, Int>>(20)
+    for (oct in 0 until 4) {
+        val whiteBase = oct * 7
+        val semiBase = oct * 12
+        specs.add((whiteBase + 0) to (semiBase + 1))  // C#
+        specs.add((whiteBase + 1) to (semiBase + 3))  // D#
+        specs.add((whiteBase + 3) to (semiBase + 6))  // F#
+        specs.add((whiteBase + 4) to (semiBase + 8))  // G#
+        specs.add((whiteBase + 5) to (semiBase + 10)) // A#
+    }
+    return specs
+}
+
 @Composable
 private fun PianoOctaveDeck(
     deckIndex: Int,
@@ -73,9 +103,10 @@ private fun PianoOctaveDeck(
     modifier: Modifier = Modifier
 ) {
     val deckAccent = listOf(StageCyan, StageGreen, StageMagenta)[deckIndex % 3]
-    val keySpacing = 4.dp
+    val keySpacing = 3.dp
     val whiteCount = whiteOffsets.size.coerceAtLeast(1)
     val totalWhiteWidth = (whiteKeyWidth * whiteCount) + (keySpacing * (whiteCount - 1).coerceAtLeast(0))
+    val endNote = (baseMidi + 48).coerceAtMost(127)
 
     Column(
         modifier = modifier
@@ -108,7 +139,7 @@ private fun PianoOctaveDeck(
                         .clip(RoundedCornerShape(6.dp))
                         .background(StageWell)
                         .border(1.dp, deckAccent, RoundedCornerShape(6.dp))
-                        .clickable { onChangeBaseMidi((baseMidi - 12).coerceAtLeast(12)) }
+                        .clickable { onChangeBaseMidi((baseMidi - 12).coerceAtLeast(0)) }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -121,7 +152,7 @@ private fun PianoOctaveDeck(
                 }
 
                 Text(
-                    text = "${noteNamePt(baseMidi)}–${noteNamePt(baseMidi + 11)}",
+                    text = "${noteNamePt(baseMidi)}–${noteNamePt(endNote)} (49)",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
@@ -133,7 +164,7 @@ private fun PianoOctaveDeck(
                         .clip(RoundedCornerShape(6.dp))
                         .background(StageWell)
                         .border(1.dp, deckAccent, RoundedCornerShape(6.dp))
-                        .clickable { onChangeBaseMidi((baseMidi + 12).coerceAtMost(96)) }
+                        .clickable { onChangeBaseMidi((baseMidi + 12).coerceAtMost(79)) }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -165,7 +196,7 @@ private fun PianoOctaveDeck(
                 .horizontalScroll(rememberScrollState())
                 .padding(3.dp)
         ) {
-            val blackWidth = whiteKeyWidth * 0.64f
+            val blackWidth = whiteKeyWidth * 0.62f
             val blackHeight = maxHeight * 0.56f
             val whiteShape = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
             val blackShape = RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
@@ -227,18 +258,20 @@ private fun PianoOctaveDeck(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(16.dp)
+                                        .width(14.dp)
                                         .height(4.dp)
                                         .clip(RoundedCornerShape(2.dp))
                                         .background(if (isPressed) StageInk else accent)
                                 )
-                                Text(
-                                    text = noteNamePt(note),
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = if (isPressed) StageInk else Color(0xFF0F172A)
-                                )
+                                if (offset % 12 == 0) {
+                                    Text(
+                                        text = noteNamePt(note),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (isPressed) StageInk else Color(0xFF0F172A)
+                                    )
+                                }
                             }
                         }
                     }
@@ -307,18 +340,11 @@ internal fun ColorfulPianoStage(
     modifier: Modifier = Modifier
 ) {
     var deckCount by remember { mutableIntStateOf(3) }
-    val deckBaseMidis = remember { mutableStateListOf(36, 48, 60) }
+    val deckBaseMidis = remember { mutableStateListOf(24, 36, 48) }
     var activeNoteLabel by remember { mutableStateOf("--") }
 
-    // Uma oitava fechada: do Dó (C, offset 0) até o Si (B, offset 11)
-    val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11)
-    val blackSpecs = listOf(
-        0 to 1,
-        1 to 3,
-        3 to 6,
-        4 to 8,
-        5 to 10
-    )
+    val whiteOffsets = remember { build49KeyWhiteOffsets() }
+    val blackSpecs = remember { build49KeyBlackSpecs() }
     val whiteKeyAccents = listOf(
         StageCyan,
         StageGreen,
@@ -341,12 +367,7 @@ internal fun ColorfulPianoStage(
     ) {
         val isPortrait = maxHeight > maxWidth
         val activeCount = if (isPortrait) deckCount.coerceIn(1, 3) else 1
-        val availableForKeys = (maxWidth - 36.dp).coerceAtLeast(240.dp)
-        val fingerKeyWidth = if (isPortrait) {
-            (availableForKeys / whiteOffsets.size).coerceIn(52.dp, 76.dp)
-        } else {
-            (availableForKeys / whiteOffsets.size).coerceAtLeast(56.dp)
-        }
+        val fingerKeyWidth = if (isPortrait) 48.dp else 46.dp
 
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -397,7 +418,7 @@ internal fun ColorfulPianoStage(
                             .clip(RoundedCornerShape(7.dp))
                             .background(StageWell)
                             .border(1.dp, StageCyan, RoundedCornerShape(7.dp))
-                            .clickable { deckBaseMidis[1] = (deckBaseMidis[1] - 12).coerceAtLeast(12) }
+                            .clickable { deckBaseMidis[1] = (deckBaseMidis[1] - 12).coerceAtLeast(0) }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
@@ -410,7 +431,7 @@ internal fun ColorfulPianoStage(
                     }
 
                     Text(
-                        text = "OITAVA ${noteNamePt(deckBaseMidis[1])}",
+                        text = "OITAVA ${noteNamePt(deckBaseMidis[1])}–${noteNamePt((deckBaseMidis[1] + 48).coerceAtMost(127))}",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -422,7 +443,7 @@ internal fun ColorfulPianoStage(
                             .clip(RoundedCornerShape(7.dp))
                             .background(StageWell)
                             .border(1.dp, StageCyan, RoundedCornerShape(7.dp))
-                            .clickable { deckBaseMidis[1] = (deckBaseMidis[1] + 12).coerceAtMost(96) }
+                            .clickable { deckBaseMidis[1] = (deckBaseMidis[1] + 12).coerceAtMost(79) }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
