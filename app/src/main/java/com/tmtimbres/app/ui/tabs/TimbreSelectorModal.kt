@@ -21,9 +21,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +57,10 @@ data class TimbrePresetOption(
     val presetIndex: Int,
     val presetName: String,
     val sfLabel: String
-)
+) {
+    val stableKey: String
+        get() = "${sfLabel.trim().lowercase()}#${presetIndex}#${presetName.trim().lowercase()}"
+}
 
 @Composable
 fun TimbreSelectorModal(
@@ -79,28 +82,45 @@ fun TimbreSelectorModal(
     onPreviewPresetNote: ((TimbrePresetOption) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val chNum = channelIndex + 1
+    val safeChannelIndex = channelIndex.coerceAtLeast(0)
+    val chNum = safeChannelIndex + 1
     var selectedSfFilter by remember { mutableStateOf<String?>(null) }
 
     val sfFiles = remember(options) {
-        options.map { it.sfLabel }.filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() }
+        options
+            .map { it.sfLabel.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+    }
+
+    LaunchedEffect(options, safeChannelIndex, sfFiles) {
+        val currentFilter = selectedSfFilter
+        if (currentFilter != null && sfFiles.none { it.equals(currentFilter, ignoreCase = true) }) {
+            selectedSfFilter = null
+        }
     }
 
     val presetCountBySf = remember(options) {
-        options.groupBy { it.sfLabel }.mapValues { it.value.size }
+        options
+            .filter { it.sfLabel.isNotBlank() }
+            .groupBy { it.sfLabel.trim().lowercase() }
+            .mapValues { it.value.size }
     }
 
     val visibleOptions = remember(options, selectedSfFilter, startInsideGroup, currentSfLabel) {
-        when {
-            selectedSfFilter != null -> {
-                options.filter { it.sfLabel.equals(selectedSfFilter, ignoreCase = true) }
-            }
-            startInsideGroup && currentSfLabel.isNotBlank() -> {
-                options.filter { it.sfLabel.equals(currentSfLabel, ignoreCase = true) }
-            }
-            else -> options
+        val activeFilter = selectedSfFilter
+            ?: if (startInsideGroup && currentSfLabel.isNotBlank()) currentSfLabel else null
+
+        if (activeFilter != null) {
+            options.filter { it.sfLabel.trim().equals(activeFilter.trim(), ignoreCase = true) }
+        } else {
+            options
         }
     }
+
+    val normalizedCurrentSf = currentSfLabel.trim()
+    val normalizedCurrentPresetName = currentPresetName.trim()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -126,7 +146,7 @@ fun TimbreSelectorModal(
                         .clip(RoundedCornerShape(6.dp))
                         .background(ModalWell)
                         .border(1.dp, ModalBorder, RoundedCornerShape(6.dp))
-                        .clickable { onDismiss() }
+                        .clickable(onClick = onDismiss)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -194,7 +214,7 @@ fun TimbreSelectorModal(
 
                 sfFiles.forEach { fileLabel ->
                     val isFilterActive = selectedSfFilter.equals(fileLabel, ignoreCase = true)
-                    val innerCount = presetCountBySf[fileLabel] ?: 1
+                    val innerCount = presetCountBySf[fileLabel.lowercase()] ?: 1
                     val labelText = if (innerCount > 1) "$fileLabel ($innerCount)" else fileLabel
 
                     Box(
@@ -223,96 +243,112 @@ fun TimbreSelectorModal(
                 }
             }
 
-            if (isImporting) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ModalWell),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Baixando e salvando no app...",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = ModalAmber
-                    )
+            when {
+                isImporting -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ModalWell),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Baixando e salvando no app...",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = ModalAmber
+                        )
+                    }
                 }
-            } else if (visibleOptions.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ModalWell),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Toque em +SF2 para baixar e salvar seus timbres no app.",
-                        fontSize = 10.sp,
-                        color = ModalMuted
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    val rowTriples = visibleOptions.chunked(3)
-                    items(rowTriples) { triple ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            triple.forEach { option ->
-                                val isSelected = option.sfLabel.equals(currentSfLabel, ignoreCase = true) &&
-                                    (
-                                        option.presetName.equals(currentPresetName, ignoreCase = true) ||
-                                            (currentPresetName.isBlank() && option.presetIndex == currentPresetIndex)
-                                        )
 
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(35.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isSelected) ModalCardSelected else ModalCardUnselected)
-                                        .border(
-                                            width = if (isSelected) 1.5.dp else 0.8.dp,
-                                            color = if (isSelected) ModalGreen else ModalBorder,
-                                            shape = RoundedCornerShape(6.dp)
+                visibleOptions.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ModalWell),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Toque em +SF2 para baixar e salvar seus timbres no app.",
+                            fontSize = 10.sp,
+                            color = ModalMuted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
+                }
+
+                else -> {
+                    val rowTriples = remember(visibleOptions) { visibleOptions.chunked(3) }
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        items(
+                            items = rowTriples,
+                            key = { triple -> triple.joinToString("|") { it.stableKey } }
+                        ) { triple ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                triple.forEach { option ->
+                                    val sameSf = option.sfLabel.trim().equals(normalizedCurrentSf, ignoreCase = true)
+                                    val matchesPreset = if (normalizedCurrentPresetName.isNotEmpty()) {
+                                        option.presetName.trim().equals(normalizedCurrentPresetName, ignoreCase = true) &&
+                                            option.presetIndex == currentPresetIndex
+                                    } else {
+                                        option.presetIndex == currentPresetIndex
+                                    }
+                                    val isSelected = sameSf && matchesPreset
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(35.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isSelected) ModalCardSelected else ModalCardUnselected)
+                                            .border(
+                                                width = if (isSelected) 1.5.dp else 0.8.dp,
+                                                color = if (isSelected) ModalGreen else ModalBorder,
+                                                shape = RoundedCornerShape(6.dp)
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    onSelectPreset(option)
+                                                    onPreviewPresetNote?.invoke(option)
+                                                },
+                                                onDoubleClick = {
+                                                    onDoubleSelectPreset(option)
+                                                },
+                                                onLongClick = {
+                                                    onDeletePreset(option)
+                                                }
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = option.presetName.ifBlank { "Timbre ${option.presetIndex + 1}" },
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isSelected) ModalGreen else ModalText,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        .combinedClickable(
-                                            onClick = {
-                                                onSelectPreset(option)
-                                                onPreviewPresetNote?.invoke(option)
-                                            },
-                                            onDoubleClick = {
-                                                onDoubleSelectPreset(option)
-                                            },
-                                            onLongClick = {
-                                                onDeletePreset(option)
-                                            }
-                                        )
-                                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = option.presetName,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isSelected) ModalGreen else ModalText,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    }
                                 }
-                            }
-                            repeat(3 - triple.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                                repeat(3 - triple.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -322,7 +358,7 @@ fun TimbreSelectorModal(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -331,8 +367,7 @@ fun TimbreSelectorModal(
                     fontSize = 7.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = ModalMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 1
                 )
             }
         }
