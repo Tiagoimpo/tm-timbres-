@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -103,6 +104,12 @@ data class TimbrePresetOption(
     val sfLabel: String
 )
 
+private data class MappableTarget(
+    val key: String,
+    val title: String,
+    val currentMapping: String
+)
+
 private fun formatPanLabel(pan: Float): String {
     val p = pan.coerceIn(-1f, 1f)
     if (abs(p) < 0.04f) return "C"
@@ -112,12 +119,29 @@ private fun formatPanLabel(pan: Float): String {
 
 private fun detectAutoCategory(presetName: String, sfLabel: String): String {
     val text = "${presetName.lowercase()} ${sfLabel.lowercase()}"
+    val hasElectricPiano = listOf(
+        "electric piano", "e.piano", "epiano", "dx7", "dx ", "dx-", "rhodes", "wurlitzer", "cp80", "stage piano"
+    ).any { text.contains(it) }
+    if (hasElectricPiano) return "PIANOS ELÉTRICOS"
+
+    val hasPiano = listOf(
+        "piano", "grand", "upright", "amber", "blugrand", "c7", "keyscape", "aevopianos"
+    ).any { text.contains(it) }
+    if (hasPiano) return "PIANOS"
+
+    val hasStrings = listOf(
+        "string", "strings", "violino", "violin", "cello", "viola", "choir", "orchestra"
+    ).any { text.contains(it) }
+    if (hasStrings) return "STRINGS"
+
+    val hasPad = listOf(
+        "pad", "cama", "shineonpad", "bellspad", "warm", "ambient", "atmosphere", "swirl"
+    ).any { text.contains(it) }
+    if (hasPad) return "PADS"
+
     return when {
-        listOf("pad", "cama", "shineonpad", "bellspad", "warm", "ambient", "atmosphere", "swirl").any { text.contains(it) } -> "PADS"
-        listOf("piano", "grand", "upright", "amber", "blugrand", "c7", "keyscape", "aevopianos", "rhodes", "epiano", "e.piano").any { text.contains(it) } -> "PIANOS"
         listOf("organ", "b3", "hammond", "nord", "worship", "keys", "clav", "synth", "lead", "arp", "brass").any { text.contains(it) } -> "ORGAN & KEYS"
         listOf("guitar", "violao", "violão", "ambguitar", "acoustic", "strat", "les paul", "clean", "overdrive").any { text.contains(it) } -> "GUITARRAS"
-        listOf("string", "strings", "violino", "cello", "choir", "orchestra").any { text.contains(it) } -> "STRINGS & CHOIR"
         listOf("bass", "baixo", "sub", "808", "slap", "fretless").any { text.contains(it) } -> "BAIXOS"
         listOf("drum", "bateria", "perc", "fx", "effect", "sfx").any { text.contains(it) } -> "FX & PERC"
         else -> "OUTROS"
@@ -129,6 +153,105 @@ private fun cleanSingleTimbreTitle(option: TimbrePresetOption): String {
         option.sfLabel.substringAfterLast("/").substringBeforeLast(".")
     }
     return raw.substringBeforeLast(".").trim().ifBlank { "Timbre" }
+}
+
+@Composable
+private fun QuickMapDialog(
+    target: MappableTarget,
+    onConfirmMap: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MontageCard
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.5.dp, MontageAmber, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "MAPEAR CONTROLE MIDI",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = MontageAmber
+                )
+
+                Text(
+                    text = target.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MontageText
+                )
+
+                Text(
+                    text = if (target.currentMapping.isNotBlank()) {
+                        "Atual: ${target.currentMapping}"
+                    } else {
+                        "Sem mapeamento definido ainda"
+                    },
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MontageCyan
+                )
+
+                Text(
+                    text = "Toque em MAPEAR e mova um fader, knob ou botão no seu controlador.",
+                    fontSize = 11.sp,
+                    color = MontageMuted
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(MontageWell)
+                            .border(1.dp, MontageBorder, RoundedCornerShape(7.dp))
+                            .clickable(onClick = onDismiss)
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "CANCELAR",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageMuted
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(MontageAmber)
+                            .clickable {
+                                onDismiss()
+                                onConfirmMap(target.key, target.title)
+                            }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "MAPEAR",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MontageInk
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -163,11 +286,12 @@ fun TimbreSelectorModal(
 
     val groupedByCategory = remember(options) {
         val order = listOf(
-            "PADS",
             "PIANOS",
+            "PIANOS ELÉTRICOS",
+            "STRINGS",
+            "PADS",
             "ORGAN & KEYS",
             "GUITARRAS",
-            "STRINGS & CHOIR",
             "BAIXOS",
             "FX & PERC",
             "OUTROS"
@@ -265,7 +389,7 @@ fun TimbreSelectorModal(
                                 .padding(horizontal = 7.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "< PASTAS",
+                                text = "< VOLTAR",
                                 fontSize = 8.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
@@ -314,7 +438,7 @@ fun TimbreSelectorModal(
                         text = if (!viewingCategoriesRoot && activeCategory.isNotBlank()) {
                             "P${channelIndex + 1} · $activeCategory (${itemsInActiveCategory.size})"
                         } else {
-                            "P${channelIndex + 1} · CATEGORIAS (${visibleCategories.size})"
+                            "P${channelIndex + 1} · TIMBRES (${visibleCategories.size})"
                         },
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -435,7 +559,7 @@ fun TimbreSelectorModal(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Separando automaticamente por categoria.",
+                                text = "Separando automaticamente por tipo de som.",
                                 fontSize = 10.sp,
                                 color = MontageMuted,
                                 textAlign = TextAlign.Center
@@ -512,7 +636,7 @@ fun TimbreSelectorModal(
                                                         .background(if (isActiveCat) MontageCardActive else MontageWell)
                                                         .border(
                                                             width = if (isActiveCat) 1.5.dp else 1.dp,
-                                                            color = if (isActiveCat) MontageCyan else MontageAmber.copy(alpha = 0.65f),
+                                                            color = if (isActiveCat) MontageCyan else MontageAmber.copy(alpha = 0.7f),
                                                             shape = RoundedCornerShape(6.dp)
                                                         )
                                                         .clickable {
@@ -524,7 +648,7 @@ fun TimbreSelectorModal(
                                                     contentAlignment = Alignment.CenterStart
                                                 ) {
                                                     Text(
-                                                        text = "📁 $catName (${catItems.size})",
+                                                        text = "$catName (${catItems.size})",
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.ExtraBold,
                                                         fontFamily = FontFamily.Monospace,
@@ -998,6 +1122,7 @@ private fun ColorLedEncoderKnob(
     accentColor: Color,
     onChange01: (Float) -> Unit,
     onResetCenter: () -> Unit,
+    onRequestMap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clamped = value01.coerceIn(0f, 1f)
@@ -1011,7 +1136,10 @@ private fun ColorLedEncoderKnob(
             modifier = Modifier
                 .size(28.dp)
                 .pointerInput(clamped) {
-                    detectTapGestures(onDoubleTap = { onResetCenter() })
+                    detectTapGestures(
+                        onDoubleTap = { onResetCenter() },
+                        onLongPress = { onRequestMap() }
+                    )
                 }
                 .pointerInput(clamped) {
                     detectHorizontalDragGestures { change, dragAmount ->
@@ -1096,7 +1224,8 @@ private fun ColorLedEncoderKnob(
             fontFamily = FontFamily.Monospace,
             color = MontageMuted,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable(onClick = onRequestMap)
         )
     }
 }
@@ -1241,6 +1370,7 @@ private fun SlimMontageFader(
     onDraggingChange: (Boolean) -> Unit,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
+    onRequestMap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clamped = value01.coerceIn(0f, 1f)
@@ -1274,7 +1404,8 @@ private fun SlimMontageFader(
                             onActivateChannel()
                             updateFromY(offset.y)
                             onValueChangeFinished()
-                        }
+                        },
+                        onLongPress = { onRequestMap() }
                     )
                 }
                 .pointerInput(Unit) {
@@ -1385,6 +1516,7 @@ private fun SlimMontageFader(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .clickable(onClick = onRequestMap)
         )
     }
 }
@@ -1411,7 +1543,7 @@ private fun MontageChannelStrip(
     onImportSlotSf: (Int) -> Unit,
     onChangeVolume: (Float) -> Unit,
     onSaveVolume: () -> Unit,
-    onLearnMidi: (String, String) -> Unit,
+    onRequestMapTarget: (MappableTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var localVolume by remember(layer.index) { mutableFloatStateOf(layer.volume01) }
@@ -1437,8 +1569,14 @@ private fun MontageChannelStrip(
     val chNum = layer.index + 1
     val volPct = (localVolume.coerceIn(0f, 1f) * 100f).roundToInt()
     val dbText = formatDb(localVolume)
+
     val volKey = "slot_${chNum}_vol"
-    val ccTag = midiMap[volKey]?.takeIf { it.isNotBlank() } ?: "CC:${10 + chNum}"
+    val panKey = "slot_${chNum}_pan"
+    val toneKey = "slot_${chNum}_tone"
+    val soloKey = "slot_${chNum}_solo"
+    val muteKey = "slot_${chNum}_mute"
+    val presetKey = "slot_${chNum}_preset"
+
     val panLabel = formatPanLabel(panValue)
 
     Column(
@@ -1469,7 +1607,6 @@ private fun MontageChannelStrip(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // 1. CABEÇALHO DO CANAL + BOTÕES DE CONFIGURAÇÃO
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1522,7 +1659,6 @@ private fun MontageChannelStrip(
             }
         }
 
-        // 2. KNOBS COLORIDOS NO ESTILO DO CONTROLADOR (PAN + COR/FX)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1540,7 +1676,16 @@ private fun MontageChannelStrip(
                 onChange01 = { norm ->
                     onChangePan((norm * 2f) - 1f)
                 },
-                onResetCenter = { onChangePan(0f) }
+                onResetCenter = { onChangePan(0f) },
+                onRequestMap = {
+                    onRequestMapTarget(
+                        MappableTarget(
+                            key = panKey,
+                            title = "Pan P$chNum",
+                            currentMapping = midiMap[panKey].orEmpty()
+                        )
+                    )
+                }
             )
 
             ColorLedEncoderKnob(
@@ -1548,11 +1693,19 @@ private fun MontageChannelStrip(
                 value01 = toneFxValue,
                 accentColor = channelAccent,
                 onChange01 = { toneFxValue = it },
-                onResetCenter = { toneFxValue = 0.5f }
+                onResetCenter = { toneFxValue = 0.5f },
+                onRequestMap = {
+                    onRequestMapTarget(
+                        MappableTarget(
+                            key = toneKey,
+                            title = "Brilho P$chNum",
+                            currentMapping = midiMap[toneKey].orEmpty()
+                        )
+                    )
+                }
             )
         }
 
-        // 3. VISOR DO TIMBRE RODANDO (TOQUE PARA TROCAR)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1563,10 +1716,21 @@ private fun MontageChannelStrip(
                     color = if (isSoundingNow && isAudiblyActive) MontageGreen else channelAccent.copy(alpha = 0.7f),
                     shape = RoundedCornerShape(6.dp)
                 )
-                .clickable {
-                    if (!isEnabled) onToggleEnabled(true)
-                    onOpenTimbre(layer.index)
-                }
+                .combinedClickable(
+                    onClick = {
+                        if (!isEnabled) onToggleEnabled(true)
+                        onOpenTimbre(layer.index)
+                    },
+                    onLongClick = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = presetKey,
+                                title = "Timbre P$chNum",
+                                currentMapping = midiMap[presetKey].orEmpty()
+                            )
+                        )
+                    }
+                )
                 .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
             Row(
@@ -1594,7 +1758,6 @@ private fun MontageChannelStrip(
 
         val innerAreaHeight = (faderHeight - 36.dp).coerceIn(48.dp, 165.dp)
 
-        // 4. FADER + ONDAS DO TIMBRE (OU MENU DE CONFIGURAÇÃO DO CANAL)
         if (activeTopPanel == "CFG") {
             Column(
                 modifier = Modifier
@@ -1653,15 +1816,21 @@ private fun MontageChannelStrip(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(5.dp))
                         .background(MontageWell)
-                        .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
+                        .border(0.8.dp, MontageAmber, RoundedCornerShape(5.dp))
                         .clickable {
                             activeTopPanel = "NONE"
-                            onLearnMidi(volKey, "Volume P$chNum")
+                            onRequestMapTarget(
+                                MappableTarget(
+                                    key = volKey,
+                                    title = "Volume Fader P$chNum",
+                                    currentMapping = midiMap[volKey].orEmpty()
+                                )
+                            )
                         }
                         .padding(horizontal = 5.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "3. MIDI ($ccTag)",
+                        text = "3. MAPEAR (${midiMap[volKey]?.takeIf { it.isNotBlank() } ?: "MIDI"})",
                         fontSize = 7.5.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
@@ -1735,11 +1904,19 @@ private fun MontageChannelStrip(
                     localVolume = clampedVol
                     onChangeVolume(clampedVol)
                 },
-                onValueChangeFinished = onSaveVolume
+                onValueChangeFinished = onSaveVolume,
+                onRequestMap = {
+                    onRequestMapTarget(
+                        MappableTarget(
+                            key = volKey,
+                            title = "Volume Fader P$chNum",
+                            currentMapping = midiMap[volKey].orEmpty()
+                        )
+                    )
+                }
             )
         }
 
-        // 5. BOTÕES INFERIORES COM BARRA DE LED (MUTE & SOLO)
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1750,7 +1927,18 @@ private fun MontageChannelStrip(
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (isSolo) MontageAmber.copy(alpha = 0.22f) else MontageWell)
                     .border(0.8.dp, if (isSolo) MontageAmber else MontageBorder, RoundedCornerShape(4.dp))
-                    .clickable(onClick = onToggleSolo)
+                    .combinedClickable(
+                        onClick = onToggleSolo,
+                        onLongClick = {
+                            onRequestMapTarget(
+                                MappableTarget(
+                                    key = soloKey,
+                                    title = "Botão SOLO P$chNum",
+                                    currentMapping = midiMap[soloKey].orEmpty()
+                                )
+                            )
+                        }
+                    )
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 Column(
@@ -1782,7 +1970,18 @@ private fun MontageChannelStrip(
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (!isEnabled) MontageRed.copy(alpha = 0.24f) else MontageWell)
                     .border(0.8.dp, if (!isEnabled) MontageRed else MontageBorder, RoundedCornerShape(4.dp))
-                    .clickable { onToggleEnabled(!isEnabled) }
+                    .combinedClickable(
+                        onClick = { onToggleEnabled(!isEnabled) },
+                        onLongClick = {
+                            onRequestMapTarget(
+                                MappableTarget(
+                                    key = muteKey,
+                                    title = "Botão MUTE P$chNum",
+                                    currentMapping = midiMap[muteKey].orEmpty()
+                                )
+                            )
+                        }
+                    )
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 Column(
@@ -1816,7 +2015,16 @@ private fun MontageChannelStrip(
             fontFamily = FontFamily.Monospace,
             color = if (isSoundingNow && isAudiblyActive) MontageGreen else channelAccent,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable {
+                onRequestMapTarget(
+                    MappableTarget(
+                        key = volKey,
+                        title = "Volume Fader P$chNum",
+                        currentMapping = midiMap[volKey].orEmpty()
+                    )
+                )
+            }
         )
     }
 }
@@ -1991,6 +2199,7 @@ fun FadersTab(
 
     var audioModalChannelIdx by remember { mutableStateOf<Int?>(null) }
     var soloChannelIdx by remember { mutableStateOf<Int?>(null) }
+    var pendingMapTarget by remember { mutableStateOf<MappableTarget?>(null) }
     val channelPanMap = remember { mutableStateMapOf<Int, Float>() }
     val preSoloEnabledMap = remember { mutableStateMapOf<Int, Boolean>() }
 
@@ -2092,7 +2301,7 @@ fun FadersTab(
                                 onLayerChanged(layer.copy(volume01 = newVol))
                             },
                             onSaveVolume = onSaveAll,
-                            onLearnMidi = onStartMidiLearn
+                            onRequestMapTarget = { pendingMapTarget = it }
                         )
                     }
                 }
@@ -2166,7 +2375,7 @@ fun FadersTab(
                                 onLayerChanged(layer.copy(volume01 = newVol))
                             },
                             onSaveVolume = onSaveAll,
-                            onLearnMidi = onStartMidiLearn
+                            onRequestMapTarget = { pendingMapTarget = it }
                         )
                     }
                 }
@@ -2181,6 +2390,15 @@ fun FadersTab(
                         .weight(0.30f)
                 )
             }
+        }
+
+        val targetToMap = pendingMapTarget
+        if (targetToMap != null) {
+            QuickMapDialog(
+                target = targetToMap,
+                onConfirmMap = onStartMidiLearn,
+                onDismiss = { pendingMapTarget = null }
+            )
         }
 
         val activeAudioCh = audioModalChannelIdx
