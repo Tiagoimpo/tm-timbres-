@@ -17,11 +17,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -36,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +49,6 @@ private val ModalBorder = Color(0xFF1A253A)
 private val ModalCyan = Color(0xFF00E5FF)
 private val ModalAmber = Color(0xFFFFB300)
 private val ModalGreen = Color(0xFF00E676)
-private val ModalRedSoft = Color(0xFFFF6B6B)
 private val ModalText = Color(0xFFF1F5F9)
 private val ModalMuted = Color(0xFF8A99B3)
 private val ModalInk = Color(0xFF04070D)
@@ -116,7 +114,6 @@ fun TimbreSelectorModal(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Barra superior limpa: apenas FECHAR e +SF2 (sem importar pasta)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -166,7 +163,6 @@ fun TimbreSelectorModal(
                 }
             }
 
-            // Filtro rápido por arquivo SF2
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -265,31 +261,29 @@ fun TimbreSelectorModal(
                     contentPadding = PaddingValues(vertical = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    val rowPairs = visibleOptions.chunked(2)
-                    items(rowPairs) { pair ->
+                    val rowTriples = visibleOptions.chunked(3)
+                    items(rowTriples) { triple ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            pair.forEach { option ->
+                            triple.forEach { option ->
                                 val isSelected = option.sfLabel.equals(currentSfLabel, ignoreCase = true) &&
                                     (
                                         option.presetName.equals(currentPresetName, ignoreCase = true) ||
                                             (currentPresetName.isBlank() && option.presetIndex == currentPresetIndex)
                                         )
-                                val totalInFile = presetCountBySf[option.sfLabel] ?: 1
-                                val hasMultipleInstruments = totalInFile > 1
 
-                                Row(
+                                Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(38.dp)
-                                        .clip(RoundedCornerShape(7.dp))
+                                        .height(35.dp)
+                                        .clip(RoundedCornerShape(6.dp))
                                         .background(if (isSelected) ModalCardSelected else ModalCardUnselected)
                                         .border(
                                             width = if (isSelected) 1.5.dp else 0.8.dp,
                                             color = if (isSelected) ModalGreen else ModalBorder,
-                                            shape = RoundedCornerShape(7.dp)
+                                            shape = RoundedCornerShape(6.dp)
                                         )
                                         .combinedClickable(
                                             onClick = {
@@ -303,43 +297,21 @@ fun TimbreSelectorModal(
                                                 onDeletePreset(option)
                                             }
                                         )
-                                        .padding(horizontal = 7.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isSelected) ModalGreen else ModalMuted.copy(alpha = 0.45f))
+                                    Text(
+                                        text = option.presetName,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isSelected) ModalGreen else ModalText,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Text(
-                                            text = option.presetName,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (isSelected) ModalGreen else ModalText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (hasMultipleInstruments) {
-                                            Text(
-                                                text = "$totalInFile instrumentos no arquivo",
-                                                fontSize = 7.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = if (isSelected) ModalGreen.copy(alpha = 0.85f) else ModalAmber,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
                                 }
                             }
-                            if (pair.size == 1) {
+                            repeat(3 - triple.size) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
@@ -355,7 +327,7 @@ fun TimbreSelectorModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "1 clique: toca · 2 cliques: vai p/ Fader/Piano · Segurar: apagar",
+                    text = "1 clique: roda na hora · 2 cliques: abre/volta · Segurar: apagar",
                     fontSize = 7.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = ModalMuted,
