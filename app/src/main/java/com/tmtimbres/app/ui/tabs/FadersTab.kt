@@ -38,17 +38,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,6 +113,17 @@ private data class MappableTarget(
     val key: String,
     val title: String,
     val currentMapping: String
+)
+
+private data class ScenePresetData(
+    val name: String,
+    val layers: List<LayerUiState>,
+    val panByChannel: Map<Int, Float>,
+    val brightByChannel: Map<Int, Float>,
+    val bassByChannel: Map<Int, Float>,
+    val midByChannel: Map<Int, Float>,
+    val trebleByChannel: Map<Int, Float>,
+    val reverbByChannel: Map<Int, Float>
 )
 
 private fun formatPanLabel(pan: Float): String {
@@ -1382,7 +1396,7 @@ private fun SlimMontageFader(
     modifier: Modifier = Modifier
 ) {
     val clamped = value01.coerceIn(0f, 1f)
-    val safeHeight = faderHeight.coerceIn(52.dp, 200.dp)
+    val safeHeight = faderHeight.coerceIn(56.dp, 240.dp)
     val faderAccent = if (active) accentColor else MontageMuted
 
     Row(
@@ -1404,13 +1418,16 @@ private fun SlimMontageFader(
                 onValueChangeFinished()
             },
             accentColor = faderAccent,
-            trackWidth = 10.dp,
-            knobWidth = 34.dp,
-            knobHeight = 18.dp,
+            trackWidth = 12.dp,
+            knobWidth = 40.dp,
+            knobHeight = 20.dp,
             modifier = Modifier
-                .width(44.dp)
+                .width(50.dp)
                 .fillMaxHeight()
-                .clickable(onClick = onRequestMap)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onRequestMap
+                )
         )
 
         Column(
@@ -1439,7 +1456,10 @@ private fun SlimMontageFader(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clickable(onClick = onRequestMap)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onRequestMap
+                )
         )
     }
 }
@@ -1456,10 +1476,20 @@ private fun MontageChannelStrip(
     isSoundingNow: Boolean,
     activeNoteCount: Int,
     panValue: Float,
+    brightValue: Float,
+    bassValue: Float,
+    midValue: Float,
+    trebleValue: Float,
+    reverbValue: Float,
     onAddNextFader: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onToggleSolo: () -> Unit,
     onChangePan: (Float) -> Unit,
+    onChangeBright: (Float) -> Unit,
+    onChangeBass: (Float) -> Unit,
+    onChangeMid: (Float) -> Unit,
+    onChangeTreble: (Float) -> Unit,
+    onChangeReverb: (Float) -> Unit,
     onOpenAudioPlateForChannel: (Int) -> Unit,
     onOpenConfig: (Int) -> Unit,
     onOpenTimbre: (Int) -> Unit,
@@ -1470,7 +1500,6 @@ private fun MontageChannelStrip(
     modifier: Modifier = Modifier
 ) {
     var localVolume by remember(layer.index) { mutableFloatStateOf(layer.volume01) }
-    var toneFxValue by remember(layer.index) { mutableFloatStateOf(0.55f) }
     var isDragging by remember(layer.index) { mutableStateOf(false) }
     var activeTopPanel by remember(layer.index) { mutableStateOf("NONE") }
 
@@ -1496,6 +1525,10 @@ private fun MontageChannelStrip(
     val volKey = "slot_${chNum}_vol"
     val panKey = "slot_${chNum}_pan"
     val toneKey = "slot_${chNum}_tone"
+    val bassKey = "slot_${chNum}_bass"
+    val midKey = "slot_${chNum}_mid"
+    val trebleKey = "slot_${chNum}_treble"
+    val reverbKey = "slot_${chNum}_reverb"
     val soloKey = "slot_${chNum}_solo"
     val muteKey = "slot_${chNum}_mute"
     val presetKey = "slot_${chNum}_preset"
@@ -1526,9 +1559,9 @@ private fun MontageChannelStrip(
                 },
                 shape = RoundedCornerShape(10.dp)
             )
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 5.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1537,24 +1570,24 @@ private fun MontageChannelStrip(
         ) {
             Text(
                 text = "P$chNum",
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
                 color = channelAccent
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(MontageWell)
                         .border(0.7.dp, MontageCyan.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
                         .clickable { onOpenAudioPlateForChannel(layer.index) }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "ÁUDIO",
-                        fontSize = 6.5.sp,
+                        fontSize = 7.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageCyan
@@ -1569,11 +1602,11 @@ private fun MontageChannelStrip(
                         .clickable {
                             activeTopPanel = if (activeTopPanel == "CFG") "NONE" else "CFG"
                         }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "CFG",
-                        fontSize = 6.5.sp,
+                        fontSize = 7.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = if (activeTopPanel == "CFG") MontageInk else MontageAmber
@@ -1582,51 +1615,128 @@ private fun MontageChannelStrip(
             }
         }
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
                 .background(MontageWell)
                 .border(0.7.dp, MontageBorder, RoundedCornerShape(6.dp))
-                .padding(horizontal = 2.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 3.dp, vertical = 3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            ColorLedEncoderKnob(
-                label = "PAN:$panLabel",
-                value01 = ((panValue + 1f) * 0.5f).coerceIn(0f, 1f),
-                accentColor = MontageMagenta,
-                onChange01 = { norm ->
-                    onChangePan((norm * 2f) - 1f)
-                },
-                onResetCenter = { onChangePan(0f) },
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = panKey,
-                            title = "Pan P$chNum",
-                            currentMapping = midiMap[panKey].orEmpty()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ColorLedEncoderKnob(
+                    label = "PAN:$panLabel",
+                    value01 = ((panValue + 1f) * 0.5f).coerceIn(0f, 1f),
+                    accentColor = MontageMagenta,
+                    onChange01 = { norm -> onChangePan((norm * 2f) - 1f) },
+                    onResetCenter = { onChangePan(0f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = panKey,
+                                title = "Pan P$chNum",
+                                currentMapping = midiMap[panKey].orEmpty()
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
 
-            ColorLedEncoderKnob(
-                label = "BRILHO",
-                value01 = toneFxValue,
-                accentColor = channelAccent,
-                onChange01 = { toneFxValue = it },
-                onResetCenter = { toneFxValue = 0.5f },
-                onRequestMap = {
-                    onRequestMapTarget(
-                        MappableTarget(
-                            key = toneKey,
-                            title = "Brilho P$chNum",
-                            currentMapping = midiMap[toneKey].orEmpty()
+                ColorLedEncoderKnob(
+                    label = "BRILHO",
+                    value01 = brightValue,
+                    accentColor = channelAccent,
+                    onChange01 = onChangeBright,
+                    onResetCenter = { onChangeBright(0.55f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = toneKey,
+                                title = "Brilho P$chNum",
+                                currentMapping = midiMap[toneKey].orEmpty()
+                            )
                         )
-                    )
-                }
-            )
+                    }
+                )
+
+                ColorLedEncoderKnob(
+                    label = "GRAVE",
+                    value01 = bassValue,
+                    accentColor = MontageGreen,
+                    onChange01 = onChangeBass,
+                    onResetCenter = { onChangeBass(0.5f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = bassKey,
+                                title = "Grave P$chNum",
+                                currentMapping = midiMap[bassKey].orEmpty()
+                            )
+                        )
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ColorLedEncoderKnob(
+                    label = "MÉDIO",
+                    value01 = midValue,
+                    accentColor = MontageAmber,
+                    onChange01 = onChangeMid,
+                    onResetCenter = { onChangeMid(0.5f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = midKey,
+                                title = "Médio P$chNum",
+                                currentMapping = midiMap[midKey].orEmpty()
+                            )
+                        )
+                    }
+                )
+
+                ColorLedEncoderKnob(
+                    label = "AGUDO",
+                    value01 = trebleValue,
+                    accentColor = MontageBlueGlow,
+                    onChange01 = onChangeTreble,
+                    onResetCenter = { onChangeTreble(0.5f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = trebleKey,
+                                title = "Agudo P$chNum",
+                                currentMapping = midiMap[trebleKey].orEmpty()
+                            )
+                        )
+                    }
+                )
+
+                ColorLedEncoderKnob(
+                    label = "REVERB",
+                    value01 = reverbValue,
+                    accentColor = MontageGreen,
+                    onChange01 = onChangeReverb,
+                    onResetCenter = { onChangeReverb(0.25f) },
+                    onRequestMap = {
+                        onRequestMapTarget(
+                            MappableTarget(
+                                key = reverbKey,
+                                title = "Reverb P$chNum",
+                                currentMapping = midiMap[reverbKey].orEmpty()
+                            )
+                        )
+                    }
+                )
+            }
         }
 
         Box(
@@ -1654,22 +1764,22 @@ private fun MontageChannelStrip(
                         )
                     }
                 )
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(horizontal = 5.dp, vertical = 5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(if (isSoundingNow && isAudiblyActive) MontageGreen else channelAccent)
                 )
                 Text(
                     text = presetDisplayName,
-                    fontSize = 8.5.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = if (isAudiblyActive) MontageText else MontageMuted,
                     maxLines = 1,
@@ -1679,7 +1789,7 @@ private fun MontageChannelStrip(
             }
         }
 
-        val innerAreaHeight = (faderHeight - 36.dp).coerceIn(48.dp, 165.dp)
+        val innerAreaHeight = (faderHeight - 28.dp).coerceIn(56.dp, 210.dp)
 
         if (activeTopPanel == "CFG") {
             Column(
@@ -1700,11 +1810,11 @@ private fun MontageChannelStrip(
                             if (!isEnabled) onToggleEnabled(true)
                             onOpenTimbre(layer.index)
                         }
-                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = "1. TIMBRES",
-                        fontSize = 7.5.sp,
+                        fontSize = 8.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageCyan,
@@ -1722,11 +1832,11 @@ private fun MontageChannelStrip(
                             activeTopPanel = "NONE"
                             onOpenConfig(layer.index)
                         }
-                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = "2. OITAVA/FAIXA",
-                        fontSize = 7.5.sp,
+                        fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageText,
@@ -1750,11 +1860,11 @@ private fun MontageChannelStrip(
                                 )
                             )
                         }
-                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = "3. MAPEAR (${midiMap[volKey]?.takeIf { it.isNotBlank() } ?: "MIDI"})",
-                        fontSize = 7.5.sp,
+                        fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageAmber,
@@ -1772,11 +1882,11 @@ private fun MontageChannelStrip(
                             activeTopPanel = "NONE"
                             onImportSlotSf(layer.index)
                         }
-                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = "4. IMPORTAR SF2",
-                        fontSize = 7.5.sp,
+                        fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageText,
@@ -1795,11 +1905,11 @@ private fun MontageChannelStrip(
                                 activeTopPanel = "NONE"
                                 onAddNextFader()
                             }
-                            .padding(horizontal = 5.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 5.dp)
                     ) {
                         Text(
                             text = "5. + FADER",
-                            fontSize = 7.5.sp,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             color = MontageGreen,
@@ -1862,7 +1972,7 @@ private fun MontageChannelStrip(
                             )
                         }
                     )
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .padding(horizontal = 4.dp, vertical = 3.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -1871,7 +1981,7 @@ private fun MontageChannelStrip(
                 ) {
                     Text(
                         text = if (isSolo) "SOLO ON" else "SOLO",
-                        fontSize = 6.5.sp,
+                        fontSize = 7.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = if (isSolo) MontageAmber else MontageText,
@@ -1905,7 +2015,7 @@ private fun MontageChannelStrip(
                             )
                         }
                     )
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .padding(horizontal = 4.dp, vertical = 3.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -1914,7 +2024,7 @@ private fun MontageChannelStrip(
                 ) {
                     Text(
                         text = if (!isEnabled) "MUTE ON" else "MUTE",
-                        fontSize = 6.5.sp,
+                        fontSize = 7.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = if (!isEnabled) MontageRed else MontageText,
@@ -1933,21 +2043,24 @@ private fun MontageChannelStrip(
 
         Text(
             text = "$volPct% · $dbText",
-            fontSize = 6.5.sp,
+            fontSize = 7.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             color = if (isSoundingNow && isAudiblyActive) MontageGreen else channelAccent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clickable {
-                onRequestMapTarget(
-                    MappableTarget(
-                        key = volKey,
-                        title = "Volume Fader P$chNum",
-                        currentMapping = midiMap[volKey].orEmpty()
+            modifier = Modifier.combinedClickable(
+                onClick = {},
+                onLongClick = {
+                    onRequestMapTarget(
+                        MappableTarget(
+                            key = volKey,
+                            title = "Volume Fader P$chNum",
+                            currentMapping = midiMap[volKey].orEmpty()
+                        )
                     )
-                )
-            }
+                }
+            )
         )
     }
 }
@@ -1963,7 +2076,7 @@ private fun FuturisticVerticalPianoStrip(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24)
+    val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16)
     val blackSpecs = listOf(
         0 to 1,
         1 to 3,
@@ -1971,10 +2084,7 @@ private fun FuturisticVerticalPianoStrip(
         4 to 8,
         5 to 10,
         7 to 13,
-        8 to 15,
-        10 to 18,
-        11 to 20,
-        12 to 22
+        8 to 15
     )
     var lastNoteText by remember { mutableStateOf("--") }
     val currentOctave = (baseMidi / 12) - 1
@@ -2092,12 +2202,12 @@ private fun FuturisticVerticalPianoStrip(
                 .padding(horizontal = 2.dp, vertical = 2.dp)
         ) {
             val whiteWidth = maxWidth / whiteOffsets.size
-            val blackWidth = whiteWidth * 0.58f
-            val blackHeight = maxHeight * 0.58f
+            val blackWidth = whiteWidth * 0.62f
+            val blackHeight = maxHeight * 0.60f
 
             Row(
                 modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 whiteOffsets.forEach { offset ->
                     val note = (baseMidi + offset).coerceIn(0, 127)
@@ -2123,7 +2233,7 @@ private fun FuturisticVerticalPianoStrip(
                                 detectTapGestures(
                                     onPress = {
                                         lastNoteText = midiNoteLabel(note)
-                                        onPressNote(note, 0.90f)
+                                        onPressNote(note, 0.92f)
                                         try {
                                             tryAwaitRelease()
                                         } finally {
@@ -2138,7 +2248,7 @@ private fun FuturisticVerticalPianoStrip(
                         if (offset % 12 == 0) {
                             Text(
                                 text = "C${(note / 12) - 1}",
-                                fontSize = 7.5.sp,
+                                fontSize = 8.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (isPressed) MontageInk else Color(0xFF0F172A)
@@ -2174,7 +2284,7 @@ private fun FuturisticVerticalPianoStrip(
                             detectTapGestures(
                                 onPress = {
                                     lastNoteText = midiNoteLabel(note)
-                                    onPressNote(note, 0.92f)
+                                    onPressNote(note, 0.94f)
                                     try {
                                         tryAwaitRelease()
                                     } finally {
@@ -2231,8 +2341,71 @@ fun FadersTab(
     var audioModalChannelIdx by remember { mutableStateOf<Int?>(null) }
     var soloChannelIdx by remember { mutableStateOf<Int?>(null) }
     var pendingMapTarget by remember { mutableStateOf<MappableTarget?>(null) }
+
     val channelPanMap = remember { mutableStateMapOf<Int, Float>() }
+    val channelBrightMap = remember { mutableStateMapOf<Int, Float>() }
+    val channelBassMap = remember { mutableStateMapOf<Int, Float>() }
+    val channelMidMap = remember { mutableStateMapOf<Int, Float>() }
+    val channelTrebleMap = remember { mutableStateMapOf<Int, Float>() }
+    val channelReverbMap = remember { mutableStateMapOf<Int, Float>() }
     val preSoloEnabledMap = remember { mutableStateMapOf<Int, Boolean>() }
+
+    val scenes = remember {
+        mutableStateListOf<ScenePresetData>().apply {
+            val baseNames = if (sceneNames.isNotEmpty()) sceneNames else listOf("CENA 1", "CENA 2", "CENA 3")
+            baseNames.forEach { sName ->
+                add(
+                    ScenePresetData(
+                        name = sName,
+                        layers = layers.map { it.copy() },
+                        panByChannel = channelPanMap.toMap(),
+                        brightByChannel = channelBrightMap.toMap(),
+                        bassByChannel = channelBassMap.toMap(),
+                        midByChannel = channelMidMap.toMap(),
+                        trebleByChannel = channelTrebleMap.toMap(),
+                        reverbByChannel = channelReverbMap.toMap()
+                    )
+                )
+            }
+        }
+    }
+    var selectedSceneIdx by remember { mutableIntStateOf(0) }
+    var showRenameSceneDialog by remember { mutableStateOf(false) }
+    var sceneNameDraft by remember { mutableStateOf("") }
+
+    fun captureSceneAt(idx: Int) {
+        if (idx in scenes.indices) {
+            scenes[idx] = scenes[idx].copy(
+                layers = layers.map { it.copy() },
+                panByChannel = channelPanMap.toMap(),
+                brightByChannel = channelBrightMap.toMap(),
+                bassByChannel = channelBassMap.toMap(),
+                midByChannel = channelMidMap.toMap(),
+                trebleByChannel = channelTrebleMap.toMap(),
+                reverbByChannel = channelReverbMap.toMap()
+            )
+            onSaveAll()
+        }
+    }
+
+    fun applySceneAt(idx: Int) {
+        if (idx in scenes.indices) {
+            selectedSceneIdx = idx
+            val preset = scenes[idx]
+            preset.layers.forEach { saved ->
+                if (saved.index in layers.indices) {
+                    onLayerChanged(saved)
+                }
+            }
+            channelPanMap.clear(); channelPanMap.putAll(preset.panByChannel)
+            channelBrightMap.clear(); channelBrightMap.putAll(preset.brightByChannel)
+            channelBassMap.clear(); channelBassMap.putAll(preset.bassByChannel)
+            channelMidMap.clear(); channelMidMap.putAll(preset.midByChannel)
+            channelTrebleMap.clear(); channelTrebleMap.putAll(preset.trebleByChannel)
+            channelReverbMap.clear(); channelReverbMap.putAll(preset.reverbByChannel)
+            onApplyScene(preset.name)
+        }
+    }
 
     fun toggleSoloForChannel(targetIdx: Int) {
         if (soloChannelIdx == targetIdx) {
@@ -2275,17 +2448,134 @@ fun FadersTab(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MontageCard)
+                    .border(0.9.dp, MontageBorder, RoundedCornerShape(8.dp))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "CENAS",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = MontageCyan
+                )
+
+                scenes.forEachIndexed { idx, sc ->
+                    val active = idx == selectedSceneIdx
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (active) MontageCyan else MontageWell)
+                            .border(0.9.dp, if (active) MontageCyan else MontageBorder, RoundedCornerShape(5.dp))
+                            .combinedClickable(
+                                onClick = { applySceneAt(idx) },
+                                onLongClick = {
+                                    selectedSceneIdx = idx
+                                    sceneNameDraft = sc.name
+                                    showRenameSceneDialog = true
+                                }
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = sc.name,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (active) MontageInk else MontageText,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MontageWell)
+                        .border(0.9.dp, MontageGreen, RoundedCornerShape(5.dp))
+                        .clickable {
+                            val nextIdx = scenes.size + 1
+                            val created = ScenePresetData(
+                                name = "CENA $nextIdx",
+                                layers = layers.map { it.copy() },
+                                panByChannel = channelPanMap.toMap(),
+                                brightByChannel = channelBrightMap.toMap(),
+                                bassByChannel = channelBassMap.toMap(),
+                                midByChannel = channelMidMap.toMap(),
+                                trebleByChannel = channelTrebleMap.toMap(),
+                                reverbByChannel = channelReverbMap.toMap()
+                            )
+                            scenes.add(created)
+                            selectedSceneIdx = scenes.lastIndex
+                            sceneNameDraft = created.name
+                            showRenameSceneDialog = true
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "+ CENA",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageGreen
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MontageWell)
+                        .border(0.9.dp, MontageAmber, RoundedCornerShape(5.dp))
+                        .clickable { captureSceneAt(selectedSceneIdx) }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "SALVAR",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageAmber
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MontageWell)
+                        .border(0.9.dp, MontageBorder, RoundedCornerShape(5.dp))
+                        .clickable {
+                            sceneNameDraft = scenes.getOrNull(selectedSceneIdx)?.name ?: activeScene
+                            showRenameSceneDialog = true
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "RENOMEAR",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageText
+                    )
+                }
+            }
+
             if (isPortrait) {
-                val topAreaHeight = screenHeight * 0.60f
-                val faderHeight = (topAreaHeight - 96.dp).coerceIn(56.dp, 160.dp)
-                val cardWidth = ((screenWidth - 12.dp) / 4f).coerceIn(84.dp, 118.dp)
+                val cardWidth = ((screenWidth - 12.dp) / 2f).coerceIn(136.dp, 210.dp)
+                val faderHeight = (screenHeight * 0.24f).coerceIn(88.dp, 185.dp)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.64f)
+                        .weight(0.66f)
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.Top
                 ) {
                     visibleList.forEach { layer ->
@@ -2305,6 +2595,11 @@ fun FadersTab(
                             isSoundingNow = isSoundingNow,
                             activeNoteCount = matchingNotes,
                             panValue = channelPanMap[layer.index] ?: 0f,
+                            brightValue = channelBrightMap[layer.index] ?: 0.55f,
+                            bassValue = channelBassMap[layer.index] ?: 0.5f,
+                            midValue = channelMidMap[layer.index] ?: 0.5f,
+                            trebleValue = channelTrebleMap[layer.index] ?: 0.5f,
+                            reverbValue = channelReverbMap[layer.index] ?: 0.25f,
                             onAddNextFader = {
                                 if (shownCount < maxFaders) {
                                     onUpdateVisibleFaders(shownCount + 1)
@@ -2319,6 +2614,11 @@ fun FadersTab(
                             },
                             onToggleSolo = { toggleSoloForChannel(layer.index) },
                             onChangePan = { pan -> channelPanMap[layer.index] = pan.coerceIn(-1f, 1f) },
+                            onChangeBright = { v -> channelBrightMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangeBass = { v -> channelBassMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangeMid = { v -> channelMidMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangeTreble = { v -> channelTrebleMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangeReverb = { v -> channelReverbMap[layer.index] = v.coerceIn(0f, 1f) },
                             onOpenAudioPlateForChannel = { idx ->
                                 onRefreshAudio?.invoke()
                                 audioModalChannelIdx = idx
@@ -2347,20 +2647,19 @@ fun FadersTab(
                     onReleaseNote = onReleaseNote,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.36f)
+                        .weight(0.34f)
                 )
             } else {
-                val spacingDp = 4.dp
-                val cols = shownCount.coerceAtMost(4)
+                val spacingDp = 6.dp
+                val cols = shownCount.coerceAtMost(3)
                 val availableWidth = screenWidth - (spacingDp * (cols - 1))
-                val cardWidth = (availableWidth / cols.toFloat()).coerceIn(72.dp, 136.dp)
-                val faderSectionHeight = screenHeight * 0.68f
-                val faderHeight = (faderSectionHeight - 62.dp).coerceIn(52.dp, 145.dp)
+                val cardWidth = (availableWidth / cols.toFloat()).coerceIn(132.dp, 220.dp)
+                val faderHeight = (screenHeight * 0.24f).coerceIn(72.dp, 165.dp)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.70f)
+                        .weight(0.68f)
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(spacingDp),
                     verticalAlignment = Alignment.Top
@@ -2382,6 +2681,11 @@ fun FadersTab(
                             isSoundingNow = isSoundingNow,
                             activeNoteCount = matchingNotes,
                             panValue = channelPanMap[layer.index] ?: 0f,
+                            brightValue = channelBrightMap[layer.index] ?: 0.55f,
+                            bassValue = channelBassMap[layer.index] ?: 0.5f,
+                            midValue = channelMidMap[layer.index] ?: 0.5f,
+                            trebleValue = channelTrebleMap[layer.index] ?: 0.5f,
+                            reverbValue = channelReverbMap[layer.index] ?: 0.25f,
                             onAddNextFader = {
                                 if (shownCount < maxFaders) {
                                     onUpdateVisibleFaders(shownCount + 1)
@@ -2396,6 +2700,11 @@ fun FadersTab(
                             },
                             onToggleSolo = { toggleSoloForChannel(layer.index) },
                             onChangePan = { pan -> channelPanMap[layer.index] = pan.coerceIn(-1f, 1f) },
+                            onChangeBright = { v -> channelBrightMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangeBass = { v -> channelBassMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangeMid = { v -> channelMidMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangeTreble = { v -> channelTrebleMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangeReverb = { v -> channelReverbMap[layer.index] = v.coerceIn(0f, 1f) },
                             onOpenAudioPlateForChannel = { idx ->
                                 onRefreshAudio?.invoke()
                                 audioModalChannelIdx = idx
@@ -2424,7 +2733,7 @@ fun FadersTab(
                     onReleaseNote = onReleaseNote,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.30f)
+                        .weight(0.32f)
                 )
             }
         }
@@ -2435,6 +2744,55 @@ fun FadersTab(
                 target = targetToMap,
                 onConfirmMap = onStartMidiLearn,
                 onDismiss = { pendingMapTarget = null }
+            )
+        }
+
+        if (showRenameSceneDialog) {
+            AlertDialog(
+                onDismissRequest = { showRenameSceneDialog = false },
+                containerColor = MontageCard,
+                title = {
+                    Text(
+                        text = "NOME DA CENA",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageCyan
+                    )
+                },
+                text = {
+                    OutlinedTextField(
+                        value = sceneNameDraft,
+                        onValueChange = { sceneNameDraft = it },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MontageText,
+                            unfocusedTextColor = MontageText,
+                            focusedBorderColor = MontageCyan,
+                            unfocusedBorderColor = MontageBorder
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val clean = sceneNameDraft.trim().ifBlank { "CENA ${selectedSceneIdx + 1}" }
+                            if (selectedSceneIdx in scenes.indices) {
+                                scenes[selectedSceneIdx] = scenes[selectedSceneIdx].copy(name = clean)
+                                captureSceneAt(selectedSceneIdx)
+                                onApplyScene(clean)
+                            }
+                            showRenameSceneDialog = false
+                        }
+                    ) {
+                        Text("SALVAR", color = MontageGreen, fontFamily = FontFamily.Monospace)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRenameSceneDialog = false }) {
+                        Text("CANCELAR", color = MontageMuted, fontFamily = FontFamily.Monospace)
+                    }
+                }
             )
         }
 
