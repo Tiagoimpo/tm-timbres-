@@ -17,6 +17,15 @@ class AudioEngineBridge(
         octaveOffset: Int,
         volume01: Float
     ) -> Unit)? = null,
+    private val onSetLayerToneFxNative: ((
+        layerIndex: Int,
+        pan: Float,
+        brightness01: Float,
+        bass01: Float,
+        mid01: Float,
+        treble01: Float,
+        reverb01: Float
+    ) -> Unit)? = null,
     private val onNoteOnNative: ((key: Int, velocity: Float) -> Unit)? = null,
     private val onNoteOffNative: ((key: Int) -> Unit)? = null,
     private val onSetMasterGainNative: ((gain: Float) -> Unit)? = null,
@@ -54,6 +63,27 @@ class AudioEngineBridge(
             layer.maxKey,
             layer.octaveOffset,
             layer.volume01
+        )
+    }
+
+    fun setLayerToneFx(
+        layerIndex: Int,
+        pan: Float,
+        brightness01: Float,
+        bass01: Float,
+        mid01: Float,
+        treble01: Float,
+        reverb01: Float
+    ) {
+        if (layerIndex < 0) return
+        onSetLayerToneFxNative?.invoke(
+            layerIndex,
+            pan.coerceIn(-1f, 1f),
+            brightness01.coerceIn(0f, 1f),
+            bass01.coerceIn(0f, 1f),
+            mid01.coerceIn(0f, 1f),
+            treble01.coerceIn(0f, 1f),
+            reverb01.coerceIn(0f, 1f)
         )
     }
 
