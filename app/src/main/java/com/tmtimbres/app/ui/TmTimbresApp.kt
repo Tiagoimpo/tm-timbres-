@@ -82,6 +82,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.text.Normalizer
 
 private val AppBg = Color(0xFF050811)
 private val AppTopBar = Color(0xFF0B1120)
@@ -107,6 +108,13 @@ private fun midiNoteNamePt(note: Int): String {
     val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
     val safe = note.coerceIn(0, 127)
     return "${names[safe % 12]}${(safe / 12) - 1}"
+}
+
+private fun normalizeLooseName(input: String): String {
+    val noExt = input.substringBeforeLast(".").trim()
+    val decomposed = Normalizer.normalize(noExt, Normalizer.Form.NFD)
+    val withoutMarks = decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+    return withoutMarks.lowercase().replace(Regex("[^a-z0-9]"), "")
 }
 
 private fun getTimbreLibraryFile(context: Context): File {
@@ -665,7 +673,6 @@ private fun ColorfulPianoStage(
     ) {
         val isPortrait = maxHeight > maxWidth
         val activeCount = if (isPortrait) deckCount.coerceIn(1, 3) else 1
-        // Espessura base aproximada de um dedo adulto na tela (~44dp a 48dp por tecla branca no modo vertical)
         val fingerKeyWidth = if (isPortrait) 45.dp else ((maxWidth - 48.dp) / whiteOffsets.size).coerceAtLeast(36.dp)
 
         Column(
@@ -1090,6 +1097,89 @@ fun TmTimbresApp(
     var bufferBursts by remember { mutableIntStateOf(3) }
     var latencyMs by remember { mutableFloatStateOf(18.0f) }
 
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            }
+            externalFolderUriString = treeUri.toString()
+            prefs.edit().putString("external_sf_folder_uri", treeUri.toString()).apply()
+            activeTab = 0
+            scope.launch {
+                isScanningFolder = true
+                scanCurrentIndex = 0
+                scanTotalCount = 0
+                scanCurrentFileName = "A procurar ficheiros .sf2..."
+
+                val entries = withContext(Dispatchers.IO) {
+                    listSf2FilesFromTreeUri(context, treeUri)
+                }
+
+                if (entries.isEmpty()) {
+                    isScanningFolder = false
+                    scanCurrentIndex = 0
+                    scanTotalCount = 0
+                    scanCurrentFileName = ""
+                    lastMidiStatus = "Pasta sem ficheiros .sf2 ou sem permissão"
+                    Toast.makeText(context, "Nenhum .sf2 encontrado na pasta.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
+                scanTotalCount = entries.size
+                val existingKeys = timbreOptions.map { "${it.sfLabel}|${it.presetIndex}|${it.presetName}" }.toMutableSet()
+
+                entries.forEachIndexed { idx, entry ->
+                    sfUriByLabel[entry.displayName] = entry.uri
+                    scanCurrentIndex = idx + 1
+                    scanCurrentFileName = entry.displayName
+
+                    val parsed = withContext(Dispatchers.IO) {
+                        parseExternalSf2Options(context, entry)
+                    }
+                    val newForFile = mutableListOf<TimbrePresetOption>()
+                    parsed.forEach { opt ->
+                        val dedupKey = "${opt.sfLabel}|${opt.presetIndex}|${opt.presetName}"
+                        if (existingKeys.add(dedupKey)) {
+                            newForFile.add(opt)
+                        }
+                    }
+                    if (newForFile.isEmpty()) {
+                        val fallbackName = entry.displayName.substringBeforeLast(".").ifBlank { entry.displayName }
+                        val fallbackKey = "${entry.displayName}|0|$fallbackName"
+                        if (existingKeys.add(fallbackKey)) {
+                            newForFile.add(
+                                TimbrePresetOption(
+                                    presetIndex = 0,
+                                    presetName = fallbackName,
+                                    sfLabel = entry.displayName
+                                )
+                            )
+                        }
+                    }
+                    if (newForFile.isNotEmpty()) {
+                        timbreOptions.addAll(newForFile)
+                    }
+                }
+
+                val snapshot = timbreOptions.toList()
+                withContext(Dispatchers.IO) {
+                    saveTimbreLibraryToDisk(context, snapshot)
+                }
+                isScanningFolder = false
+                scanCurrentFileName = ""
+                lastMidiStatus = "Salvos: ${timbreOptions.size} timbres"
+                Toast.makeText(
+                    context,
+                    "Salvos no app: ${entries.size} arquivos (${timbreOptions.size} timbres no total)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     fun persistLibrary() {
         val snapshot = timbreOptions.toList()
         scope.launch(Dispatchers.IO) {
@@ -1101,6 +1191,44 @@ fun TmTimbresApp(
         val clamped = newCount.coerceIn(1, layers.size)
         visibleFaders = clamped
         prefs.edit().putInt("visible_faders", clamped).apply()
+    }
+
+    fun resolveExternalSfEntry(label: String, uriOverride: Uri?): ExternalSfEntry? {
+        if (uriOverride != null) {
+            return ExternalSfEntry(displayName = label, uri = uriOverride)
+        }
+        val cachedUri = sfUriByLabel[label]
+        if (cachedUri != null) {
+            return ExternalSfEntry(displayName = label, uri = cachedUri)
+        }
+        val targetNorm = normalizeLooseName(label)
+        val cachedLoose = sfUriByLabel.entries.firstOrNull { (k, _) ->
+            val kNorm = normalizeLooseName(k)
+            kNorm.isNotBlank() && (kNorm == targetNorm || kNorm.contains(targetNorm) || targetNorm.contains(kNorm))
+        }
+        if (cachedLoose != null) {
+            return ExternalSfEntry(displayName = cachedLoose.key, uri = cachedLoose.value)
+        }
+
+        val folderStr = externalFolderUriString
+        if (!folderStr.isNullOrBlank()) {
+            val treeUri = runCatching { Uri.parse(folderStr) }.getOrNull()
+            if (treeUri != null) {
+                val files = listSf2FilesFromTreeUri(context, treeUri)
+                files.forEach { sfUriByLabel[it.displayName] = it.uri }
+                val matched = files.firstOrNull { entry ->
+                    entry.displayName.equals(label, ignoreCase = true) ||
+                        entry.displayName.substringBeforeLast(".").equals(label.substringBeforeLast("."), ignoreCase = true) ||
+                        (targetNorm.isNotBlank() && normalizeLooseName(entry.displayName).let { n ->
+                            n == targetNorm || n.contains(targetNorm) || targetNorm.contains(n)
+                        })
+                }
+                if (matched != null) {
+                    return matched
+                }
+            }
+        }
+        return null
     }
 
     fun applyLayerToEngine(updatedLayer: LayerUiState, uriOverride: Uri? = null) {
@@ -1119,62 +1247,65 @@ fun TmTimbresApp(
         scope.launch(Dispatchers.IO) {
             val label = updatedLayer.sfLabel.trim()
             val expectedLocal = if (label.isNotBlank()) buildLocalSf2File(context, label) else null
-            val localFile: File? = when {
+
+            var localFile: File? = when {
                 updatedLayer.sfPath.isNotBlank() &&
                     File(updatedLayer.sfPath).isFile &&
                     File(updatedLayer.sfPath).length() > 0L &&
                     (expectedLocal == null || File(updatedLayer.sfPath).name.equals(expectedLocal.name, ignoreCase = true)) ->
                     File(updatedLayer.sfPath)
-                label.isNotBlank() -> {
-                    val candidate = buildLocalSf2File(context, label)
-                    if (candidate != null && candidate.isFile && candidate.length() > 0L) {
-                        candidate
-                    } else {
-                        var uri = uriOverride ?: sfUriByLabel[label]
-                        if (uri == null && !externalFolderUriString.isNullOrBlank()) {
-                            val treeUri = runCatching { Uri.parse(externalFolderUriString) }.getOrNull()
-                            if (treeUri != null) {
-                                val found = listSf2FilesFromTreeUri(context, treeUri)
-                                    .firstOrNull {
-                                        it.displayName.equals(label, ignoreCase = true) ||
-                                            it.displayName.substringBeforeLast(".").equals(label, ignoreCase = true)
-                                    }
-                                if (found != null) {
-                                    sfUriByLabel[label] = found.uri
-                                    sfUriByLabel[found.displayName] = found.uri
-                                    uri = found.uri
-                                }
-                            }
-                        }
-                        if (uri != null) copyUriToLocalSf2(context, uri, label) else null
-                    }
-                }
+                expectedLocal != null && expectedLocal.isFile && expectedLocal.length() > 0L ->
+                    expectedLocal
                 else -> null
             }
 
+            var loadedOk = false
             if (localFile != null && localFile.isFile && localFile.length() > 0L) {
-                val loadedOk = audioEngine.loadLayerSoundFont(updatedLayer.index, localFile.absolutePath)
+                loadedOk = audioEngine.loadLayerSoundFont(updatedLayer.index, localFile.absolutePath)
+            }
+
+            if (!loadedOk && label.isNotBlank()) {
+                val resolvedEntry = resolveExternalSfEntry(label, uriOverride)
+                if (resolvedEntry != null) {
+                    sfUriByLabel[label] = resolvedEntry.uri
+                    sfUriByLabel[resolvedEntry.displayName] = resolvedEntry.uri
+                    val copied = copyUriToLocalSf2(context, resolvedEntry.uri, label)
+                        ?: copyUriToLocalSf2(context, resolvedEntry.uri, resolvedEntry.displayName)
+                    if (copied != null && copied.isFile && copied.length() > 0L) {
+                        localFile = copied
+                        loadedOk = audioEngine.loadLayerSoundFont(updatedLayer.index, copied.absolutePath)
+                    }
+                }
+            }
+
+            if (loadedOk && localFile != null) {
+                val activePath = localFile.absolutePath
                 withContext(Dispatchers.Main) {
                     if (updatedLayer.index in layers.indices) {
                         layers[updatedLayer.index] = layers[updatedLayer.index].copy(
-                            sfPath = localFile.absolutePath,
-                            enabled = if (loadedOk) updatedLayer.enabled else false
+                            sfPath = activePath,
+                            enabled = updatedLayer.enabled
                         )
                     }
-                    lastMidiStatus = if (loadedOk) {
-                        "P${updatedLayer.index + 1} OK (${localFile.length() / 1024} KB)"
-                    } else {
-                        "ERRO TSF P${updatedLayer.index + 1}"
-                    }
+                    lastMidiStatus = "P${updatedLayer.index + 1} OK (${localFile.length() / 1024} KB)"
                 }
             } else if (label.isNotBlank()) {
+                val hasFolder = !externalFolderUriString.isNullOrBlank()
                 withContext(Dispatchers.Main) {
-                    lastMidiStatus = "Ficheiro não encontrado: $label"
-                    Toast.makeText(
-                        context,
-                        "P${updatedLayer.index + 1}: Ficheiro '$label' não encontrado. Use LER PASTA ou + SF2.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    if (updatedLayer.index in layers.indices) {
+                        layers[updatedLayer.index] = layers[updatedLayer.index].copy(enabled = false)
+                    }
+                    if (!hasFolder) {
+                        lastMidiStatus = "Selecione a pasta .SF2 para ler $label"
+                        folderPickerLauncher.launch(null)
+                    } else {
+                        lastMidiStatus = "Não foi possível ler $label"
+                        Toast.makeText(
+                            context,
+                            "Timbre '$label' não pôde ser lido automaticamente.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
 
@@ -1402,7 +1533,6 @@ fun TmTimbresApp(
 
             scanTotalCount = entries.size
             val existingKeys = timbreOptions.map { "${it.sfLabel}|${it.presetIndex}|${it.presetName}" }.toMutableSet()
-            var totalAdded = 0
 
             entries.forEachIndexed { idx, entry ->
                 sfUriByLabel[entry.displayName] = entry.uri
@@ -1434,7 +1564,6 @@ fun TmTimbresApp(
                 }
                 if (newForFile.isNotEmpty()) {
                     timbreOptions.addAll(newForFile)
-                    totalAdded += newForFile.size
                 }
             }
 
@@ -1447,21 +1576,6 @@ fun TmTimbresApp(
                 "Salvos no app: ${entries.size} arquivos (${timbreOptions.size} timbres no total)",
                 Toast.LENGTH_SHORT
             ).show()
-        }
-    }
-
-    val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            runCatching {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                context.contentResolver.takePersistableUriPermission(treeUri, flags)
-            }
-            externalFolderUriString = treeUri.toString()
-            prefs.edit().putString("external_sf_folder_uri", treeUri.toString()).apply()
-            activeTab = 0
-            startExternalFolderScan(treeUri)
         }
     }
 
