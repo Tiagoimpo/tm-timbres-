@@ -91,8 +91,9 @@ bool TmTimbresEngine::startAudio() {
         ->setDataCallback(this)
         ->setErrorCallback(this);
 
-    if (targetDeviceId_ > 0) {
-        builder.setDeviceId(targetDeviceId_);
+    const int32_t devId = targetDeviceId_.load(std::memory_order_acquire);
+    if (devId > 0) {
+        builder.setDeviceId(devId);
     }
 
     oboe::Result result = builder.openStream(stream_);
@@ -107,7 +108,8 @@ bool TmTimbresEngine::startAudio() {
 
     const int32_t burst = stream_->getFramesPerBurst();
     if (burst > 0) {
-        const int32_t safeBursts = std::clamp(bufferBursts_, 2, 8);
+        const int32_t bursts = bufferBursts_.load(std::memory_order_acquire);
+        const int32_t safeBursts = std::clamp(bursts, 2, 8);
         const int32_t desired = burst * safeBursts;
         stream_->setBufferSizeInFrames(std::min(desired, stream_->getBufferCapacityInFrames()));
     }
@@ -142,8 +144,8 @@ void TmTimbresEngine::stopAudio() {
 }
 
 bool TmTimbresEngine::setAudioOutputConfig(int32_t deviceId, int32_t bufferBursts) {
-    targetDeviceId_ = deviceId;
-    bufferBursts_ = std::clamp(bufferBursts, 2, 8);
+    targetDeviceId_.store(deviceId, std::memory_order_release);
+    bufferBursts_.store(std::clamp(bufferBursts, 2, 8), std::memory_order_release);
     stopAudio();
     return startAudio();
 }
@@ -172,7 +174,11 @@ bool TmTimbresEngine::loadSoundFontFromPath(const std::string& path) {
         const char* pName = tsf_get_presetname(loaded, i);
         names.emplace_back(pName ? pName : "");
     }
-    cachedPresetNames_ = std::move(names);
+
+    {
+        std::lock_guard<std::mutex> lock(presetCacheMutex_);
+        cachedPresetNames_ = std::move(names);
+    }
 
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SwapSoundFont;
@@ -202,7 +208,11 @@ bool TmTimbresEngine::loadLayerSoundFontFromPath(int layerIndex, const std::stri
         const char* pName = tsf_get_presetname(loaded, i);
         names.emplace_back(pName ? pName : "");
     }
-    cachedLayerPresetNames_[layerIndex] = std::move(names);
+
+    {
+        std::lock_guard<std::mutex> lock(presetCacheMutex_);
+        cachedLayerPresetNames_[layerIndex] = std::move(names);
+    }
 
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SetLayerSoundFont;
@@ -216,21 +226,25 @@ bool TmTimbresEngine::loadLayerSoundFontFromPath(int layerIndex, const std::stri
 }
 
 int TmTimbresEngine::getPresetCount() const {
+    std::lock_guard<std::mutex> lock(presetCacheMutex_);
     return static_cast<int>(cachedPresetNames_.size());
 }
 
 int TmTimbresEngine::getLayerPresetCount(int layerIndex) const {
     if (layerIndex < 0 || layerIndex >= kMaxLayers) return 0;
+    std::lock_guard<std::mutex> lock(presetCacheMutex_);
     return static_cast<int>(cachedLayerPresetNames_[layerIndex].size());
 }
 
 std::string TmTimbresEngine::getPresetName(int index) const {
+    std::lock_guard<std::mutex> lock(presetCacheMutex_);
     if (index < 0 || index >= static_cast<int>(cachedPresetNames_.size())) return "";
     return cachedPresetNames_[index];
 }
 
 std::string TmTimbresEngine::getLayerPresetName(int layerIndex, int presetIndex) const {
     if (layerIndex < 0 || layerIndex >= kMaxLayers) return "";
+    std::lock_guard<std::mutex> lock(presetCacheMutex_);
     const auto& list = cachedLayerPresetNames_[layerIndex];
     if (presetIndex < 0 || presetIndex >= static_cast<int>(list.size())) return "";
     return list[presetIndex];
