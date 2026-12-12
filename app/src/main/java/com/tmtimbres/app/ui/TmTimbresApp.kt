@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 
 private val AppBg = Color(0xFF050811)
 private val AppTopBar = Color(0xFF0B1120)
@@ -100,76 +101,132 @@ private fun queryDisplayName(context: Context, uri: Uri): String {
         ?: (uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "Timbre.sf2")
 }
 
-private fun readSf2PresetNamesFromBytes(bytes: ByteArray, fallbackName: String): List<String> {
-    if (bytes.size < 12) return listOf(fallbackName.substringBeforeLast("."))
-    val names = mutableListOf<String>()
-    var offset = 12
-    val limit = bytes.size - 8
-    while (offset < limit) {
-        val chunkId = String(bytes, offset, 4, Charsets.US_ASCII)
-        val chunkSize = (bytes[offset + 4].toInt() and 0xFF) or
-            ((bytes[offset + 5].toInt() and 0xFF) shl 8) or
-            ((bytes[offset + 6].toInt() and 0xFF) shl 16) or
-            ((bytes[offset + 7].toInt() and 0xFF) shl 24)
-        if (chunkSize < 0 || offset + 8 + chunkSize > bytes.size) break
-        if (chunkId == "LIST" && chunkSize >= 4) {
-            val listType = String(bytes, offset + 8, 4, Charsets.US_ASCII)
-            if (listType == "pdta") {
-                var subOffset = offset + 12
-                val subEnd = offset + 8 + chunkSize
-                while (subOffset + 8 <= subEnd) {
-                    val subId = String(bytes, subOffset, 4, Charsets.US_ASCII)
-                    val subSize = (bytes[subOffset + 4].toInt() and 0xFF) or
-                        ((bytes[subOffset + 5].toInt() and 0xFF) shl 8) or
-                        ((bytes[subOffset + 6].toInt() and 0xFF) shl 16) or
-                        ((bytes[subOffset + 7].toInt() and 0xFF) shl 24)
-                    if (subSize < 0 || subOffset + 8 + subSize > subEnd) break
-                    if (subId == "PHDR") {
-                        val recordSize = 38
-                        val count = subSize / recordSize
-                        for (i in 0 until count) {
-                            val recStart = subOffset + 8 + (i * recordSize)
-                            val rawNameBytes = bytes.copyOfRange(recStart, recStart + 20)
-                            val zeroIdx = rawNameBytes.indexOf(0.toByte()).let { if (it < 0) 20 else it }
-                            val presetName = String(rawNameBytes, 0, zeroIdx, Charsets.ISO_8859_1).trim()
-                            if (presetName.isNotBlank() && presetName != "EOP") {
-                                names.add(presetName)
-                            }
-                        }
-                    }
-                    subOffset += 8 + subSize + (subSize % 2)
-                }
-            }
-        }
-        offset += 8 + chunkSize + (chunkSize % 2)
+private fun readInt32LE(bytes: ByteArray, offset: Int): Int {
+    return (bytes[offset].toInt() and 0xFF) or
+        ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+        ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+        ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+}
+
+private fun InputStream.readNBytesCompat(buffer: ByteArray, off: Int, len: Int): Int {
+    var total = 0
+    while (total < len) {
+        val count = read(buffer, off + total, len - total)
+        if (count <= 0) break
+        total += count
     }
-    return if (names.isNotEmpty()) names else listOf(fallbackName.substringBeforeLast("."))
+    return total
+}
+
+private fun InputStream.skipFullyCompat(bytesToSkip: Long) {
+    var remaining = bytesToSkip
+    while (remaining > 0L) {
+        val skipped = skip(remaining)
+        if (skipped > 0L) {
+            remaining -= skipped
+        } else {
+            val buf = ByteArray(minOf(remaining, 8192L).toInt())
+            val read = read(buf)
+            if (read <= 0) break
+            remaining -= read.toLong()
+        }
+    }
 }
 
 private fun parseExternalSf2Options(context: Context, entry: ExternalSfEntry): List<TimbrePresetOption> {
+    val fallbackName = entry.displayName.substringBeforeLast(".").ifBlank { entry.displayName }
+    val fallbackOption = listOf(
+        TimbrePresetOption(
+            presetIndex = 0,
+            presetName = fallbackName,
+            sfLabel = entry.displayName
+        )
+    )
+
     return runCatching {
-        val inputStream = context.contentResolver.openInputStream(entry.uri) ?: return@runCatching emptyList()
-        val headerBytes = inputStream.use { stream ->
-            val buf = ByteArray(1024 * 256)
-            val read = stream.read(buf)
-            if (read > 0) buf.copyOf(read) else ByteArray(0)
-        }
-        val presetNames = readSf2PresetNamesFromBytes(headerBytes, entry.displayName)
-        presetNames.mapIndexed { index, pName ->
-            TimbrePresetOption(
-                presetIndex = index,
-                presetName = pName,
-                sfLabel = entry.displayName
-            )
+        val stream = context.contentResolver.openInputStream(entry.uri) ?: return@runCatching fallbackOption
+        stream.use { input ->
+            val header12 = ByteArray(12)
+            if (input.readNBytesCompat(header12, 0, 12) < 12) return@runCatching fallbackOption
+
+            val presetNames = mutableListOf<String>()
+            val chunkHeader = ByteArray(8)
+
+            while (input.readNBytesCompat(chunkHeader, 0, 8) == 8) {
+                val chunkId = String(chunkHeader, 0, 4, Charsets.US_ASCII)
+                val chunkSize = readInt32LE(chunkHeader, 4)
+                if (chunkSize < 0) break
+
+                val paddedSize = chunkSize.toLong() + (chunkSize % 2)
+                if (chunkId == "LIST" && chunkSize >= 4) {
+                    val listTypeBytes = ByteArray(4)
+                    if (input.readNBytesCompat(listTypeBytes, 0, 4) < 4) break
+                    val listType = String(listTypeBytes, 0, 4, Charsets.US_ASCII)
+                    var remainingInList = chunkSize.toLong() - 4L
+
+                    if (listType == "pdta") {
+                        while (remainingInList >= 8L) {
+                            val subHeader = ByteArray(8)
+                            if (input.readNBytesCompat(subHeader, 0, 8) < 8) {
+                                remainingInList = 0L
+                                break
+                            }
+                            remainingInList -= 8L
+                            val subId = String(subHeader, 0, 4, Charsets.US_ASCII)
+                            val subSize = readInt32LE(subHeader, 4)
+                            if (subSize < 0) {
+                                remainingInList = 0L
+                                break
+                            }
+                            val subPadded = subSize.toLong() + (subSize % 2)
+
+                            if (subId == "PHDR" && subSize >= 38) {
+                                val phdrBytes = ByteArray(subSize)
+                                val readPhdr = input.readNBytesCompat(phdrBytes, 0, subSize)
+                                val count = readPhdr / 38
+                                for (i in 0 until count) {
+                                    val recStart = i * 38
+                                    val zeroIdx = (0 until 20).firstOrNull { phdrBytes[recStart + it] == 0.toByte() } ?: 20
+                                    val presetName = String(phdrBytes, recStart, zeroIdx, Charsets.ISO_8859_1).trim()
+                                    if (presetName.isNotBlank() && presetName != "EOP") {
+                                        presetNames.add(presetName)
+                                    }
+                                }
+                                val leftToSkip = subPadded - readPhdr.toLong()
+                                if (leftToSkip > 0L) {
+                                    input.skipFullyCompat(leftToSkip)
+                                }
+                            } else {
+                                input.skipFullyCompat(subPadded)
+                            }
+                            remainingInList -= subPadded
+                        }
+                        if (remainingInList > 0L) {
+                            input.skipFullyCompat(remainingInList)
+                        }
+                        break
+                    } else {
+                        input.skipFullyCompat(remainingInList + (chunkSize % 2))
+                    }
+                } else {
+                    input.skipFullyCompat(paddedSize)
+                }
+            }
+
+            if (presetNames.isNotEmpty()) {
+                presetNames.mapIndexed { index, pName ->
+                    TimbrePresetOption(
+                        presetIndex = index,
+                        presetName = pName,
+                        sfLabel = entry.displayName
+                    )
+                }
+            } else {
+                fallbackOption
+            }
         }
     }.getOrElse {
-        listOf(
-            TimbrePresetOption(
-                presetIndex = 0,
-                presetName = entry.displayName.substringBeforeLast("."),
-                sfLabel = entry.displayName
-            )
-        )
+        fallbackOption
     }
 }
 
@@ -672,6 +729,19 @@ fun TmTimbresApp(
                     val dedupKey = "${opt.sfLabel}|${opt.presetIndex}|${opt.presetName}"
                     if (existingKeys.add(dedupKey)) {
                         newForFile.add(opt)
+                    }
+                }
+                if (newForFile.isEmpty()) {
+                    val fallbackName = entry.displayName.substringBeforeLast(".").ifBlank { entry.displayName }
+                    val fallbackKey = "${entry.displayName}|0|$fallbackName"
+                    if (existingKeys.add(fallbackKey)) {
+                        newForFile.add(
+                            TimbrePresetOption(
+                                presetIndex = 0,
+                                presetName = fallbackName,
+                                sfLabel = entry.displayName
+                            )
+                        )
                     }
                 }
                 if (newForFile.isNotEmpty()) {
