@@ -126,7 +126,7 @@ class TmPlaybackController(
 
         val loaded = audioEngine.loadLayerSoundFont(
             layerIndex = layer.index,
-            filePath = localFile.absolutePath
+            path = localFile.absolutePath
         )
         if (loaded) {
             applyLayerFxAndConfig(layer)
