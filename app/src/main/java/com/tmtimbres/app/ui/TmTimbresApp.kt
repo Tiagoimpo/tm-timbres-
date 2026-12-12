@@ -414,6 +414,7 @@ fun TmTimbresApp(
 
     var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceAtLeast(4)) }
     var activeTab by remember { mutableIntStateOf(0) }
+    var showAudioMidi by remember { mutableStateOf(false) }
     var masterVol by remember { mutableFloatStateOf(prefs.getFloat("master_vol", 0.85f).coerceIn(0f, 1f)) }
     var muted by remember { mutableStateOf(prefs.getBoolean("master_muted", false)) }
     var sustain by remember { mutableStateOf(false) }
@@ -738,6 +739,26 @@ fun TmTimbresApp(
                 }
             }
 
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (showAudioMidi) AppCyan else AppWell)
+                    .border(1.dp, AppCyan, RoundedCornerShape(6.dp))
+                    .clickable {
+                        refreshAudioDevicesList()
+                        showAudioMidi = true
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "ÁUDIO & MIDI",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (showAudioMidi) AppInk else AppCyan
+                )
+            }
+
             if (isListeningMidi) {
                 Box(
                     modifier = Modifier
@@ -907,6 +928,42 @@ fun TmTimbresApp(
                 }
             }
         }
+    }
+
+    if (showAudioMidi) {
+        AudioMidiDialog(
+            audioDevices = audioDevices,
+            selectedAudioId = selectedAudioId,
+            bufferBursts = bufferBursts,
+            latencyMs = latencyMs,
+            masterVol = masterVol,
+            muted = muted,
+            midiStatusText = lastMidiStatus,
+            isListeningMidi = isListeningMidi,
+            onRefreshAudio = ::refreshAudioDevicesList,
+            onSelectAudioDevice = { devId, bursts ->
+                selectedAudioId = devId
+                bufferBursts = bursts
+                latencyMs = bursts * 6.0f
+            },
+            onChangeMasterVol = { v ->
+                masterVol = v.coerceIn(0f, 1f)
+                audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+                prefs.edit().putFloat("master_vol", masterVol).apply()
+            },
+            onToggleMute = {
+                muted = !muted
+                prefs.edit().putBoolean("master_muted", muted).apply()
+                audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+            },
+            onCancelMidiLearn = {
+                isListeningMidi = false
+                midiLearnKey = null
+                midiLearnLabel = null
+                lastMidiStatus = "Mapeamento cancelado"
+            },
+            onDismiss = { showAudioMidi = false }
+        )
     }
 
     val activeSelectorSlot = sfSelectorSlot
