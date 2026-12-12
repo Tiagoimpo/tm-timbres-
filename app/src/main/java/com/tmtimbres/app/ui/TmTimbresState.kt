@@ -1,3 +1,8 @@
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class
+)
+
 package com.tmtimbres.app.ui
 
 import androidx.compose.runtime.Stable
@@ -42,21 +47,26 @@ class TmTimbresState(
     var studyTab by mutableIntStateOf(0)
     var webZoom by mutableIntStateOf(85)
     var desktopMode by mutableStateOf(false)
+    var performanceLock by mutableStateOf(false)
 
     var configSection by mutableStateOf("audio")
     var orient by mutableStateOf(initialOrientationMode.ifBlank { "auto" })
-    var octave by mutableIntStateOf(initialOctave.coerceIn(-3, 3))
+    var octave by mutableIntStateOf(initialOctave.coerceIn(-4, 4))
     var sustain by mutableStateOf(false)
     var masterVol by mutableFloatStateOf(initialMasterVolume.coerceIn(0f, 1f))
     var muted by mutableStateOf(false)
     var audioId by mutableIntStateOf(initialSelectedAudioId)
-    var bufferBursts by mutableIntStateOf(2)
+    var bufferBursts by mutableIntStateOf(3)
     var autoMidi by mutableStateOf(true)
     var concurrent by mutableStateOf(false)
     var latencyMs by mutableFloatStateOf(0f)
     var pendingMidi by mutableStateOf<MidiDeviceEntry?>(null)
     var disconnectMsg by mutableStateOf<String?>(null)
+    var disconnectSeq by mutableIntStateOf(0)
     var lastMidiSignal by mutableStateOf("AGUARDANDO")
+    var midiSignalSeq by mutableIntStateOf(0)
+    var lastNoteKey by mutableIntStateOf(-1)
+    var lastNoteVelocity by mutableFloatStateOf(0f)
     var rhythm by mutableStateOf(GospelRhythm.ADORA_4_4)
     var rhythmOn by mutableStateOf(false)
     var bpm by mutableIntStateOf(GospelRhythm.ADORA_4_4.defaultBpm)
@@ -137,4 +147,36 @@ class TmTimbresState(
     var ccInput by mutableStateOf("7")
     var newName by mutableStateOf("")
     var backupText by mutableStateOf("")
+
+    fun effectiveMasterGain(): Float = if (muted) 0f else masterVol.coerceIn(0f, 1f)
+
+    fun updateLayerSafe(index: Int, transform: (LayerUiState) -> LayerUiState) {
+        if (index !in layers.indices) return
+        layers[index] = transform(layers[index]).copy(index = index)
+    }
+
+    fun recordMidiSignal(signal: String) {
+        lastMidiSignal = signal
+        midiSignalSeq++
+    }
+
+    fun reportDisconnect(message: String?) {
+        disconnectMsg = message
+        disconnectSeq++
+    }
+
+    fun clearTransientDialogs() {
+        dialog = null
+        learnId = null
+        learnLabel = ""
+        newName = ""
+    }
+
+    fun clearLiveNotesState() {
+        sustain = false
+        pressed.clear()
+        pendingRelease.clear()
+        activePadKey = null
+        activePadNotes.clear()
+    }
 }
