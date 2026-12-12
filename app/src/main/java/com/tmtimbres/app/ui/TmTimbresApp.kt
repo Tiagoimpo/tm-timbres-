@@ -5,7 +5,6 @@
 
 package com.tmtimbres.app.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceInfo
@@ -86,7 +85,6 @@ fun TmTimbresApp(
     audioEngine: AudioEngineBridge = remember { AudioEngineBridge() }
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("tm_timbres_prefs", Context.MODE_PRIVATE) }
     val prefStore = remember { context.getSharedPreferences("tm_timbres_audio_midi_pref", Context.MODE_PRIVATE) }
@@ -108,7 +106,7 @@ fun TmTimbresApp(
         }
     }
 
-    var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceAtLeast(1)) }
+    var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceIn(1, 12)) }
     var activeTab by remember { mutableIntStateOf(0) }
     var showAudioMidi by remember { mutableStateOf(false) }
     var showStartupConfirm by remember { mutableStateOf(false) }
@@ -216,7 +214,9 @@ fun TmTimbresApp(
                 }
             }
 
-            val finalLayer = if (updatedLayer.index in layers.indices) layers[updatedLayer.index] else updatedLayer
+            val finalLayer = withContext(Dispatchers.Main) {
+                if (updatedLayer.index in layers.indices) layers[updatedLayer.index] else updatedLayer
+            }
             playback.applyLayerFxAndConfig(finalLayer)
         }
     }
@@ -389,6 +389,10 @@ fun TmTimbresApp(
             audioEngine.startAudio()
         }
         audioMidiConfirmed = audioOk
+        val nativeLatency = audioEngine.getEstimatedLatencyMs()
+        if (nativeLatency > 0f) {
+            latencyMs = nativeLatency
+        }
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
         lastMidiStatus = if (audioOk) {
             "OK: $chosenAudio · $chosenMidi"
@@ -436,19 +440,6 @@ fun TmTimbresApp(
                     val dedupKey = "${opt.sfLabel}|${opt.presetIndex}|${opt.presetName}"
                     if (existingKeys.add(dedupKey)) {
                         newForFile.add(opt)
-                    }
-                }
-                if (newForFile.isEmpty()) {
-                    val fallbackName = entry.displayName.substringBeforeLast(".").ifBlank { entry.displayName }
-                    val fallbackKey = "${entry.displayName}|0|$fallbackName"
-                    if (existingKeys.add(fallbackKey)) {
-                        newForFile.add(
-                            TimbrePresetOption(
-                                presetIndex = 0,
-                                presetName = fallbackName,
-                                sfLabel = entry.displayName
-                            )
-                        )
                     }
                 }
                 if (newForFile.isNotEmpty()) {
@@ -1007,6 +998,4 @@ fun TmTimbresApp(
             onDismiss = { configSlotIndex = null }
         )
     }
-
-    LaunchedEffect(activity) { }
 }
