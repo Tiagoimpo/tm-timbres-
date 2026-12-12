@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <oboe/Oboe.h>
@@ -77,8 +78,8 @@ public:
     bool startAudio();
     void stopAudio();
     bool setAudioOutputConfig(int32_t deviceId, int32_t bufferBursts);
-    int32_t getCurrentSampleRate() const { return sampleRate_.load(std::memory_order_acquire); }
-    float getEstimatedLatencyMs() const;
+    int32_t getCurrentSampleRate() const noexcept { return sampleRate_.load(std::memory_order_acquire); }
+    float getEstimatedLatencyMs() const noexcept;
 
     bool loadSoundFontFromPath(const std::string& path);
     bool loadLayerSoundFontFromPath(int layerIndex, const std::string& path);
@@ -87,14 +88,14 @@ public:
     std::string getPresetName(int index) const;
     std::string getLayerPresetName(int layerIndex, int presetIndex) const;
 
-    void noteOn(int key, float velocity);
-    void noteOff(int key);
-    void setMainPreset(int presetIndex);
-    void setLayerConfig(const LayerParams& params);
-    void setPitchBend(int pitchWheel14Bit);
-    void setSustain(bool down);
-    void setMasterGain(float gain);
-    void allNotesOff();
+    void noteOn(int key, float velocity) noexcept;
+    void noteOff(int key) noexcept;
+    void setMainPreset(int presetIndex) noexcept;
+    void setLayerConfig(const LayerParams& params) noexcept;
+    void setPitchBend(int pitchWheel14Bit) noexcept;
+    void setSustain(bool down) noexcept;
+    void setMasterGain(float gain) noexcept;
+    void allNotesOff() noexcept;
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream* audioStream,
@@ -109,9 +110,10 @@ private:
     static constexpr int kReverbDelayR = 2017;
     static constexpr size_t kInitialScratchSamples = 16384;
 
-    std::shared_ptr<oboe::AudioStream> stream_;
+    std::atomic<std::shared_ptr<oboe::AudioStream>> stream_{};
     LockFreeAudioQueue<AudioCommand, 512> commandQueue_;
 
+    mutable std::mutex presetCacheMutex_;
     tsf* audioThreadSf_ = nullptr;
     tsf* pendingDeleteSf_ = nullptr;
     tsf* pendingDeleteLayerSf_[kMaxLayers]{};
@@ -129,30 +131,30 @@ private:
     float lastLayerVelocity_[kMaxLayers][128]{};
     int layerCrossfadeRemaining_[kMaxLayers]{};
     int layerCrossfadeTotal_[kMaxLayers]{};
-    bool sustainDown_ = false;
-    float masterGain_ = 1.0f;
+    std::atomic<bool> sustainDown_{false};
+    std::atomic<float> masterGain_{1.0f};
     std::atomic<int32_t> sampleRate_{48000};
     int32_t cachedFilterSr_ = 0;
     float cachedLowAlpha_ = 0.028f;
     float cachedHighAlpha_ = 0.37f;
-    int32_t targetDeviceId_ = 0;
-    int32_t bufferBursts_ = 3;
+    std::atomic<int32_t> targetDeviceId_{0};
+    std::atomic<int32_t> bufferBursts_{3};
 
-    void triggerLayerSmoothTransitionOnAudioThread(int ch);
-    void processCommandsOnAudioThread();
-    void flushPendingSoundFontsOnAudioThread();
-    void releaseAllSoundFonts();
-    void applyLayerConfigOnAudioThread(const LayerParams& params);
+    void triggerLayerSmoothTransitionOnAudioThread(int ch) noexcept;
+    void processCommandsOnAudioThread() noexcept;
+    void flushPendingSoundFontsOnAudioThread() noexcept;
+    void releaseAllSoundFonts() noexcept;
+    void applyLayerConfigOnAudioThread(const LayerParams& params) noexcept;
     void remapActiveNotesForOctaveChangeOnAudioThread(
         int ch,
         int oldOctaveOffset,
         const LayerConfig& newConfig
-    );
+    ) noexcept;
     void stopNotesOutsideRangeOnAudioThread(
         int ch,
         int minKey,
         int maxKey,
         int octaveOffset,
         bool enabled
-    );
+    ) noexcept;
 };
