@@ -219,6 +219,9 @@ private fun copyUriToLocalSf2(context: Context, uri: Uri, displayName: String): 
             if (it.endsWith(".sf2", ignoreCase = true)) it else "$it.sf2"
         }
         val targetFile = File(dir, safeName)
+        if (targetFile.exists() && targetFile.length() > 0L) {
+            return targetFile
+        }
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(targetFile).use { output ->
                 input.copyTo(output)
@@ -429,6 +432,7 @@ fun TmTimbresApp(
 
     val pressedNotes = remember { mutableStateListOf<Int>() }
     val midiMap = remember { mutableStateMapOf<String, String>() }
+    val sfUriByLabel = remember { mutableStateMapOf<String, Uri>() }
 
     var isListeningMidi by remember { mutableStateOf(false) }
     var midiLearnKey by remember { mutableStateOf<String?>(null) }
@@ -459,6 +463,40 @@ fun TmTimbresApp(
         val clamped = newCount.coerceIn(1, layers.size)
         visibleFaders = clamped
         prefs.edit().putInt("visible_faders", clamped).apply()
+    }
+
+    fun applyLayerToEngine(updatedLayer: LayerUiState, uriOverride: Uri? = null) {
+        if (updatedLayer.index in layers.indices) {
+            layers[updatedLayer.index] = updatedLayer
+        }
+        scope.launch(Dispatchers.IO) {
+            val localFile: File? = when {
+                updatedLayer.sfPath.isNotBlank() && File(updatedLayer.sfPath).exists() -> File(updatedLayer.sfPath)
+                else -> {
+                    val uri = uriOverride ?: sfUriByLabel[updatedLayer.sfLabel]
+                    if (uri != null && updatedLayer.sfLabel.isNotBlank()) {
+                        copyUriToLocalSf2(context, uri, updatedLayer.sfLabel)
+                    } else {
+                        val safeName = updatedLayer.sfLabel.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        val candidate = File(context.filesDir, "sf2_library/$safeName")
+                        if (candidate.exists() && candidate.length() > 0L) candidate else null
+                    }
+                }
+            }
+
+            if (localFile != null && localFile.exists()) {
+                val loadedOk = audioEngine.loadLayerSoundFont(updatedLayer.index, localFile.absolutePath)
+                withContext(Dispatchers.Main) {
+                    if (updatedLayer.index in layers.indices) {
+                        layers[updatedLayer.index] = layers[updatedLayer.index].copy(sfPath = localFile.absolutePath)
+                    }
+                    if (!loadedOk) {
+                        lastMidiStatus = "Falha ao carregar SF2 no motor (P${updatedLayer.index + 1})"
+                    }
+                }
+            }
+            audioEngine.setLayerConfig(updatedLayer.copy(sfPath = localFile?.absolutePath ?: updatedLayer.sfPath))
+        }
     }
 
     fun refreshMidiPortsList() {
@@ -522,6 +560,11 @@ fun TmTimbresApp(
             .putInt("selected_audio_id", selectedAudioId)
             .putInt("selected_midi_id", selectedMidiId)
             .apply()
+        audioEngine.startAudio()
+        if (selectedAudioId > 0) {
+            audioEngine.setAudioOutputConfig(selectedAudioId, bufferBursts)
+        }
+        audioEngine.setMasterVolume(if (muted) 0f else masterVol)
         lastMidiStatus = "OK: $chosenAudio · $chosenMidi"
     }
 
@@ -552,6 +595,7 @@ fun TmTimbresApp(
             val existingKeys = timbreOptions.map { "${it.sfLabel}|${it.presetIndex}|${it.presetName}" }.toMutableSet()
 
             entries.forEachIndexed { idx, entry ->
+                sfUriByLabel[entry.displayName] = entry.uri
                 scanCurrentIndex = idx + 1
                 scanCurrentFileName = entry.displayName
 
@@ -601,9 +645,12 @@ fun TmTimbresApp(
             scope.launch {
                 isImportingPreset = true
                 val docName = queryDisplayName(context, uri)
+                sfUriByLabel[docName] = uri
                 val entry = ExternalSfEntry(displayName = docName, uri = uri)
-                val parsed = withContext(Dispatchers.IO) {
+                val localFile = withContext(Dispatchers.IO) {
                     copyUriToLocalSf2(context, uri, docName)
+                }
+                val parsed = withContext(Dispatchers.IO) {
                     parseExternalSf2Options(context, entry)
                 }
                 if (parsed.isNotEmpty()) {
@@ -614,12 +661,14 @@ fun TmTimbresApp(
                     }
                     if (targetSlot != null && targetSlot in layers.indices) {
                         val first = parsed.first()
-                        layers[targetSlot] = layers[targetSlot].copy(
+                        val updated = layers[targetSlot].copy(
                             enabled = true,
                             presetIndex = first.presetIndex,
                             presetName = first.presetName,
-                            sfLabel = first.sfLabel
+                            sfLabel = first.sfLabel,
+                            sfPath = localFile?.absolutePath.orEmpty()
                         )
+                        applyLayerToEngine(updated, uri)
                     }
                 }
                 isImportingPreset = false
@@ -632,6 +681,7 @@ fun TmTimbresApp(
             pressedNotes.add(note)
         }
         if (!muted) {
+            audioEngine.startAudio()
             layers.forEach { layer ->
                 if (layer.enabled && layer.sfLabel.isNotBlank() && note in layer.minKey..layer.maxKey) {
                     val shifted = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
@@ -674,17 +724,22 @@ fun TmTimbresApp(
             when (action) {
                 "vol" -> {
                     val v = normalizedValue.coerceIn(0f, 1f)
-                    layers[slotIdx] = current.copy(volume01 = v, enabled = if (v > 0.01f && current.sfLabel.isNotBlank()) true else current.enabled)
+                    applyLayerToEngine(
+                        current.copy(
+                            volume01 = v,
+                            enabled = if (v > 0.01f && current.sfLabel.isNotBlank()) true else current.enabled
+                        )
+                    )
                 }
                 "mute" -> {
                     if (normalizedValue > 0.5f) {
-                        layers[slotIdx] = current.copy(enabled = !current.enabled)
+                        applyLayerToEngine(current.copy(enabled = !current.enabled))
                     }
                 }
                 "solo" -> {
                     if (normalizedValue > 0.5f) {
                         layers.forEachIndexed { idx, l ->
-                            layers[idx] = l.copy(enabled = idx == slotIdx && l.sfLabel.isNotBlank())
+                            applyLayerToEngine(l.copy(enabled = idx == slotIdx && l.sfLabel.isNotBlank()))
                         }
                     }
                 }
@@ -694,11 +749,13 @@ fun TmTimbresApp(
                             it.presetName == current.presetName && it.sfLabel == current.sfLabel
                         } + 1) % timbreOptions.size
                         val chosen = timbreOptions[nextIdx]
-                        layers[slotIdx] = current.copy(
-                            enabled = true,
-                            presetIndex = chosen.presetIndex,
-                            presetName = chosen.presetName,
-                            sfLabel = chosen.sfLabel
+                        applyLayerToEngine(
+                            current.copy(
+                                enabled = true,
+                                presetIndex = chosen.presetIndex,
+                                presetName = chosen.presetName,
+                                sfLabel = chosen.sfLabel
+                            )
                         )
                     }
                 }
@@ -708,6 +765,7 @@ fun TmTimbresApp(
 
     LaunchedEffect(Unit) {
         refreshAudioDevicesList()
+        audioEngine.startAudio()
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
         showStartupConfirm = true
     }
@@ -904,7 +962,10 @@ fun TmTimbresApp(
                         masterVol = masterVol,
                         muted = muted,
                         sustain = sustain,
-                        onToggleSustain = { sustain = !sustain },
+                        onToggleSustain = {
+                            sustain = !sustain
+                            audioEngine.setSustain(sustain)
+                        },
                         onMasterVolChange = { v ->
                             masterVol = v.coerceIn(0f, 1f)
                             audioEngine.setMasterVolume(if (muted) 0f else masterVol)
@@ -933,9 +994,7 @@ fun TmTimbresApp(
                             lastMidiStatus = "Aguardando sinal MIDI para $label..."
                         },
                         onLayerChanged = { updated ->
-                            if (updated.index in layers.indices) {
-                                layers[updated.index] = updated
-                            }
+                            applyLayerToEngine(updated)
                         },
                         onSaveAll = {
                             prefs.edit().putFloat("master_vol", masterVol).apply()
@@ -952,6 +1011,9 @@ fun TmTimbresApp(
                             bufferBursts = bursts
                             latencyMs = bursts * 6.0f
                             audioMidiConfirmed = false
+                            if (devId > 0) {
+                                audioEngine.setAudioOutputConfig(devId, bursts)
+                            }
                         }
                     )
                 }
@@ -1066,6 +1128,9 @@ fun TmTimbresApp(
                 bufferBursts = bursts
                 latencyMs = bursts * 6.0f
                 audioMidiConfirmed = false
+                if (devId > 0) {
+                    audioEngine.setAudioOutputConfig(devId, bursts)
+                }
             },
             onSelectMidiPort = { midiId ->
                 selectedMidiId = midiId
@@ -1121,12 +1186,13 @@ fun TmTimbresApp(
                 }
             },
             onSelectPreset = { option ->
-                layers[activeSelectorSlot] = currentLayer.copy(
+                val updated = currentLayer.copy(
                     enabled = true,
                     presetIndex = option.presetIndex,
                     presetName = option.presetName,
                     sfLabel = option.sfLabel
                 )
+                applyLayerToEngine(updated, sfUriByLabel[option.sfLabel])
             },
             onDismiss = { sfSelectorSlot = null }
         )
@@ -1136,7 +1202,7 @@ fun TmTimbresApp(
     if (activeCfgSlot != null && activeCfgSlot in layers.indices) {
         SlotConfigDialog(
             layer = layers[activeCfgSlot],
-            onUpdateLayer = { updated -> layers[activeCfgSlot] = updated },
+            onUpdateLayer = { updated -> applyLayerToEngine(updated) },
             onDismiss = { configSlotIndex = null }
         )
     }
