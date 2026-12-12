@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -26,8 +27,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
@@ -73,23 +76,26 @@ import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val MontageBg = Color(0xFF04070C)
-private val MontageCard = Color(0xFF0E1420)
-private val MontageCardActive = Color(0xFF0C1B2C)
-private val MontageWell = Color(0xFF080D15)
-private val MontageBorder = Color(0xFF1B2738)
+private val MontageBg = Color(0xFF050811)
+private val MontageCard = Color(0xFF0D1322)
+private val MontageCardActive = Color(0xFF101D34)
+private val MontageWell = Color(0xFF070B14)
+private val MontageBorder = Color(0xFF1E2B42)
 private val MontageCyan = Color(0xFF00E5FF)
 private val MontageCyanDim = Color(0xFF008394)
 private val MontageAmber = Color(0xFFFFB300)
 private val MontageGreen = Color(0xFF00E676)
 private val MontageRed = Color(0xFFFF1744)
-private val MontageText = Color(0xFFE2E8F0)
+private val MontageMagenta = Color(0xFFE040FB)
+private val MontageBlueGlow = Color(0xFF40C4FF)
+private val MontageText = Color(0xFFF1F5F9)
 private val MontageMuted = Color(0xFF64748B)
-private val MontageInk = Color(0xFF04070C)
+private val MontageInk = Color(0xFF050811)
 
 data class TimbrePresetOption(
     val presetIndex: Int,
@@ -986,22 +992,133 @@ private fun formatDb(vol01: Float): String {
 }
 
 @Composable
+private fun ColorLedEncoderKnob(
+    label: String,
+    value01: Float,
+    accentColor: Color,
+    onChange01: (Float) -> Unit,
+    onResetCenter: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clamped = value01.coerceIn(0f, 1f)
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .pointerInput(clamped) {
+                    detectTapGestures(onDoubleTap = { onResetCenter() })
+                }
+                .pointerInput(clamped) {
+                    detectHorizontalDragGestures { change, dragAmount ->
+                        change.consume()
+                        val delta = dragAmount / 70f
+                        onChange01((clamped + delta).coerceIn(0f, 1f))
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeW = 2.6.dp.toPx()
+                val pad = strokeW * 0.75f
+                val arcSize = Size(size.width - pad * 2f, size.height - pad * 2f)
+                val startAngle = 135f
+                val sweepFull = 270f
+
+                drawArc(
+                    color = Color(0xFF1A2538),
+                    startAngle = startAngle,
+                    sweepAngle = sweepFull,
+                    useCenter = false,
+                    topLeft = Offset(pad, pad),
+                    size = arcSize,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+
+                drawArc(
+                    color = accentColor,
+                    startAngle = startAngle,
+                    sweepAngle = sweepFull * clamped,
+                    useCenter = false,
+                    topLeft = Offset(pad, pad),
+                    size = arcSize,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+
+                val radius = (size.minDimension * 0.30f)
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF334155), Color(0xFF0B101B)),
+                        center = Offset(cx - 2f, cy - 2f),
+                        radius = radius * 1.4f
+                    ),
+                    radius = radius,
+                    center = Offset(cx, cy)
+                )
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.75f),
+                    radius = radius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+
+                val angleRad = ((startAngle + (sweepFull * clamped)) * PI / 180.0)
+                val px = cx + (radius * 0.78f * cos(angleRad)).toFloat()
+                val py = cy + (radius * 0.78f * sin(angleRad)).toFloat()
+                drawLine(
+                    color = MontageText,
+                    start = Offset(cx, cy),
+                    end = Offset(px, py),
+                    strokeWidth = 1.8.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .width(12.dp)
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(accentColor)
+        )
+
+        Text(
+            text = label,
+            fontSize = 6.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            color = MontageMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun LiveTimbreWaveMeter(
     volume01: Float,
     isAudiblyActive: Boolean,
     isSoundingNow: Boolean,
     activeNoteCount: Int,
+    accentColor: Color,
     modifier: Modifier = Modifier
 ) {
     val targetLevel = when {
         !isAudiblyActive -> 0f
-        isSoundingNow -> (volume01.coerceIn(0f, 1f) * (0.78f + (activeNoteCount.coerceIn(1, 5) * 0.055f))).coerceIn(0.18f, 1f)
+        isSoundingNow -> (volume01.coerceIn(0f, 1f) * (0.78f + (activeNoteCount.coerceIn(1, 5) * 0.055f))).coerceIn(0.20f, 1f)
         else -> (volume01.coerceIn(0f, 1f) * 0.14f).coerceIn(0f, 0.14f)
     }
 
     val animatedLevel by animateFloatAsState(
         targetValue = targetLevel,
-        animationSpec = tween(durationMillis = if (isSoundingNow) 75 else 240),
+        animationSpec = tween(durationMillis = if (isSoundingNow) 70 else 240),
         label = "vu_level"
     )
 
@@ -1010,7 +1127,7 @@ private fun LiveTimbreWaveMeter(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isSoundingNow) 420 else 1800, easing = LinearEasing),
+            animation = tween(durationMillis = if (isSoundingNow) 380 else 1800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "wave_phase"
@@ -1022,7 +1139,7 @@ private fun LiveTimbreWaveMeter(
             .background(MontageWell)
             .border(
                 width = 1.dp,
-                color = if (isSoundingNow && isAudiblyActive) MontageCyan else MontageBorder,
+                color = if (isSoundingNow && isAudiblyActive) accentColor else MontageBorder,
                 shape = RoundedCornerShape(6.dp)
             )
             .padding(3.dp)
@@ -1039,8 +1156,8 @@ private fun LiveTimbreWaveMeter(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            MontageGreen.copy(alpha = 0.32f),
-                            MontageCyan.copy(alpha = 0.24f),
+                            MontageGreen.copy(alpha = 0.35f),
+                            accentColor.copy(alpha = 0.28f),
                             MontageCyanDim.copy(alpha = 0.12f)
                         ),
                         startY = topY,
@@ -1063,12 +1180,12 @@ private fun LiveTimbreWaveMeter(
                 val isLit = segIdxFromBottom < litCount
                 val segColor = when {
                     !isLit -> Color(0xFF141E2E)
-                    segIdxFromBottom >= 10 -> MontageAmber
+                    segIdxFromBottom >= 10 -> MontageRed
                     segIdxFromBottom >= 7 -> MontageGreen
-                    else -> MontageCyan
+                    else -> accentColor
                 }
                 drawRoundRect(
-                    color = segColor.copy(alpha = if (isLit) 0.55f else 0.45f),
+                    color = segColor.copy(alpha = if (isLit) 0.72f else 0.45f),
                     topLeft = Offset(1.dp.toPx(), y),
                     size = Size((w - 2.dp.toPx()).coerceAtLeast(1f), segH),
                     cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
@@ -1077,7 +1194,7 @@ private fun LiveTimbreWaveMeter(
 
             val centerX = w * 0.5f
             val amp = if (isSoundingNow && isAudiblyActive) {
-                (w * 0.34f * volume01.coerceIn(0.25f, 1f))
+                (w * 0.35f * volume01.coerceIn(0.25f, 1f))
             } else if (isAudiblyActive) {
                 w * 0.08f
             } else {
@@ -1100,11 +1217,11 @@ private fun LiveTimbreWaveMeter(
                 path = wavePath,
                 color = when {
                     !isAudiblyActive -> MontageMuted.copy(alpha = 0.35f)
-                    isSoundingNow -> MontageCyan
-                    else -> MontageCyanDim.copy(alpha = 0.65f)
+                    isSoundingNow -> MontageGreen
+                    else -> accentColor.copy(alpha = 0.70f)
                 },
                 style = Stroke(
-                    width = if (isSoundingNow && isAudiblyActive) 1.8.dp.toPx() else 1.1.dp.toPx(),
+                    width = if (isSoundingNow && isAudiblyActive) 1.9.dp.toPx() else 1.1.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             )
@@ -1118,6 +1235,7 @@ private fun SlimMontageFader(
     active: Boolean,
     isSoundingNow: Boolean,
     activeNoteCount: Int,
+    accentColor: Color,
     faderHeight: Dp,
     onActivateChannel: () -> Unit,
     onDraggingChange: (Boolean) -> Unit,
@@ -1128,7 +1246,7 @@ private fun SlimMontageFader(
     val clamped = value01.coerceIn(0f, 1f)
     var trackHeightPx by remember { mutableIntStateOf(1) }
     val density = LocalDensity.current
-    val safeHeight = faderHeight.coerceIn(54.dp, 210.dp)
+    val safeHeight = faderHeight.coerceIn(52.dp, 200.dp)
     val thumbHeightDp = 18.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
 
@@ -1142,12 +1260,12 @@ private fun SlimMontageFader(
         modifier = modifier
             .fillMaxWidth()
             .height(safeHeight),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .width(28.dp)
+                .width(26.dp)
                 .fillMaxHeight()
                 .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
                 .pointerInput(Unit) {
@@ -1184,7 +1302,7 @@ private fun SlimMontageFader(
         ) {
             Box(
                 modifier = Modifier
-                    .padding(vertical = 4.dp)
+                    .padding(vertical = 3.dp)
                     .width(4.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(2.dp))
@@ -1194,14 +1312,14 @@ private fun SlimMontageFader(
 
             Box(
                 modifier = Modifier
-                    .padding(vertical = 4.dp)
+                    .padding(vertical = 3.dp)
                     .width(4.dp)
                     .fillMaxHeight(clamped)
                     .clip(RoundedCornerShape(2.dp))
                     .background(
                         Brush.verticalGradient(
                             colors = if (active) {
-                                listOf(MontageCyan, MontageCyanDim)
+                                listOf(MontageGreen, accentColor)
                             } else {
                                 listOf(MontageMuted, Color(0xFF2C394B))
                             }
@@ -1221,22 +1339,22 @@ private fun SlimMontageFader(
                     .clip(RoundedCornerShape(5.dp))
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color(0xFF212E3D), Color(0xFF090E16))
+                            colors = listOf(Color(0xFF334155), Color(0xFF0B111C))
                         )
                     )
                     .border(
                         width = 1.2.dp,
-                        color = if (active) MontageCyan else MontageMuted,
+                        color = if (active) accentColor else MontageMuted,
                         shape = RoundedCornerShape(5.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.68f)
+                        .fillMaxWidth(0.70f)
                         .height(2.dp)
                         .clip(RoundedCornerShape(1.dp))
-                        .background(if (active) MontageCyan else MontageMuted)
+                        .background(if (active) MontageText else MontageMuted)
                 )
             }
         }
@@ -1251,7 +1369,7 @@ private fun SlimMontageFader(
             listOf("+6", "0", "-12", "-24").forEach { mark ->
                 Text(
                     text = mark,
-                    fontSize = 6.5.sp,
+                    fontSize = 6.sp,
                     fontFamily = FontFamily.Monospace,
                     color = MontageMuted
                 )
@@ -1263,6 +1381,7 @@ private fun SlimMontageFader(
             isAudiblyActive = active,
             isSoundingNow = isSoundingNow,
             activeNoteCount = activeNoteCount,
+            accentColor = accentColor,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -1296,6 +1415,7 @@ private fun MontageChannelStrip(
     modifier: Modifier = Modifier
 ) {
     var localVolume by remember(layer.index) { mutableFloatStateOf(layer.volume01) }
+    var toneFxValue by remember(layer.index) { mutableFloatStateOf(0.55f) }
     var isDragging by remember(layer.index) { mutableStateOf(false) }
     var activeTopPanel by remember(layer.index) { mutableStateOf("NONE") }
 
@@ -1303,6 +1423,10 @@ private fun MontageChannelStrip(
         if (!isDragging) {
             localVolume = layer.volume01
         }
+    }
+
+    val channelAccent = remember(layer.index) {
+        listOf(MontageCyan, MontageMagenta, MontageGreen, MontageAmber, MontageBlueGlow)[layer.index % 5]
     }
 
     val isEnabled = layer.enabled
@@ -1322,22 +1446,30 @@ private fun MontageChannelStrip(
             .width(cardWidth)
             .fillMaxHeight()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (isAudiblyActive) MontageCardActive else MontageCard)
+            .background(
+                Brush.verticalGradient(
+                    colors = if (isAudiblyActive) {
+                        listOf(MontageCardActive, MontageCard)
+                    } else {
+                        listOf(MontageCard, MontageWell)
+                    }
+                )
+            )
             .border(
-                width = if (isSoundingNow && isAudiblyActive) 1.5.dp else if (isAudiblyActive || isSolo) 1.1.dp else 1.dp,
+                width = if (isSoundingNow && isAudiblyActive) 1.5.dp else if (isAudiblyActive || isSolo) 1.2.dp else 1.dp,
                 color = when {
-                    isSoundingNow && isAudiblyActive -> MontageCyan
+                    isSoundingNow && isAudiblyActive -> MontageGreen
                     isSolo -> MontageAmber
-                    isAudiblyActive -> MontageCyan.copy(alpha = 0.7f)
+                    isAudiblyActive -> channelAccent.copy(alpha = 0.8f)
                     else -> MontageBorder
                 },
                 shape = RoundedCornerShape(10.dp)
             )
-            .padding(horizontal = 5.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // CAMADA SUPERIOR 1: Canal + Atalhos de Configurações
+        // 1. CABEÇALHO DO CANAL + BOTÕES DE CONFIGURAÇÃO
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1348,15 +1480,32 @@ private fun MontageChannelStrip(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
-                color = if (isAudiblyActive) MontageCyan else MontageText
+                color = channelAccent
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
+                        .background(MontageWell)
+                        .border(0.7.dp, MontageCyan.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                        .clickable { onOpenAudioPlateForChannel(layer.index) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "ÁUDIO",
+                        fontSize = 6.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageCyan
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
                         .background(if (activeTopPanel == "CFG") MontageAmber else MontageWell)
-                        .border(0.8.dp, MontageAmber, RoundedCornerShape(4.dp))
+                        .border(0.7.dp, MontageAmber, RoundedCornerShape(4.dp))
                         .clickable {
                             activeTopPanel = if (activeTopPanel == "CFG") "NONE" else "CFG"
                         }
@@ -1364,141 +1513,78 @@ private fun MontageChannelStrip(
                 ) {
                     Text(
                         text = "CFG",
-                        fontSize = 7.sp,
+                        fontSize = 6.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = if (activeTopPanel == "CFG") MontageInk else MontageAmber
                     )
                 }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (activeTopPanel == "MIX") MontageCyan else MontageWell)
-                        .border(0.8.dp, MontageCyan, RoundedCornerShape(4.dp))
-                        .clickable {
-                            activeTopPanel = if (activeTopPanel == "MIX") "NONE" else "MIX"
-                        }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "MIX",
-                        fontSize = 7.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (activeTopPanel == "MIX") MontageInk else MontageCyan
-                    )
-                }
             }
         }
 
-        // CAMADA SUPERIOR 2: Linha rápida de status/configuração (ÁUDIO / MUTE / SOLO / PAN)
+        // 2. KNOBS COLORIDOS NO ESTILO DO CONTROLADOR (PAN + COR/FX)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(MontageWell)
+                .border(0.7.dp, MontageBorder, RoundedCornerShape(6.dp))
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MontageWell)
-                    .border(0.7.dp, MontageCyan.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                    .clickable { onOpenAudioPlateForChannel(layer.index) }
-                    .padding(vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "ÁUDIO",
-                    fontSize = 6.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = MontageCyan,
-                    maxLines = 1
-                )
-            }
+            ColorLedEncoderKnob(
+                label = "PAN:$panLabel",
+                value01 = ((panValue + 1f) * 0.5f).coerceIn(0f, 1f),
+                accentColor = MontageMagenta,
+                onChange01 = { norm ->
+                    onChangePan((norm * 2f) - 1f)
+                },
+                onResetCenter = { onChangePan(0f) }
+            )
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (!isEnabled) MontageRed else MontageWell)
-                    .border(0.7.dp, if (!isEnabled) MontageRed else MontageBorder, RoundedCornerShape(4.dp))
-                    .clickable { onToggleEnabled(!isEnabled) }
-                    .padding(vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (!isEnabled) "M:ON" else "MUTE",
-                    fontSize = 6.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (!isEnabled) MontageText else MontageRed,
-                    maxLines = 1
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (isSolo) MontageAmber else MontageWell)
-                    .border(0.7.dp, MontageAmber, RoundedCornerShape(4.dp))
-                    .clickable(onClick = onToggleSolo)
-                    .padding(vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (isSolo) "S:ON" else "SOLO",
-                    fontSize = 6.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (isSolo) MontageInk else MontageAmber,
-                    maxLines = 1
-                )
-            }
+            ColorLedEncoderKnob(
+                label = "BRILHO",
+                value01 = toneFxValue,
+                accentColor = channelAccent,
+                onChange01 = { toneFxValue = it },
+                onResetCenter = { toneFxValue = 0.5f }
+            )
         }
 
-        // CAMADA LOGO ACIMA DO FADER: Nome do timbre que está rodando
+        // 3. VISOR DO TIMBRE RODANDO (TOQUE PARA TROCAR)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
-                .background(if (isAudiblyActive) MontageWell else MontageBg)
+                .background(if (isAudiblyActive) MontageCardActive else MontageWell)
                 .border(
                     width = if (isSoundingNow && isAudiblyActive) 1.2.dp else 0.9.dp,
-                    color = if (isSoundingNow && isAudiblyActive) MontageGreen else if (isAudiblyActive) MontageCyan else MontageBorder,
+                    color = if (isSoundingNow && isAudiblyActive) MontageGreen else channelAccent.copy(alpha = 0.7f),
                     shape = RoundedCornerShape(6.dp)
                 )
                 .clickable {
                     if (!isEnabled) onToggleEnabled(true)
                     onOpenTimbre(layer.index)
                 }
-                .padding(horizontal = 5.dp, vertical = 4.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .width(6.dp)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(
-                            when {
-                                isSoundingNow && isAudiblyActive -> MontageGreen
-                                isSolo -> MontageAmber
-                                isAudiblyActive -> MontageCyan
-                                else -> MontageMuted
-                            }
-                        )
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isSoundingNow && isAudiblyActive) MontageGreen else channelAccent)
                 )
                 Text(
                     text = presetDisplayName,
                     fontSize = 8.5.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (isAudiblyActive) MontageCyan else MontageText,
+                    color = if (isAudiblyActive) MontageText else MontageMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -1506,251 +1592,229 @@ private fun MontageChannelStrip(
             }
         }
 
-        val innerAreaHeight = (faderHeight - 16.dp).coerceIn(50.dp, 185.dp)
+        val innerAreaHeight = (faderHeight - 36.dp).coerceIn(48.dp, 165.dp)
 
-        // CORPO DO FADER: Configurações expandidas OU Fader de Volume + Ondas do Timbre
-        when (activeTopPanel) {
-            "CFG" -> {
-                Column(
+        // 4. FADER + ONDAS DO TIMBRE (OU MENU DE CONFIGURAÇÃO DO CANAL)
+        if (activeTopPanel == "CFG") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(innerAreaHeight)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(innerAreaHeight)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(MontageCardActive)
-                            .border(0.9.dp, MontageCyan, RoundedCornerShape(5.dp))
-                            .clickable {
-                                activeTopPanel = "NONE"
-                                if (!isEnabled) onToggleEnabled(true)
-                                onOpenTimbre(layer.index)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "1. TROCAR TIMBRE",
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageCyan,
-                            maxLines = 1
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(MontageWell)
-                            .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
-                            .clickable {
-                                activeTopPanel = "NONE"
-                                onOpenConfig(layer.index)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "2. OITAVA / FAIXA",
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageText,
-                            maxLines = 1
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(MontageWell)
-                            .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
-                            .clickable {
-                                activeTopPanel = "NONE"
-                                onLearnMidi(volKey, "Volume P$chNum")
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "3. MIDI ($ccTag)",
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageAmber,
-                            maxLines = 1
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(MontageWell)
-                            .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
-                            .clickable {
-                                activeTopPanel = "NONE"
-                                onImportSlotSf(layer.index)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "4. IMPORTAR .SF2",
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MontageText,
-                            maxLines = 1
-                        )
-                    }
-
-                    if (canAddMoreFaders) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(MontageWell)
-                                .border(0.8.dp, MontageGreen.copy(alpha = 0.7f), RoundedCornerShape(5.dp))
-                                .clickable {
-                                    activeTopPanel = "NONE"
-                                    onAddNextFader()
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "5. + FADER",
-                                fontSize = 7.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = MontageGreen,
-                                maxLines = 1
-                            )
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MontageCardActive)
+                        .border(0.9.dp, MontageCyan, RoundedCornerShape(5.dp))
+                        .clickable {
+                            activeTopPanel = "NONE"
+                            if (!isEnabled) onToggleEnabled(true)
+                            onOpenTimbre(layer.index)
                         }
-                    }
-                }
-            }
-
-            "MIX" -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(innerAreaHeight)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(MontageWell)
-                        .border(1.dp, MontageCyan.copy(alpha = 0.75f), RoundedCornerShape(7.dp))
-                        .padding(5.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .padding(horizontal = 5.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "PAN · $panLabel",
+                        text = "1. TIMBRES",
                         fontSize = 7.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = MontageGreen
+                        color = MontageCyan,
+                        maxLines = 1
                     )
+                }
 
-                    Slider(
-                        value = panValue.coerceIn(-1f, 1f),
-                        valueRange = -1f..1f,
-                        onValueChange = onChangePan,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MontageGreen,
-                            activeTrackColor = MontageGreen,
-                            inactiveTrackColor = MontageCard
-                        )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MontageWell)
+                        .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
+                        .clickable {
+                            activeTopPanel = "NONE"
+                            onOpenConfig(layer.index)
+                        }
+                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "2. OITAVA/FAIXA",
+                        fontSize = 7.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageText,
+                        maxLines = 1
                     )
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MontageCard)
-                                .clickable { onChangePan(-1f) }
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Text("E", fontSize = 7.sp, fontWeight = FontWeight.Bold, color = MontageText)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MontageWell)
+                        .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
+                        .clickable {
+                            activeTopPanel = "NONE"
+                            onLearnMidi(volKey, "Volume P$chNum")
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MontageCard)
-                                .clickable { onChangePan(0f) }
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Text("C", fontSize = 7.sp, fontWeight = FontWeight.Bold, color = MontageCyan)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MontageCard)
-                                .clickable { onChangePan(1f) }
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Text("D", fontSize = 7.sp, fontWeight = FontWeight.Bold, color = MontageText)
-                        }
-                    }
+                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "3. MIDI ($ccTag)",
+                        fontSize = 7.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageAmber,
+                        maxLines = 1
+                    )
+                }
 
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MontageWell)
+                        .border(0.8.dp, MontageBorder, RoundedCornerShape(5.dp))
+                        .clickable {
+                            activeTopPanel = "NONE"
+                            onImportSlotSf(layer.index)
+                        }
+                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "4. IMPORTAR SF2",
+                        fontSize = 7.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = MontageText,
+                        maxLines = 1
+                    )
+                }
+
+                if (canAddMoreFaders) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MontageCardActive)
-                            .border(0.8.dp, MontageCyan, RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(MontageWell)
+                            .border(0.8.dp, MontageGreen.copy(alpha = 0.7f), RoundedCornerShape(5.dp))
                             .clickable {
                                 activeTopPanel = "NONE"
-                                onOpenAudioPlateForChannel(layer.index)
+                                onAddNextFader()
                             }
-                            .padding(vertical = 3.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 5.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "PLACA / BUFFER",
-                            fontSize = 7.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            text = "5. + FADER",
+                            fontSize = 7.5.sp,
+                            fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
-                            color = MontageCyan
+                            color = MontageGreen,
+                            maxLines = 1
                         )
                     }
                 }
             }
+        } else {
+            SlimMontageFader(
+                value01 = localVolume,
+                active = isAudiblyActive,
+                isSoundingNow = isSoundingNow,
+                activeNoteCount = activeNoteCount,
+                accentColor = channelAccent,
+                faderHeight = innerAreaHeight,
+                onActivateChannel = {
+                    if (!isEnabled) {
+                        onToggleEnabled(true)
+                    }
+                },
+                onDraggingChange = { isDragging = it },
+                onValueChange = { newVol ->
+                    val clampedVol = newVol.coerceIn(0f, 1f)
+                    localVolume = clampedVol
+                    onChangeVolume(clampedVol)
+                },
+                onValueChangeFinished = onSaveVolume
+            )
+        }
 
-            else -> {
-                SlimMontageFader(
-                    value01 = localVolume,
-                    active = isAudiblyActive,
-                    isSoundingNow = isSoundingNow,
-                    activeNoteCount = activeNoteCount,
-                    faderHeight = innerAreaHeight,
-                    onActivateChannel = {
-                        if (!isEnabled) {
-                            onToggleEnabled(true)
-                        }
-                    },
-                    onDraggingChange = { isDragging = it },
-                    onValueChange = { newVol ->
-                        val clampedVol = newVol.coerceIn(0f, 1f)
-                        localVolume = clampedVol
-                        onChangeVolume(clampedVol)
-                    },
-                    onValueChangeFinished = onSaveVolume
-                )
+        // 5. BOTÕES INFERIORES COM BARRA DE LED (MUTE & SOLO)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (isSolo) MontageAmber.copy(alpha = 0.22f) else MontageWell)
+                    .border(0.8.dp, if (isSolo) MontageAmber else MontageBorder, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onToggleSolo)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                ) {
+                    Text(
+                        text = if (isSolo) "SOLO ON" else "SOLO",
+                        fontSize = 6.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (isSolo) MontageAmber else MontageText,
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.75f)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (isSolo) MontageAmber else MontageGreen.copy(alpha = 0.75f))
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (!isEnabled) MontageRed.copy(alpha = 0.24f) else MontageWell)
+                    .border(0.8.dp, if (!isEnabled) MontageRed else MontageBorder, RoundedCornerShape(4.dp))
+                    .clickable { onToggleEnabled(!isEnabled) }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                ) {
+                    Text(
+                        text = if (!isEnabled) "MUTE ON" else "MUTE",
+                        fontSize = 6.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (!isEnabled) MontageRed else MontageText,
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.75f)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (!isEnabled) MontageRed else MontageMagenta.copy(alpha = 0.8f))
+                    )
+                }
             }
         }
 
-        // RODAPÉ DO CANAL: Volume % + dB + Pan atual
         Text(
-            text = "$volPct% · $dbText · $panLabel",
+            text = "$volPct% · $dbText",
             fontSize = 6.5.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
-            color = if (isSoundingNow && isAudiblyActive) MontageGreen else if (isAudiblyActive) MontageCyan else MontageMuted,
+            color = if (isSoundingNow && isAudiblyActive) MontageGreen else channelAccent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1973,7 +2037,7 @@ fun FadersTab(
         ) {
             if (isPortrait) {
                 val topAreaHeight = screenHeight * 0.62f
-                val faderHeight = (topAreaHeight - 92.dp).coerceIn(60.dp, 165.dp)
+                val faderHeight = (topAreaHeight - 96.dp).coerceIn(56.dp, 160.dp)
                 val cardWidth = ((screenWidth - 12.dp) / 4f).coerceIn(84.dp, 118.dp)
 
                 Row(
@@ -2048,7 +2112,7 @@ fun FadersTab(
                 val availableWidth = screenWidth - (spacingDp * (cols - 1))
                 val cardWidth = (availableWidth / cols.toFloat()).coerceIn(72.dp, 136.dp)
                 val faderSectionHeight = screenHeight * 0.68f
-                val faderHeight = (faderSectionHeight - 58.dp).coerceIn(54.dp, 150.dp)
+                val faderHeight = (faderSectionHeight - 62.dp).coerceIn(52.dp, 145.dp)
 
                 Row(
                     modifier = Modifier
