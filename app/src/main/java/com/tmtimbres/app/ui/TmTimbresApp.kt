@@ -231,20 +231,25 @@ private fun listSf2FilesFromTreeUri(context: Context, treeUri: Uri): List<Extern
     return result.sortedBy { it.displayName.lowercase() }
 }
 
+private fun buildLocalSf2File(context: Context, displayName: String): File? {
+    val cleaned = displayName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    if (cleaned.isBlank() || cleaned == "." || cleaned == "..") return null
+    val fileName = if (cleaned.endsWith(".sf2", ignoreCase = true)) cleaned else "$cleaned.sf2"
+    val dir = File(context.filesDir, "sf2_library").apply { mkdirs() }
+    val target = File(dir, fileName)
+    return if (target.absolutePath == dir.absolutePath) null else target
+}
+
 private fun copyUriToLocalSf2(context: Context, uri: Uri, displayName: String): File? {
     return runCatching {
-        val dir = File(context.filesDir, "sf2_library").apply { mkdirs() }
-        val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
-            if (it.endsWith(".sf2", ignoreCase = true)) it else "$it.sf2"
-        }
-        val targetFile = File(dir, safeName)
+        val targetFile = buildLocalSf2File(context, displayName) ?: return@runCatching null
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(targetFile).use { output ->
                 input.copyTo(output)
                 output.flush()
             }
         }
-        if (targetFile.exists() && targetFile.length() > 0L) targetFile else null
+        if (targetFile.isFile && targetFile.length() > 0L) targetFile else null
     }.getOrNull()
 }
 
@@ -485,22 +490,38 @@ fun TmTimbresApp(
             layers[updatedLayer.index] = updatedLayer
         }
         scope.launch(Dispatchers.IO) {
+            val label = updatedLayer.sfLabel.trim()
             val localFile: File? = when {
-                updatedLayer.sfPath.isNotBlank() && File(updatedLayer.sfPath).exists() && File(updatedLayer.sfPath).length() > 0L ->
+                updatedLayer.sfPath.isNotBlank() && File(updatedLayer.sfPath).isFile && File(updatedLayer.sfPath).length() > 0L ->
                     File(updatedLayer.sfPath)
-                else -> {
-                    val uri = uriOverride ?: sfUriByLabel[updatedLayer.sfLabel]
-                    if (uri != null && updatedLayer.sfLabel.isNotBlank()) {
-                        copyUriToLocalSf2(context, uri, updatedLayer.sfLabel)
+                label.isNotBlank() -> {
+                    val candidate = buildLocalSf2File(context, label)
+                    if (candidate != null && candidate.isFile && candidate.length() > 0L) {
+                        candidate
                     } else {
-                        val safeName = updatedLayer.sfLabel.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                        val candidate = File(context.filesDir, "sf2_library/$safeName")
-                        if (candidate.exists() && candidate.length() > 0L) candidate else null
+                        var uri = uriOverride ?: sfUriByLabel[label]
+                        if (uri == null && !externalFolderUriString.isNullOrBlank()) {
+                            val treeUri = runCatching { Uri.parse(externalFolderUriString) }.getOrNull()
+                            if (treeUri != null) {
+                                val found = listSf2FilesFromTreeUri(context, treeUri)
+                                    .firstOrNull {
+                                        it.displayName.equals(label, ignoreCase = true) ||
+                                            it.displayName.substringBeforeLast(".").equals(label, ignoreCase = true)
+                                    }
+                                if (found != null) {
+                                    sfUriByLabel[label] = found.uri
+                                    sfUriByLabel[found.displayName] = found.uri
+                                    uri = found.uri
+                                }
+                            }
+                        }
+                        if (uri != null) copyUriToLocalSf2(context, uri, label) else null
                     }
                 }
+                else -> null
             }
 
-            if (localFile != null && localFile.exists()) {
+            if (localFile != null && localFile.isFile && localFile.length() > 0L) {
                 val loadedOk = audioEngine.loadLayerSoundFont(updatedLayer.index, localFile.absolutePath)
                 withContext(Dispatchers.Main) {
                     if (updatedLayer.index in layers.indices) {
@@ -520,12 +541,12 @@ fun TmTimbresApp(
                         Toast.LENGTH_SHORT
                     ).show()
                 }
-            } else if (updatedLayer.sfLabel.isNotBlank()) {
+            } else if (label.isNotBlank()) {
                 withContext(Dispatchers.Main) {
-                    lastMidiStatus = "Sem acesso ao ficheiro ${updatedLayer.sfLabel}"
+                    lastMidiStatus = "Ficheiro não encontrado: $label"
                     Toast.makeText(
                         context,
-                        "Não foi possível copiar/abrir ${updatedLayer.sfLabel}. Re-selecione a pasta.",
+                        "P${updatedLayer.index + 1}: Ficheiro '$label' não encontrado. Clique em LER PASTA.",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -618,7 +639,7 @@ fun TmTimbresApp(
             isScanningFolder = true
             scanCurrentIndex = 0
             scanTotalCount = 0
-            scanCurrentFileName = "Buscando arquivos .sf2..."
+            scanCurrentFileName = "A procurar ficheiros .sf2..."
 
             val entries = withContext(Dispatchers.IO) {
                 listSf2FilesFromTreeUri(context, uri)
@@ -629,7 +650,7 @@ fun TmTimbresApp(
                 scanCurrentIndex = 0
                 scanTotalCount = 0
                 scanCurrentFileName = ""
-                lastMidiStatus = "Pasta sem arquivos .sf2 ou sem permissão"
+                lastMidiStatus = "Pasta sem ficheiros .sf2 ou sem permissão"
                 Toast.makeText(context, "Nenhum .sf2 encontrado na pasta.", Toast.LENGTH_SHORT).show()
                 return@launch
             }
@@ -664,7 +685,7 @@ fun TmTimbresApp(
             lastMidiStatus = "Pasta lida: ${entries.size} arq / $totalAdded timbres"
             Toast.makeText(
                 context,
-                "Leitura concluída: ${entries.size} arquivos ($totalAdded timbres)",
+                "Leitura concluída: ${entries.size} ficheiros ($totalAdded timbres)",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -840,7 +861,7 @@ fun TmTimbresApp(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "LENDO PASTA ($scanCurrentIndex/$scanTotalCount): $scanCurrentFileName",
+                    text = "A LER PASTA ($scanCurrentIndex/$scanTotalCount): $scanCurrentFileName",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
@@ -981,7 +1002,7 @@ fun TmTimbresApp(
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "MAPEANDO: ${midiLearnLabel ?: ""} (TOCAR PARA CANCELAR)",
+                        text = "A MAPEAR: ${midiLearnLabel ?: ""} (TOCAR PARA CANCELAR)",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -1045,7 +1066,7 @@ fun TmTimbresApp(
                             midiLearnKey = key
                             midiLearnLabel = label
                             isListeningMidi = true
-                            lastMidiStatus = "Aguardando sinal MIDI para $label..."
+                            lastMidiStatus = "A aguardar sinal MIDI para $label..."
                         },
                         onLayerChanged = { updated ->
                             applyLayerToEngine(updated)
