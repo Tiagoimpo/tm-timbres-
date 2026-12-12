@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.midi.MidiDeviceInfo
+import android.media.midi.MidiManager
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,7 +24,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
@@ -403,10 +408,10 @@ fun TmTimbresApp(
                 add(
                     LayerUiState(
                         index = i,
-                        enabled = i == 0,
-                        volume01 = if (i == 0) 0.85f else 0.75f,
-                        presetName = if (i == 0) "Grand Piano" else "Timbre ${i + 1}",
-                        sfLabel = "GeneralUser.sf2"
+                        enabled = false,
+                        volume01 = 0.85f,
+                        presetName = "Sem Timbre",
+                        sfLabel = ""
                     )
                 )
             }
@@ -416,6 +421,8 @@ fun TmTimbresApp(
     var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceAtLeast(1)) }
     var activeTab by remember { mutableIntStateOf(0) }
     var showAudioMidi by remember { mutableStateOf(false) }
+    var showStartupConfirm by remember { mutableStateOf(false) }
+    var audioMidiConfirmed by remember { mutableStateOf(false) }
     var masterVol by remember { mutableFloatStateOf(prefs.getFloat("master_vol", 0.85f).coerceIn(0f, 1f)) }
     var muted by remember { mutableStateOf(prefs.getBoolean("master_muted", false)) }
     var sustain by remember { mutableStateOf(false) }
@@ -426,7 +433,7 @@ fun TmTimbresApp(
     var isListeningMidi by remember { mutableStateOf(false) }
     var midiLearnKey by remember { mutableStateOf<String?>(null) }
     var midiLearnLabel by remember { mutableStateOf<String?>(null) }
-    var lastMidiStatus by remember { mutableStateOf("MIDI Pronto") }
+    var lastMidiStatus by remember { mutableStateOf("Sem timbres de fábrica · Carregue .SF2") }
 
     var externalFolderUriString by remember { mutableStateOf(prefs.getString("external_sf_folder_uri", null)) }
     var isScanningFolder by remember { mutableStateOf(false) }
@@ -439,20 +446,12 @@ fun TmTimbresApp(
     var importTargetSlot by remember { mutableStateOf<Int?>(null) }
     var isImportingPreset by remember { mutableStateOf(false) }
 
-    val timbreOptions = remember {
-        mutableStateListOf(
-            TimbrePresetOption(0, "Grand Piano", "GeneralUser.sf2"),
-            TimbrePresetOption(1, "Bright Piano", "GeneralUser.sf2"),
-            TimbrePresetOption(2, "Piano Pad", "GeneralUser.sf2"),
-            TimbrePresetOption(3, "Electric Piano DX7", "DX_Collection.sf2"),
-            TimbrePresetOption(4, "Rhodes Stage", "DX_Collection.sf2"),
-            TimbrePresetOption(5, "Warm Strings", "Strings_Pads.sf2"),
-            TimbrePresetOption(6, "Lush Pad", "Strings_Pads.sf2")
-        )
-    }
+    val timbreOptions = remember { mutableStateListOf<TimbrePresetOption>() }
 
     val audioDevices = remember { mutableStateListOf<AudioDeviceEntry>() }
+    val midiPorts = remember { mutableStateListOf<MidiPortOption>() }
     var selectedAudioId by remember { mutableIntStateOf(-1) }
+    var selectedMidiId by remember { mutableIntStateOf(-1) }
     var bufferBursts by remember { mutableIntStateOf(3) }
     var latencyMs by remember { mutableFloatStateOf(12.0f) }
 
@@ -460,6 +459,26 @@ fun TmTimbresApp(
         val clamped = newCount.coerceIn(1, layers.size)
         visibleFaders = clamped
         prefs.edit().putInt("visible_faders", clamped).apply()
+    }
+
+    fun refreshMidiPortsList() {
+        val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
+        midiPorts.clear()
+        val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
+        } else {
+            @Suppress("DEPRECATION")
+            mm.devices.orEmpty().toList()
+        }
+        infos.forEachIndexed { idx, info ->
+            val name = info.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
+                ?.takeIf { it.isNotBlank() }
+                ?: "Controlador MIDI ${idx + 1}"
+            midiPorts.add(MidiPortOption(id = info.id, label = name))
+        }
+        if (selectedMidiId == -1 && midiPorts.isNotEmpty()) {
+            selectedMidiId = midiPorts.first().id
+        }
     }
 
     fun refreshAudioDevicesList() {
@@ -492,6 +511,18 @@ fun TmTimbresApp(
         if (selectedAudioId == -1 && audioDevices.isNotEmpty()) {
             selectedAudioId = audioDevices.firstOrNull { it.isUsbPlate }?.id ?: audioDevices.first().id
         }
+        refreshMidiPortsList()
+    }
+
+    fun confirmAudioAndMidi() {
+        audioMidiConfirmed = true
+        val chosenAudio = audioDevices.find { it.id == selectedAudioId }?.label ?: "Padrão"
+        val chosenMidi = midiPorts.find { it.id == selectedMidiId }?.label ?: "Sem MIDI"
+        prefs.edit()
+            .putInt("selected_audio_id", selectedAudioId)
+            .putInt("selected_midi_id", selectedMidiId)
+            .apply()
+        lastMidiStatus = "OK: $chosenAudio · $chosenMidi"
     }
 
     fun startExternalFolderScan(uri: Uri) {
@@ -602,7 +633,7 @@ fun TmTimbresApp(
         }
         if (!muted) {
             layers.forEach { layer ->
-                if (layer.enabled && note in layer.minKey..layer.maxKey) {
+                if (layer.enabled && layer.sfLabel.isNotBlank() && note in layer.minKey..layer.maxKey) {
                     val shifted = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
                     audioEngine.noteOn(layer.index, shifted, velocity * layer.volume01 * masterVol)
                 }
@@ -643,7 +674,7 @@ fun TmTimbresApp(
             when (action) {
                 "vol" -> {
                     val v = normalizedValue.coerceIn(0f, 1f)
-                    layers[slotIdx] = current.copy(volume01 = v, enabled = if (v > 0.01f) true else current.enabled)
+                    layers[slotIdx] = current.copy(volume01 = v, enabled = if (v > 0.01f && current.sfLabel.isNotBlank()) true else current.enabled)
                 }
                 "mute" -> {
                     if (normalizedValue > 0.5f) {
@@ -653,7 +684,7 @@ fun TmTimbresApp(
                 "solo" -> {
                     if (normalizedValue > 0.5f) {
                         layers.forEachIndexed { idx, l ->
-                            layers[idx] = l.copy(enabled = idx == slotIdx)
+                            layers[idx] = l.copy(enabled = idx == slotIdx && l.sfLabel.isNotBlank())
                         }
                     }
                 }
@@ -678,6 +709,7 @@ fun TmTimbresApp(
     LaunchedEffect(Unit) {
         refreshAudioDevicesList()
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+        showStartupConfirm = true
     }
 
     Column(
@@ -750,20 +782,35 @@ fun TmTimbresApp(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (showAudioMidi) AppCyan else AppWell)
-                    .border(1.dp, AppCyan, RoundedCornerShape(6.dp))
+                    .border(
+                        1.dp,
+                        if (audioMidiConfirmed) AppGreen else AppCyan,
+                        RoundedCornerShape(6.dp)
+                    )
                     .clickable {
                         refreshAudioDevicesList()
                         showAudioMidi = true
                     }
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                Text(
-                    text = "ÁUDIO & MIDI",
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (showAudioMidi) AppInk else AppCyan
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (audioMidiConfirmed) AppGreen else AppAmber)
+                    )
+                    Text(
+                        text = if (audioMidiConfirmed) "ÁUDIO & MIDI OK" else "ÁUDIO & MIDI",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (showAudioMidi) AppInk else if (audioMidiConfirmed) AppGreen else AppCyan
+                    )
+                }
             }
 
             Box(
@@ -834,7 +881,7 @@ fun TmTimbresApp(
                     text = lastMidiStatus,
                     fontSize = 9.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = AppMuted,
+                    color = if (audioMidiConfirmed) AppGreen else AppMuted,
                     maxLines = 1
                 )
             }
@@ -904,6 +951,7 @@ fun TmTimbresApp(
                             selectedAudioId = devId
                             bufferBursts = bursts
                             latencyMs = bursts * 6.0f
+                            audioMidiConfirmed = false
                         }
                     )
                 }
@@ -976,10 +1024,36 @@ fun TmTimbresApp(
         }
     }
 
+    if (showStartupConfirm) {
+        StartupAudioMidiConfirmDialog(
+            audioDevices = audioDevices,
+            selectedAudioId = selectedAudioId,
+            midiPorts = midiPorts,
+            selectedMidiId = selectedMidiId,
+            onRefreshDevices = ::refreshAudioDevicesList,
+            onSelectAudio = { id ->
+                selectedAudioId = id
+                audioMidiConfirmed = false
+            },
+            onSelectMidi = { id ->
+                selectedMidiId = id
+                audioMidiConfirmed = false
+            },
+            onConfirm = {
+                confirmAudioAndMidi()
+                showStartupConfirm = false
+            },
+            onSkip = { showStartupConfirm = false }
+        )
+    }
+
     if (showAudioMidi) {
         AudioMidiDialog(
             audioDevices = audioDevices,
             selectedAudioId = selectedAudioId,
+            midiPorts = midiPorts,
+            selectedMidiId = selectedMidiId,
+            isConfirmedReady = audioMidiConfirmed,
             bufferBursts = bufferBursts,
             latencyMs = latencyMs,
             masterVol = masterVol,
@@ -991,7 +1065,13 @@ fun TmTimbresApp(
                 selectedAudioId = devId
                 bufferBursts = bursts
                 latencyMs = bursts * 6.0f
+                audioMidiConfirmed = false
             },
+            onSelectMidiPort = { midiId ->
+                selectedMidiId = midiId
+                audioMidiConfirmed = false
+            },
+            onConfirmSetup = { confirmAudioAndMidi() },
             onChangeMasterVol = { v ->
                 masterVol = v.coerceIn(0f, 1f)
                 audioEngine.setMasterVolume(if (muted) 0f else masterVol)
