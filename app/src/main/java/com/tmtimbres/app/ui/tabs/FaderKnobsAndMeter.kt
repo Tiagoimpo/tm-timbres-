@@ -41,6 +41,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -75,7 +76,8 @@ internal fun ColorLedEncoderKnob(
     onChange01: (Float) -> Unit,
     onResetCenter: () -> Unit,
     onRequestMap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    knobSize: Dp = 24.dp
 ) {
     val clamped = value01.coerceIn(0f, 1f)
     val latestValue by rememberUpdatedState(clamped)
@@ -90,7 +92,7 @@ internal fun ColorLedEncoderKnob(
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(knobSize)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onDoubleTap = { latestReset() },
@@ -100,14 +102,14 @@ internal fun ColorLedEncoderKnob(
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures { change, dragAmount ->
                         change.consume()
-                        val delta = dragAmount / 70f
+                        val delta = dragAmount / 65f
                         latestChange((latestValue + delta).coerceIn(0f, 1f))
                     }
                 },
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val strokeW = 2.6.dp.toPx()
+                val strokeW = 2.4.dp.toPx()
                 val pad = strokeW * 0.75f
                 val arcSize = Size(size.width - pad * 2f, size.height - pad * 2f)
                 val startAngle = 135f
@@ -133,7 +135,7 @@ internal fun ColorLedEncoderKnob(
                     style = Stroke(width = strokeW, cap = StrokeCap.Round)
                 )
 
-                val radius = (size.minDimension * 0.30f)
+                val radius = size.minDimension * 0.30f
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.5f
                 drawCircle(
@@ -167,8 +169,8 @@ internal fun ColorLedEncoderKnob(
 
         Box(
             modifier = Modifier
-                .width(12.dp)
-                .height(3.dp)
+                .width(10.dp)
+                .height(2.5.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(accentColor)
         )
