@@ -126,6 +126,11 @@ class MainActivity : ComponentActivity() {
         private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
     }
 
+    private fun sanitizeFileName(rawName: String): String {
+        val cleaned = rawName.substringAfterLast('/').substringAfterLast('\\').trim()
+        return cleaned.ifBlank { "soundfont_${System.currentTimeMillis()}.sf2" }
+    }
+
     private fun readInt32LE(bytes: ByteArray, offset: Int): Int {
         return (bytes[offset].toInt() and 0xFF) or
             ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
@@ -597,7 +602,7 @@ class MainActivity : ComponentActivity() {
                 val mutex = layerMutexes.getOrNull(layerIdx)
                 val block: suspend () -> LayerSfLoadResult = {
                     runCatching {
-                        val name = resolveDisplayName(uri)
+                        val name = sanitizeFileName(resolveDisplayName(uri))
                         val cat = detectCategory(name.lowercase())
                         val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
                         contentResolver.openInputStream(uri)?.use { inp -> FileOutputStream(out).use { inp.copyTo(it) } }
@@ -637,7 +642,7 @@ class MainActivity : ComponentActivity() {
 
                         uris.forEachIndexed { idx, uri ->
                             runCatching {
-                                val name = resolveDisplayName(uri)
+                                val name = sanitizeFileName(resolveDisplayName(uri))
                                 val cat = detectCategory(name.lowercase())
                                 val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
                                 contentResolver.openInputStream(uri)?.use { inp ->
@@ -717,7 +722,10 @@ class MainActivity : ComponentActivity() {
                 val nm = d.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI #${d.id}"
                 mainHandler.post {
                     val active = activeMidiIds.remove(d.id)
-                    openedMidiDevices.remove(d.id)?.close()
+                    val closedDev = openedMidiDevices.remove(d.id)
+                    if (closedDev != null) {
+                        midiIoHandler.post { runCatching { closedDev.close() } }
+                    }
                     midiDevices.removeAll { it.id == d.id }
                     runCatching { nativeSetSustain(false) }
                     runCatching { nativeAllNotesOff() }
@@ -738,8 +746,15 @@ class MainActivity : ComponentActivity() {
             val entries = mgr.devices.map(::makeMidi)
             val ids = entries.map { it.id }.toSet()
             mainHandler.post {
+                val removedIds = activeMidiIds.filter { it !in ids }
+                removedIds.forEach { removedId ->
+                    activeMidiIds.remove(removedId)
+                    val closedDev = openedMidiDevices.remove(removedId)
+                    if (closedDev != null) {
+                        midiIoHandler.post { runCatching { closedDev.close() } }
+                    }
+                }
                 midiDevices.removeAll { it.id !in ids }
-                activeMidiIds.removeAll { it !in ids }
                 entries.forEach { e ->
                     if (midiDevices.none { it.id == e.id }) {
                         midiDevices.add(e)
@@ -773,7 +788,10 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             activeMidiIds.remove(entry.id)
-            midiIoHandler.post { openedMidiDevices.remove(entry.id)?.close() }
+            val closedDev = openedMidiDevices.remove(entry.id)
+            if (closedDev != null) {
+                midiIoHandler.post { runCatching { closedDev.close() } }
+            }
             runCatching { nativeSetSustain(false) }
             runCatching { nativeAllNotesOff() }
         }
@@ -855,10 +873,14 @@ class MainActivity : ComponentActivity() {
         runCatching { nativeSetSustain(false) }
         runCatching { nativeAllNotesOff() }
         scope.cancel()
-        openedMidiDevices.values.forEach { runCatching { it.close() } }
+        val devicesToClose = openedMidiDevices.values.toList()
         openedMidiDevices.clear()
+        loadedSfPathByLayer.clear()
         deviceCallback?.let { runCatching { midiManager?.unregisterDeviceCallback(it) } }
-        midiIoThread.quitSafely()
+        midiIoHandler.post {
+            devicesToClose.forEach { runCatching { it.close() } }
+            midiIoThread.quitSafely()
+        }
         runCatching { nativeStopAudio() }
         super.onDestroy()
     }
