@@ -1,7 +1,4 @@
-@file:OptIn(
-    androidx.compose.foundation.ExperimentalFoundationApi::class,
-    androidx.compose.material3.ExperimentalMaterial3Api::class
-)
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.tmtimbres.app.ui
 
@@ -66,6 +63,7 @@ import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private val AppBg = Color(0xFF050811)
 private val AppTopBar = Color(0xFF0B1120)
@@ -118,11 +116,12 @@ fun TmTimbresApp(
     val pressedNotes = remember { mutableStateListOf<Int>() }
     val midiMap = remember { mutableStateMapOf<String, String>() }
     val sfUriByLabel = remember { mutableStateMapOf<String, Uri>() }
+    val localSfPathByLabel = remember { mutableStateMapOf<String, String>() }
 
     var isListeningMidi by remember { mutableStateOf(false) }
     var midiLearnKey by remember { mutableStateOf<String?>(null) }
     var midiLearnLabel by remember { mutableStateOf<String?>(null) }
-    var lastMidiStatus by remember { mutableStateOf("Biblioteca pronta · Carregue .SF2") }
+    var lastMidiStatus by remember { mutableStateOf("Biblioteca interna pronta") }
 
     var externalFolderUriString by remember { mutableStateOf(prefs.getString("external_sf_folder_uri", null)) }
     var isScanningFolder by remember { mutableStateOf(false) }
@@ -147,8 +146,22 @@ fun TmTimbresApp(
     fun persistLibrary() {
         val snapshot = timbreOptions.toList()
         scope.launch(Dispatchers.IO) {
-            Sf2LibraryManager.saveLibraryToDisk(context, snapshot)
+            runCatching {
+                Sf2LibraryManager.saveLibraryToDisk(context, snapshot)
+            }
         }
+    }
+
+    fun indexLocalSoundFontsFromDisk(): Int {
+        val sfDir = File(context.filesDir, "soundfonts")
+        if (!sfDir.exists() || !sfDir.isDirectory) return 0
+        val files = sfDir.listFiles { f -> f.isFile && f.name.endsWith(".sf2", ignoreCase = true) && f.length() > 0L }
+            .orEmpty()
+            .sortedBy { it.name.lowercase() }
+        files.forEach { file ->
+            localSfPathByLabel[file.name] = file.absolutePath
+        }
+        return files.size
     }
 
     fun updateFaderCount(newCount: Int) {
@@ -172,15 +185,30 @@ fun TmTimbresApp(
         )
         scope.launch(Dispatchers.IO) {
             val label = updatedLayer.sfLabel.trim()
+            val cachedLocalPath = updatedLayer.sfPath.trim().ifBlank {
+                localSfPathByLabel[label].orEmpty()
+            }
+            val existingLocalFile = cachedLocalPath.takeIf { it.isNotBlank() }?.let { File(it) }
+                ?.takeIf { it.exists() && it.length() > 0L }
+
+            val layerWithLocal = if (existingLocalFile != null) {
+                updatedLayer.copy(sfPath = existingLocalFile.absolutePath)
+            } else {
+                updatedLayer
+            }
+
             val (loadedOk, localFile) = playback.loadLayerWithAutoRecovery(
-                layer = updatedLayer,
-                uriOverride = uriOverride,
+                layer = layerWithLocal,
+                uriOverride = uriOverride ?: sfUriByLabel[label],
                 cachedUriByLabel = sfUriByLabel,
                 folderUriString = externalFolderUriString
             )
 
             if (loadedOk && localFile != null) {
                 val activePath = localFile.absolutePath
+                if (label.isNotBlank()) {
+                    localSfPathByLabel[label] = activePath
+                }
                 withContext(Dispatchers.Main) {
                     if (updatedLayer.index in layers.indices) {
                         layers[updatedLayer.index] = layers[updatedLayer.index].copy(
@@ -196,21 +224,20 @@ fun TmTimbresApp(
                     if (updatedLayer.index in layers.indices) {
                         layers[updatedLayer.index] = layers[updatedLayer.index].copy(enabled = false)
                     }
-                    if (!hasFolder) {
-                        lastMidiStatus = "Selecione a pasta .SF2 para ler $label"
-                        Toast.makeText(
-                            context,
-                            "Abra SETUPS e escolha a pasta .SF2 para ler '$label'.",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                    lastMidiStatus = if (!hasFolder) {
+                        "Selecione a pasta .SF2 para importar $label"
                     } else {
-                        lastMidiStatus = "Não foi possível ler $label"
-                        Toast.makeText(
-                            context,
-                            "Timbre '$label' não pôde ser lido automaticamente.",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        "Falha ao ler $label"
                     }
+                    Toast.makeText(
+                        context,
+                        if (!hasFolder) {
+                            "Abra SETUPS e escolha a pasta .SF2 para salvar '$label' no app."
+                        } else {
+                            "Não foi possível carregar '$label'."
+                        },
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
 
@@ -298,7 +325,11 @@ fun TmTimbresApp(
                                 presetIndex = chosen.presetIndex,
                                 presetName = chosen.presetName,
                                 sfLabel = chosen.sfLabel,
-                                sfPath = if (sfChanged) "" else current.sfPath
+                                sfPath = if (sfChanged) {
+                                    localSfPathByLabel[chosen.sfLabel].orEmpty()
+                                } else {
+                                    current.sfPath
+                                }
                             ),
                             sfUriByLabel[chosen.sfLabel]
                         )
@@ -411,7 +442,8 @@ fun TmTimbresApp(
             scanCurrentFileName = "A procurar ficheiros .sf2..."
 
             val entries = withContext(Dispatchers.IO) {
-                Sf2LibraryManager.listSf2FilesFromFolder(context, uri)
+                runCatching { Sf2LibraryManager.listSf2FilesFromFolder(context, uri) }
+                    .getOrDefault(emptyList())
             }
 
             if (entries.isEmpty()) {
@@ -426,14 +458,25 @@ fun TmTimbresApp(
 
             scanTotalCount = entries.size
             val existingKeys = timbreOptions.map { "${it.sfLabel}|${it.presetIndex}|${it.presetName}" }.toMutableSet()
+            var copiedCount = 0
 
             entries.forEachIndexed { idx, entry ->
                 sfUriByLabel[entry.displayName] = entry.uri
                 scanCurrentIndex = idx + 1
-                scanCurrentFileName = entry.displayName
+                scanCurrentFileName = "A guardar: ${entry.displayName}"
+
+                val localFile = withContext(Dispatchers.IO) {
+                    runCatching { Sf2LibraryManager.copyUriToLocalSf2(context, entry.uri, entry.displayName) }
+                        .getOrNull()
+                }
+                if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                    localSfPathByLabel[entry.displayName] = localFile.absolutePath
+                    copiedCount++
+                }
 
                 val parsed = withContext(Dispatchers.IO) {
-                    Sf2LibraryManager.parseSf2Presets(context, entry)
+                    runCatching { Sf2LibraryManager.parseSf2Presets(context, entry) }
+                        .getOrDefault(emptyList())
                 }
                 val newForFile = mutableListOf<TimbrePresetOption>()
                 parsed.forEach { opt ->
@@ -450,10 +493,10 @@ fun TmTimbresApp(
             persistLibrary()
             isScanningFolder = false
             scanCurrentFileName = ""
-            lastMidiStatus = "Salvos: ${timbreOptions.size} timbres"
+            lastMidiStatus = "Salvos no app: $copiedCount SF2 · ${timbreOptions.size} timbres"
             Toast.makeText(
                 context,
-                "Salvos no app: ${entries.size} arquivos (${timbreOptions.size} timbres no total)",
+                "Salvos no app: $copiedCount arquivos (${timbreOptions.size} timbres)",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -490,10 +533,15 @@ fun TmTimbresApp(
                 sfUriByLabel[docName] = uri
                 val entry = ExternalSfFileEntry(displayName = docName, uri = uri)
                 val localFile = withContext(Dispatchers.IO) {
-                    Sf2LibraryManager.copyUriToLocalSf2(context, uri, docName)
+                    runCatching { Sf2LibraryManager.copyUriToLocalSf2(context, uri, docName) }
+                        .getOrNull()
+                }
+                if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                    localSfPathByLabel[docName] = localFile.absolutePath
                 }
                 val parsed = withContext(Dispatchers.IO) {
-                    Sf2LibraryManager.parseSf2Presets(context, entry)
+                    runCatching { Sf2LibraryManager.parseSf2Presets(context, entry) }
+                        .getOrDefault(emptyList())
                 }
                 if (parsed.isNotEmpty()) {
                     var addedAny = false
@@ -524,19 +572,21 @@ fun TmTimbresApp(
     }
 
     LaunchedEffect(Unit) {
+        val localCount = withContext(Dispatchers.IO) { indexLocalSoundFontsFromDisk() }
         val savedItems = withContext(Dispatchers.IO) {
-            Sf2LibraryManager.loadLibraryFromDisk(context)
+            runCatching { Sf2LibraryManager.loadLibraryFromDisk(context) }
+                .getOrDefault(emptyList())
         }
         if (savedItems.isNotEmpty() && timbreOptions.isEmpty()) {
             timbreOptions.addAll(savedItems)
-            lastMidiStatus = "Salvos: ${savedItems.size} timbres"
+            lastMidiStatus = "Salvos no app: ${timbreOptions.size} timbres ($localCount SF2)"
         }
 
         refreshAudioDevicesList()
         val started = audioEngine.startAudio()
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
         if (savedItems.isEmpty()) {
-            lastMidiStatus = if (started) "Áudio pronto · Carregue .SF2" else "Áudio inativo · Abra ÁUDIO & MIDI"
+            lastMidiStatus = if (started) "Áudio pronto · Salve .SF2 no app" else "Áudio inativo · Abra ÁUDIO & MIDI"
         }
         showStartupConfirm = true
     }
@@ -557,7 +607,7 @@ fun TmTimbresApp(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "A LER PASTA ($scanCurrentIndex/$scanTotalCount): $scanCurrentFileName",
+                    text = "A IMPORTAR ($scanCurrentIndex/$scanTotalCount): $scanCurrentFileName",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
@@ -819,6 +869,13 @@ fun TmTimbresApp(
                         )
 
                         Text(
+                            text = "Armazenamento interno: ${File(context.filesDir, "soundfonts").absolutePath}",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppGreen
+                        )
+
+                        Text(
                             text = externalFolderUriString ?: "Nenhuma pasta externa selecionada ainda.",
                             fontSize = 11.sp,
                             color = AppMuted
@@ -833,7 +890,7 @@ fun TmTimbresApp(
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = "ESCOLHER PASTA SF2",
+                                    text = "IMPORTAR PASTA SF2",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontFamily = FontFamily.Monospace,
@@ -855,7 +912,7 @@ fun TmTimbresApp(
                                         .padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
-                                        text = "LER PASTA",
+                                        text = "SINCRONIZAR PASTA",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontFamily = FontFamily.Monospace,
@@ -982,7 +1039,11 @@ fun TmTimbresApp(
                     presetIndex = option.presetIndex,
                     presetName = option.presetName,
                     sfLabel = option.sfLabel,
-                    sfPath = if (sfChanged) "" else currentLayer.sfPath
+                    sfPath = if (sfChanged) {
+                        localSfPathByLabel[option.sfLabel].orEmpty()
+                    } else {
+                        currentLayer.sfPath
+                    }
                 )
                 applyLayerToEngine(updated, sfUriByLabel[option.sfLabel])
             },
