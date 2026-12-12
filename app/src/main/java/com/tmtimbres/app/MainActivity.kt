@@ -357,6 +357,11 @@ class MainActivity : ComponentActivity() {
                             nativeSetLayerConfig(layerIdx, enabled, presetIdx, minK, maxK, octOffset, vol01)
                         }
                     },
+                    onSetLayerToneFxNative = { layerIdx, pan, brightness01, bass01, mid01, treble01, reverb01 ->
+                        runCatching {
+                            nativeSetLayerToneFx(layerIdx, pan, brightness01, bass01, mid01, treble01, reverb01)
+                        }
+                    },
                     onNoteOnNative = { key, vel -> runCatching { nativeNoteOn(key, vel) } },
                     onNoteOffNative = { key -> runCatching { nativeNoteOff(key) } },
                     onSetMasterGainNative = { gain -> runCatching { nativeSetMasterGain(gain) } },
@@ -486,7 +491,7 @@ class MainActivity : ComponentActivity() {
             audioDevices.addAll(list)
 
             if (autoPreferPlate) {
-                val preferredPlate = list.firstOrNull { it.isUsb }
+                val preferredPlate = list.firstOrNull { it.isUsbPlate }
                 val savedId = prefsRepo.getSelectedAudioId()
                 val chosen = preferredPlate ?: list.firstOrNull { it.id == savedId } ?: list.firstOrNull()
                 if (chosen != null) {
