@@ -13,13 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +50,7 @@ private val ModalBorder = Color(0xFF1A253A)
 private val ModalCyan = Color(0xFF00E5FF)
 private val ModalAmber = Color(0xFFFFB300)
 private val ModalGreen = Color(0xFF00E676)
+private val ModalRedSoft = Color(0xFFFF6B6B)
 private val ModalText = Color(0xFFF1F5F9)
 private val ModalMuted = Color(0xFF8A99B3)
 private val ModalInk = Color(0xFF04070D)
@@ -61,11 +60,6 @@ data class TimbrePresetOption(
     val presetName: String,
     val sfLabel: String
 )
-
-private enum class SelectorBrowseMode {
-    ALL_TIMBRES,
-    FILE_CONTENTS
-}
 
 @Composable
 fun TimbreSelectorModal(
@@ -77,27 +71,18 @@ fun TimbreSelectorModal(
     isImporting: Boolean = false,
     startInsideGroup: Boolean = false,
     onImportSf: () -> Unit,
-    onPickSfFolder: () -> Unit,
-    onRescanSfFolder: () -> Unit,
+    onPickSfFolder: () -> Unit = {},
+    onRescanSfFolder: () -> Unit = {},
     onSelectPreset: (TimbrePresetOption) -> Unit,
     onDoubleSelectPreset: (TimbrePresetOption) -> Unit = { opt ->
         onSelectPreset(opt)
     },
+    onDeletePreset: (TimbrePresetOption) -> Unit = {},
     onPreviewPresetNote: ((TimbrePresetOption) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val chNum = channelIndex + 1
     var selectedSfFilter by remember { mutableStateOf<String?>(null) }
-    var browseMode by remember {
-        mutableStateOf(
-            if (startInsideGroup && currentSfLabel.isNotBlank()) {
-                SelectorBrowseMode.FILE_CONTENTS
-            } else {
-                SelectorBrowseMode.ALL_TIMBRES
-            }
-        )
-    }
-    var inspectedMultiFileLabel by remember { mutableStateOf<String?>(null) }
 
     val sfFiles = remember(options) {
         options.map { it.sfLabel }.filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() }
@@ -107,23 +92,16 @@ fun TimbreSelectorModal(
         options.groupBy { it.sfLabel }.mapValues { it.value.size }
     }
 
-    val visibleOptions = remember(options, selectedSfFilter, browseMode, inspectedMultiFileLabel) {
+    val visibleOptions = remember(options, selectedSfFilter, startInsideGroup, currentSfLabel) {
         when {
-            inspectedMultiFileLabel != null -> {
-                options.filter { it.sfLabel.equals(inspectedMultiFileLabel, ignoreCase = true) }
-            }
-            browseMode == SelectorBrowseMode.FILE_CONTENTS && currentSfLabel.isNotBlank() -> {
-                options.filter { it.sfLabel.equals(currentSfLabel, ignoreCase = true) }
-            }
             selectedSfFilter != null -> {
                 options.filter { it.sfLabel.equals(selectedSfFilter, ignoreCase = true) }
             }
+            startInsideGroup && currentSfLabel.isNotBlank() -> {
+                options.filter { it.sfLabel.equals(currentSfLabel, ignoreCase = true) }
+            }
             else -> options
         }
-    }
-
-    val groupedByFile = remember(visibleOptions) {
-        visibleOptions.groupBy { it.sfLabel }
     }
 
     Dialog(
@@ -138,12 +116,12 @@ fun TimbreSelectorModal(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Barra superior compacta
+            // Barra superior limpa: apenas FECHAR e +SF2 (sem importar pasta)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -151,23 +129,11 @@ fun TimbreSelectorModal(
                         .clip(RoundedCornerShape(6.dp))
                         .background(ModalWell)
                         .border(1.dp, ModalBorder, RoundedCornerShape(6.dp))
-                        .clickable {
-                            if (inspectedMultiFileLabel != null) {
-                                inspectedMultiFileLabel = null
-                            } else if (browseMode == SelectorBrowseMode.FILE_CONTENTS) {
-                                browseMode = SelectorBrowseMode.ALL_TIMBRES
-                            } else {
-                                onDismiss()
-                            }
-                        }
+                        .clickable { onDismiss() }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (inspectedMultiFileLabel != null || browseMode == SelectorBrowseMode.FILE_CONTENTS) {
-                            "< VOLTAR"
-                        } else {
-                            "FECHAR"
-                        },
+                        text = "FECHAR",
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -186,55 +152,21 @@ fun TimbreSelectorModal(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(ModalWell)
-                        .border(1.dp, ModalAmber, RoundedCornerShape(6.dp))
-                        .clickable(onClick = onRescanSfFolder)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "ATUALIZAR",
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = ModalAmber
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
                         .background(ModalGreen)
-                        .clickable(onClick = onPickSfFolder)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clickable(onClick = onImportSf)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "IMPORTAR",
-                        fontSize = 8.sp,
+                        text = "+SF2",
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = ModalInk
                     )
                 }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ModalWell)
-                        .border(1.dp, ModalCyan, RoundedCornerShape(6.dp))
-                        .clickable(onClick = onImportSf)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "+SF2",
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = ModalCyan
-                    )
-                }
             }
 
-            // Faixa de filtros por arquivo SF2 (compacta)
+            // Filtro rápido por arquivo SF2
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -242,7 +174,7 @@ fun TimbreSelectorModal(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val allSelected = selectedSfFilter == null && inspectedMultiFileLabel == null
+                val allSelected = selectedSfFilter == null
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
@@ -252,11 +184,7 @@ fun TimbreSelectorModal(
                             if (allSelected) ModalGreen else ModalBorder,
                             RoundedCornerShape(6.dp)
                         )
-                        .clickable {
-                            selectedSfFilter = null
-                            inspectedMultiFileLabel = null
-                            browseMode = SelectorBrowseMode.ALL_TIMBRES
-                        }
+                        .clickable { selectedSfFilter = null }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -269,8 +197,7 @@ fun TimbreSelectorModal(
                 }
 
                 sfFiles.forEach { fileLabel ->
-                    val isFilterActive = selectedSfFilter.equals(fileLabel, ignoreCase = true) ||
-                        inspectedMultiFileLabel.equals(fileLabel, ignoreCase = true)
+                    val isFilterActive = selectedSfFilter.equals(fileLabel, ignoreCase = true)
                     val innerCount = presetCountBySf[fileLabel] ?: 1
                     val labelText = if (innerCount > 1) "$fileLabel ($innerCount)" else fileLabel
 
@@ -284,21 +211,7 @@ fun TimbreSelectorModal(
                                 RoundedCornerShape(6.dp)
                             )
                             .clickable {
-                                if (innerCount > 1) {
-                                    inspectedMultiFileLabel = if (inspectedMultiFileLabel.equals(fileLabel, ignoreCase = true)) {
-                                        null
-                                    } else {
-                                        fileLabel
-                                    }
-                                    selectedSfFilter = fileLabel
-                                } else {
-                                    inspectedMultiFileLabel = null
-                                    selectedSfFilter = if (selectedSfFilter.equals(fileLabel, ignoreCase = true)) {
-                                        null
-                                    } else {
-                                        fileLabel
-                                    }
-                                }
+                                selectedSfFilter = if (isFilterActive) null else fileLabel
                             }
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
@@ -314,44 +227,6 @@ fun TimbreSelectorModal(
                 }
             }
 
-            // Aviso quando o arquivo selecionado possui instrumentos internos
-            val activeMultiLabel = inspectedMultiFileLabel
-                ?: currentSfLabel.takeIf { (presetCountBySf[it] ?: 0) > 1 }
-            if (activeMultiLabel != null && (presetCountBySf[activeMultiLabel] ?: 0) > 1) {
-                val countInside = presetCountBySf[activeMultiLabel] ?: 1
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ModalCardSelected.copy(alpha = 0.55f))
-                        .border(0.8.dp, ModalGreen.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
-                        .clickable {
-                            inspectedMultiFileLabel = if (inspectedMultiFileLabel == null) activeMultiLabel else null
-                        }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "$activeMultiLabel · $countInside instrumentos dentro deste arquivo",
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = ModalGreen,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = if (inspectedMultiFileLabel != null) "MOSTRAR TODOS" else "VER DO ARQUIVO",
-                        fontSize = 7.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = ModalCyan
-                    )
-                }
-            }
-
             if (isImporting) {
                 Box(
                     modifier = Modifier
@@ -361,7 +236,7 @@ fun TimbreSelectorModal(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Carregando instrumentos...",
+                        text = "Baixando e salvando no app...",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
@@ -377,13 +252,12 @@ fun TimbreSelectorModal(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Nenhum timbre encontrado. Toque em IMPORTAR para carregar.",
+                        text = "Toque em +SF2 para baixar e salvar seus timbres no app.",
                         fontSize = 10.sp,
                         color = ModalMuted
                     )
                 }
             } else {
-                // Grade compacta de 2 colunas com botões menores e destaque verde ao clicar
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -424,6 +298,9 @@ fun TimbreSelectorModal(
                                             },
                                             onDoubleClick = {
                                                 onDoubleSelectPreset(option)
+                                            },
+                                            onLongClick = {
+                                                onDeletePreset(option)
                                             }
                                         )
                                         .padding(horizontal = 7.dp, vertical = 4.dp),
@@ -470,7 +347,6 @@ fun TimbreSelectorModal(
                 }
             }
 
-            // Rodapé discreto de orientação de 1 clique e 2 cliques
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -479,8 +355,8 @@ fun TimbreSelectorModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "1 clique: ativa/toca · 2 cliques: vai p/ Fader ou Piano",
-                    fontSize = 8.sp,
+                    text = "1 clique: toca · 2 cliques: vai p/ Fader/Piano · Segurar: apagar",
+                    fontSize = 7.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = ModalMuted,
                     maxLines = 1,
