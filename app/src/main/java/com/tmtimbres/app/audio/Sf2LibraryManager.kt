@@ -29,6 +29,18 @@ object Sf2LibraryManager {
         }
     }
 
+    internal fun buildLocalSf2File(context: Context, displayName: String): File {
+        val safeName = sanitizeFileName(
+            if (displayName.endsWith(".sf2", ignoreCase = true)) displayName else "$displayName.sf2"
+        )
+        return File(getSoundFontsDir(context), safeName)
+    }
+
+    internal fun normalizeLooseName(raw: String): String {
+        val noExt = raw.substringBeforeLast('.').lowercase()
+        return noExt.replace(Regex("[^a-z0-9]"), "")
+    }
+
     fun queryDisplayName(context: Context, uri: Uri): String {
         var name: String? = null
         runCatching {
@@ -54,10 +66,7 @@ object Sf2LibraryManager {
     }
 
     fun copyUriToLocalSf2(context: Context, uri: Uri, displayName: String): File? {
-        val safeName = sanitizeFileName(
-            if (displayName.endsWith(".sf2", ignoreCase = true)) displayName else "$displayName.sf2"
-        )
-        val outFile = File(getSoundFontsDir(context), safeName)
+        val outFile = buildLocalSf2File(context, displayName)
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 writeStreamToFile(input, outFile)
@@ -107,10 +116,7 @@ object Sf2LibraryManager {
     }
 
     fun parseSf2Presets(context: Context, entry: ExternalSfFileEntry): List<TimbrePresetOption> {
-        val safeName = sanitizeFileName(
-            if (entry.displayName.endsWith(".sf2", ignoreCase = true)) entry.displayName else "${entry.displayName}.sf2"
-        )
-        val localFile = File(getSoundFontsDir(context), safeName)
+        val localFile = buildLocalSf2File(context, entry.displayName)
         if (!localFile.exists() || localFile.length() <= 0L) {
             runCatching {
                 context.contentResolver.openInputStream(entry.uri)?.use { input ->
@@ -119,13 +125,13 @@ object Sf2LibraryManager {
             }
         }
 
-        val parsedFromFile = if (localFile.exists() && localFile.length() > 0L) {
+        val parsedFromFile: List<TimbrePresetOption> = if (localFile.exists() && localFile.length() > 0L) {
             readPresetsFromSf2File(localFile, entry.displayName)
         } else {
-            runCatching {
+            runCatching<List<TimbrePresetOption>> {
                 context.contentResolver.openInputStream(entry.uri)?.use { stream ->
                     readPresetsFromStream(stream, entry.displayName)
-                }
+                } ?: emptyList()
             }.getOrDefault(emptyList())
         }
 
@@ -144,7 +150,7 @@ object Sf2LibraryManager {
     }
 
     private fun readPresetsFromSf2File(file: File, sfLabel: String): List<TimbrePresetOption> {
-        return runCatching {
+        return runCatching<List<TimbrePresetOption>> {
             FileInputStream(file).use { fis ->
                 readPresetsFromStream(fis, sfLabel)
             }
@@ -208,7 +214,7 @@ object Sf2LibraryManager {
                 if (totalRecords <= 1) return emptyList()
 
                 val list = mutableListOf<TimbrePresetOption>()
-                val usableCount = totalRecords - 1 // exclui o marcador final EOP
+                val usableCount = totalRecords - 1
                 for (i in 0 until usableCount) {
                     val recOffset = subDataStart + (i * recordSize)
                     if (recOffset + 24 > subNext) break
@@ -262,7 +268,7 @@ object Sf2LibraryManager {
     fun loadLibraryFromDisk(context: Context): List<TimbrePresetOption> {
         val target = File(context.filesDir, LIBRARY_FILE_NAME)
         if (!target.exists() || !target.isFile) return emptyList()
-        return runCatching {
+        return runCatching<List<TimbrePresetOption>> {
             val content = target.readText(Charsets.UTF_8)
             val arr = JSONArray(content)
             val result = mutableListOf<TimbrePresetOption>()
