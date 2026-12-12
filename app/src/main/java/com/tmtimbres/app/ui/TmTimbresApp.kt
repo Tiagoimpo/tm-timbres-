@@ -160,6 +160,11 @@ fun TmTimbresApp(
     var bufferBursts by remember { mutableIntStateOf(3) }
     var latencyMs by remember { mutableFloatStateOf(18.0f) }
 
+    fun estimateLatencyMs(bursts: Int): Float {
+        val nativeLatency = audioEngine.getEstimatedLatencyMs()
+        return if (nativeLatency > 0f) nativeLatency else (bursts.coerceAtLeast(1) * 6.0f)
+    }
+
     fun saveMidiMapToPrefs() {
         val serialized = midiMap.entries.joinToString(";") { "${it.key}=${it.value}" }
         prefs.edit().putString("midi_map_entries", serialized).apply()
@@ -206,6 +211,21 @@ fun TmTimbresApp(
         val clamped = newCount.coerceIn(1, layers.size)
         visibleFaders = clamped
         prefs.edit().putInt("visible_faders", clamped).apply()
+    }
+
+    fun buildLayerWithPreset(baseLayer: LayerUiState, option: TimbrePresetOption): LayerUiState {
+        val sfChanged = !baseLayer.sfLabel.equals(option.sfLabel, ignoreCase = true)
+        return baseLayer.copy(
+            enabled = true,
+            presetIndex = option.presetIndex,
+            presetName = option.presetName,
+            sfLabel = option.sfLabel,
+            sfPath = if (sfChanged) {
+                localSfPathByLabel[option.sfLabel].orEmpty()
+            } else {
+                baseLayer.sfPath
+            }
+        )
     }
 
     fun applyFxAndStateOnly(updatedLayer: LayerUiState) {
@@ -328,7 +348,7 @@ fun TmTimbresApp(
         }
     }
 
-    fun applySceneByName(sceneName: String, showToast: Boolean = true) {
+    fun applySceneByName(sceneName: String, showToast: Boolean = true, loadInactiveLayers: Boolean = true) {
         val cleanName = sceneName.trim()
         if (cleanName.isBlank()) return
         val preset = savedScenes.find { it.name.equals(cleanName, ignoreCase = true) }
@@ -355,7 +375,9 @@ fun TmTimbresApp(
                         localSfPathByLabel[savedLayer.sfLabel].orEmpty()
                     }
                 )
-                if (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) {
+                val shouldLoadSf = (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) &&
+                    (loadInactiveLayers || (restored.enabled && restored.volume01 > 0.001f))
+                if (shouldLoadSf) {
                     loadAndApplySoundFontLayer(
                         updatedLayer = restored,
                         uriOverride = sfUriByLabel[restored.sfLabel],
@@ -459,19 +481,8 @@ fun TmTimbresApp(
                             it.presetName == current.presetName && it.sfLabel == current.sfLabel
                         } + 1) % timbreOptions.size
                         val chosen = timbreOptions[nextIdx]
-                        val sfChanged = !current.sfLabel.equals(chosen.sfLabel, ignoreCase = true)
                         loadAndApplySoundFontLayer(
-                            current.copy(
-                                enabled = true,
-                                presetIndex = chosen.presetIndex,
-                                presetName = chosen.presetName,
-                                sfLabel = chosen.sfLabel,
-                                sfPath = if (sfChanged) {
-                                    localSfPathByLabel[chosen.sfLabel].orEmpty()
-                                } else {
-                                    current.sfPath
-                                }
-                            ),
+                            buildLayerWithPreset(current, chosen),
                             uriOverride = sfUriByLabel[chosen.sfLabel]
                         )
                     }
@@ -525,7 +536,7 @@ fun TmTimbresApp(
                                         if (isListeningMidi && midiLearnKey != null) {
                                             lastNoteTriggerMs[tag] = now
                                             handleIncomingMidiControl(tag, 1f)
-                                        } else if (now - prev > 140L) {
+                                        } else if (now - prev > 80L) {
                                             lastNoteTriggerMs[tag] = now
                                             val mappedKey = midiMap.entries.find {
                                                 it.value.equals(tag, ignoreCase = true)
@@ -679,10 +690,7 @@ fun TmTimbresApp(
             audioEngine.startAudio()
         }
         audioMidiConfirmed = audioOk
-        val nativeLatency = audioEngine.getEstimatedLatencyMs()
-        if (nativeLatency > 0f) {
-            latencyMs = nativeLatency
-        }
+        latencyMs = estimateLatencyMs(bufferBursts)
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
         openMidiInputsForListening()
         lastMidiStatus = if (audioOk) {
@@ -872,7 +880,7 @@ fun TmTimbresApp(
             val prefScene = prefs.getString("active_scene_name", null)
             val initialScene = loadedScenes.find { it.name.equals(prefScene, ignoreCase = true) }
                 ?: loadedScenes.first()
-            applySceneByName(initialScene.name, showToast = false)
+            applySceneByName(initialScene.name, showToast = false, loadInactiveLayers = false)
         } else if (savedItems.isEmpty()) {
             lastMidiStatus = if (started) "Áudio pronto · Use +SF2 para salvar" else "Áudio inativo · Abra ÁUDIO & MIDI"
         }
@@ -1134,9 +1142,10 @@ fun TmTimbresApp(
                         onSelectAudioDevice = { devId, bursts ->
                             selectedAudioId = devId
                             bufferBursts = bursts
-                            latencyMs = bursts * 6.0f
+                            latencyMs = estimateLatencyMs(bursts)
                             audioMidiConfirmed = false
                             if (devId > 0) {
+                                prefStore.edit().putInt("preferred_audio_id", devId).apply()
                                 audioEngine.setAudioOutputConfig(devId, bursts)
                             }
                         }
@@ -1274,9 +1283,10 @@ fun TmTimbresApp(
             onSelectAudioDevice = { devId, bursts ->
                 selectedAudioId = devId
                 bufferBursts = bursts
-                latencyMs = bursts * 6.0f
+                latencyMs = estimateLatencyMs(bursts)
                 audioMidiConfirmed = false
                 if (devId > 0) {
+                    prefStore.edit().putInt("preferred_audio_id", devId).apply()
                     audioEngine.setAudioOutputConfig(devId, bursts)
                 }
             },
@@ -1324,41 +1334,18 @@ fun TmTimbresApp(
                 singleSfPickerLauncher.launch(arrayOf("*/*"))
             },
             onSelectPreset = { option ->
-                val sfChanged = !currentLayer.sfLabel.equals(option.sfLabel, ignoreCase = true)
-                val updated = currentLayer.copy(
-                    enabled = true,
-                    presetIndex = option.presetIndex,
-                    presetName = option.presetName,
-                    sfLabel = option.sfLabel,
-                    sfPath = if (sfChanged) {
-                        localSfPathByLabel[option.sfLabel].orEmpty()
-                    } else {
-                        currentLayer.sfPath
-                    }
-                )
+                val updated = buildLayerWithPreset(currentLayer, option)
                 loadAndApplySoundFontLayer(updated, uriOverride = sfUriByLabel[option.sfLabel])
             },
             onDoubleSelectPreset = { option ->
-                val sfChanged = !currentLayer.sfLabel.equals(option.sfLabel, ignoreCase = true)
-                val updated = currentLayer.copy(
-                    enabled = true,
-                    presetIndex = option.presetIndex,
-                    presetName = option.presetName,
-                    sfLabel = option.sfLabel,
-                    sfPath = if (sfChanged) {
-                        localSfPathByLabel[option.sfLabel].orEmpty()
-                    } else {
-                        currentLayer.sfPath
-                    }
-                )
+                val updated = buildLayerWithPreset(currentLayer, option)
                 loadAndApplySoundFontLayer(updated, uriOverride = sfUriByLabel[option.sfLabel])
                 sfSelectorSlot = null
             },
             onDeletePreset = { option ->
                 timbreOptions.removeAll {
                     it.sfLabel.equals(option.sfLabel, ignoreCase = true) &&
-                        it.presetIndex == option.presetIndex &&
-                        it.presetName.equals(option.presetName, ignoreCase = true)
+                        it.presetIndex == option.presetIndex
                 }
                 persistLibrary()
                 val stillUsed = timbreOptions.any { it.sfLabel.equals(option.sfLabel, ignoreCase = true) }
