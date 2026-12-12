@@ -45,10 +45,10 @@ private val TextDim = Color(0xFF7C8DA6)
 
 private val NOTE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 private val VERTICAL_KEY_SHAPE = RoundedCornerShape(
-    topEnd = 8.dp,
-    bottomEnd = 8.dp,
-    topStart = 4.dp,
-    bottomStart = 4.dp
+    topEnd = 10.dp,
+    bottomEnd = 10.dp,
+    topStart = 5.dp,
+    bottomStart = 5.dp
 )
 
 private fun midiNoteToName(midiNote: Int): String {
@@ -73,8 +73,9 @@ fun FuturisticVerticalPiano(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val startNote = ((baseOctave + 1) * 12).coerceIn(12, 84)
-    val endNote = (startNote + 17).coerceIn(startNote + 1, 127)
+    // Faixa fechada de uma oitava: do Dó (C) até o Si (B) (+11 semitons)
+    val startNote = ((baseOctave + 1) * 12).coerceIn(0, 116)
+    val endNote = (startNote + 11).coerceAtMost(127)
     val keys = remember(startNote, endNote) { (startNote..endNote).toList() }
     var lastPlayedLabel by remember { mutableStateOf("--") }
 
@@ -91,7 +92,7 @@ fun FuturisticVerticalPiano(
             .background(PianoBg)
             .border(1.dp, PianoBorder, RoundedCornerShape(10.dp))
             .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Row(
             modifier = Modifier
@@ -132,7 +133,7 @@ fun FuturisticVerticalPiano(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             keys.forEach { note ->
                 val isBlack = isBlackMidiKey(note)
@@ -163,7 +164,7 @@ fun FuturisticVerticalPiano(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(if (isBlack) 0.72f else 1f)
+                        .weight(if (isBlack) 0.84f else 1.18f)
                         .clip(VERTICAL_KEY_SHAPE)
                         .background(keyBrush)
                         .border(
@@ -184,7 +185,7 @@ fun FuturisticVerticalPiano(
                                 }
                             )
                         }
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Row(
@@ -194,18 +195,18 @@ fun FuturisticVerticalPiano(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(4.dp)
-                                    .height(14.dp)
+                                    .width(5.dp)
+                                    .height(18.dp)
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(if (isPressed) NeonAmber else NeonCyan.copy(alpha = if (isBlack) 0.45f else 0.7f))
                             )
                             Text(
                                 text = noteLabel,
-                                fontSize = if (isBlack) 10.sp else 11.sp,
+                                fontSize = if (isBlack) 11.sp else 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (isPressed && !isBlack) PianoBg else if (isBlack) TextLight else PianoBg
@@ -215,7 +216,7 @@ fun FuturisticVerticalPiano(
                         if (note % 12 == 0) {
                             Text(
                                 text = "C",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (isPressed && !isBlack) PianoBg else NeonCyan
