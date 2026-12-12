@@ -3,6 +3,7 @@ package com.tmtimbres.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,19 +16,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,10 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.documentfile.provider.DocumentFile
 import com.tmtimbres.app.audio.AudioEngineBridge
-import com.tmtimbres.app.midi.MidiControllerManager
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.tabs.FadersTab
@@ -74,7 +69,6 @@ private val AppBorder = Color(0xFF1E2B42)
 private val AppCyan = Color(0xFF00E5FF)
 private val AppAmber = Color(0xFFFFB300)
 private val AppGreen = Color(0xFF00E676)
-private val AppRed = Color(0xFFFF1744)
 private val AppText = Color(0xFFF1F5F9)
 private val AppMuted = Color(0xFF64748B)
 private val AppInk = Color(0xFF050811)
@@ -158,11 +152,11 @@ private fun parseExternalSf2Options(context: Context, entry: ExternalSfEntry): L
 }
 
 private fun listSf2FilesFromTreeUri(context: Context, treeUri: Uri): List<ExternalSfEntry> {
-    val root = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
+    val root: DocumentFile = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
     val result = mutableListOf<ExternalSfEntry>()
 
     fun walk(dir: DocumentFile) {
-        dir.listFiles().forEach { child ->
+        dir.listFiles().forEach { child: DocumentFile ->
             if (child.isDirectory) {
                 walk(child)
             } else if (child.isFile) {
@@ -204,7 +198,7 @@ private fun SlotConfigDialog(
 ) {
     var minKey by remember(layer.index) { mutableIntStateOf(layer.minKey) }
     var maxKey by remember(layer.index) { mutableIntStateOf(layer.maxKey) }
-    var octaveShift by remember(layer.index) { mutableIntStateOf(layer.octaveShift) }
+    var octaveOffset by remember(layer.index) { mutableIntStateOf(layer.octaveOffset) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -227,7 +221,7 @@ private fun SlotConfigDialog(
                 )
 
                 Text(
-                    text = "Oitava: ${if (octaveShift >= 0) "+$octaveShift" else "$octaveShift"}",
+                    text = "Oitava: ${if (octaveOffset >= 0) "+$octaveOffset" else "$octaveOffset"}",
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     color = AppText
@@ -235,14 +229,14 @@ private fun SlotConfigDialog(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(-2, -1, 0, 1, 2).forEach { oct ->
-                        val active = octaveShift == oct
+                        val active = octaveOffset == oct
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (active) AppCyan else AppWell)
                                 .border(1.dp, if (active) AppCyan else AppBorder, RoundedCornerShape(6.dp))
-                                .clickable { octaveShift = oct }
+                                .clickable { octaveOffset = oct }
                                 .padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -337,7 +331,7 @@ private fun SlotConfigDialog(
                                     layer.copy(
                                         minKey = minKey,
                                         maxKey = maxKey,
-                                        octaveShift = octaveShift
+                                        octaveOffset = octaveOffset
                                     )
                                 )
                                 onDismiss()
@@ -361,8 +355,7 @@ private fun SlotConfigDialog(
 
 @Composable
 fun TmTimbresApp(
-    audioEngine: AudioEngineBridge = remember { AudioEngineBridge() },
-    midiManager: MidiControllerManager? = null
+    audioEngine: AudioEngineBridge = remember { AudioEngineBridge() }
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -394,13 +387,11 @@ fun TmTimbresApp(
     val pressedNotes = remember { mutableStateListOf<Int>() }
     val midiMap = remember { mutableStateMapOf<String, String>() }
 
-    // Estados de aprendizado MIDI direto acionado pelos faders/botões
     var isListeningMidi by remember { mutableStateOf(false) }
     var midiLearnKey by remember { mutableStateOf<String?>(null) }
     var midiLearnLabel by remember { mutableStateOf<String?>(null) }
     var lastMidiStatus by remember { mutableStateOf("MIDI Pronto") }
 
-    // Estados de leitura da pasta externa na tela principal (não bloqueia a UI)
     var externalFolderUriString by remember { mutableStateOf(prefs.getString("external_sf_folder_uri", null)) }
     var isScanningFolder by remember { mutableStateOf(false) }
     var scanCurrentIndex by remember { mutableIntStateOf(0) }
@@ -426,7 +417,7 @@ fun TmTimbresApp(
 
     val audioDevices = remember { mutableStateListOf<AudioDeviceEntry>() }
     var selectedAudioId by remember { mutableIntStateOf(-1) }
-    var bufferBursts by remember { mutableIntStateOf(2) }
+    var bufferBursts by remember { mutableIntStateOf(3) }
     var latencyMs by remember { mutableFloatStateOf(12.0f) }
 
     fun refreshAudioDevicesList() {
@@ -434,14 +425,24 @@ fun TmTimbresApp(
         val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         audioDevices.clear()
         outs.forEach { dev ->
-            val isUsb = dev.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE ||
-                dev.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
-            val label = dev.productName?.toString()?.takeIf { it.isNotBlank() }
-                ?: "Saída #${dev.id}"
+            val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+            val typeName = when (dev.type) {
+                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
+                AudioDeviceInfo.TYPE_USB_HEADSET -> "Placa / DAC USB"
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Celular"
+                else -> "Saída (${dev.type})"
+            }
+            val label = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: typeName
             audioDevices.add(
                 AudioDeviceEntry(
                     id = dev.id,
                     label = label,
+                    typeName = typeName,
                     isUsbPlate = isUsb
                 )
             )
@@ -452,7 +453,6 @@ fun TmTimbresApp(
     }
 
     fun startExternalFolderScan(uri: Uri) {
-        // Fecha o seletor na hora para exibir o progresso no topo da tela inicial
         sfSelectorSlot = null
 
         scope.launch {
@@ -561,7 +561,7 @@ fun TmTimbresApp(
         if (!muted) {
             layers.forEach { layer ->
                 if (layer.enabled && note in layer.minKey..layer.maxKey) {
-                    val shifted = (note + (layer.octaveShift * 12)).coerceIn(0, 127)
+                    val shifted = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
                     audioEngine.noteOn(layer.index, shifted, velocity * layer.volume01 * masterVol)
                 }
             }
@@ -571,7 +571,7 @@ fun TmTimbresApp(
     fun releaseNote(note: Int) {
         pressedNotes.remove(note)
         layers.forEach { layer ->
-            val shifted = (note + (layer.octaveShift * 12)).coerceIn(0, 127)
+            val shifted = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
             audioEngine.noteOff(layer.index, shifted)
         }
     }
@@ -636,16 +636,6 @@ fun TmTimbresApp(
     LaunchedEffect(Unit) {
         refreshAudioDevicesList()
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
-    }
-
-    DisposableEffect(midiManager) {
-        val listener: (String, Float) -> Unit = { tag, norm ->
-            handleIncomingMidiControl(tag, norm)
-        }
-        midiManager?.setControlListener(listener)
-        onDispose {
-            midiManager?.clearControlListener()
-        }
     }
 
     Column(
@@ -934,6 +924,5 @@ fun TmTimbresApp(
         )
     }
 
-    // Evita aviso de import não usado caso activity seja usado futuramente
     LaunchedEffect(activity) { }
 }
