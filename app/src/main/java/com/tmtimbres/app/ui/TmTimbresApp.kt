@@ -22,15 +22,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,7 +57,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +91,7 @@ private val AppBorder = Color(0xFF1E2B42)
 private val AppCyan = Color(0xFF00E5FF)
 private val AppAmber = Color(0xFFFFB300)
 private val AppGreen = Color(0xFF00E676)
+private val AppMagenta = Color(0xFFE040FB)
 private val AppRedSoft = Color(0xFFFF6B6B)
 private val AppText = Color(0xFFF1F5F9)
 private val AppMuted = Color(0xFF64748B)
@@ -92,6 +101,12 @@ private data class ExternalSfEntry(
     val displayName: String,
     val uri: Uri
 )
+
+private fun midiNoteNamePt(note: Int): String {
+    val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    val safe = note.coerceIn(0, 127)
+    return "${names[safe % 12]}${(safe / 12) - 1}"
+}
 
 private fun getTimbreLibraryFile(context: Context): File {
     return File(context.filesDir, "saved_timbres_library.json")
@@ -358,6 +373,275 @@ private fun copyUriToLocalSf2(context: Context, uri: Uri, displayName: String): 
         }
         if (targetFile.isFile && targetFile.length() > 0L) targetFile else null
     }.getOrNull()
+}
+
+@Composable
+private fun ColorfulPianoStage(
+    pressedNotes: List<Int>,
+    sustain: Boolean,
+    onToggleSustain: () -> Unit,
+    onPressNote: (Int, Float) -> Unit,
+    onReleaseNote: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var baseMidi by remember { mutableIntStateOf(48) }
+    var activeNoteLabel by remember { mutableStateOf("--") }
+    val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24)
+    val blackSpecs = listOf(
+        0 to 1,
+        1 to 3,
+        3 to 6,
+        4 to 8,
+        5 to 10,
+        7 to 13,
+        8 to 15,
+        10 to 18,
+        11 to 20,
+        12 to 22
+    )
+    val whiteKeyAccents = listOf(
+        AppCyan,
+        AppGreen,
+        AppAmber,
+        AppMagenta,
+        AppCyan,
+        AppGreen,
+        AppAmber
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF070C1A), Color(0xFF04060E))
+                )
+            )
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(AppCard)
+                .border(1.dp, AppCyan.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(AppWell)
+                        .border(1.dp, AppCyan, RoundedCornerShape(7.dp))
+                        .clickable { baseMidi = (baseMidi - 12).coerceAtLeast(12) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "OCT -",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppCyan
+                    )
+                }
+
+                Text(
+                    text = "OITAVA ${midiNoteNamePt(baseMidi)}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppText
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(AppWell)
+                        .border(1.dp, AppCyan, RoundedCornerShape(7.dp))
+                        .clickable { baseMidi = (baseMidi + 12).coerceAtMost(96) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "OCT +",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppCyan
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "NOTA: $activeNoteLabel",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppGreen
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (sustain) AppAmber else AppWell)
+                        .border(1.dp, AppAmber, RoundedCornerShape(7.dp))
+                        .clickable(onClick = onToggleSustain)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (sustain) "SUSTAIN ON" else "SUSTAIN",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (sustain) AppInk else AppAmber
+                    )
+                }
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(AppWell)
+                .border(1.5.dp, AppCyan.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .padding(4.dp)
+        ) {
+            val whiteWidth = maxWidth / whiteOffsets.size
+            val blackWidth = whiteWidth * 0.62f
+            val blackHeight = maxHeight * 0.58f
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                whiteOffsets.forEachIndexed { idx, offset ->
+                    val note = (baseMidi + offset).coerceIn(0, 127)
+                    val isPressed = pressedNotes.contains(note)
+                    val accent = whiteKeyAccents[idx % whiteKeyAccents.size]
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp))
+                            .background(
+                                if (isPressed) {
+                                    Brush.verticalGradient(
+                                        colors = listOf(accent, accent.copy(alpha = 0.45f))
+                                    )
+                                } else {
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color(0xFFFFFFFF), Color(0xFFD8E2F0))
+                                    )
+                                }
+                            )
+                            .border(
+                                width = if (isPressed) 2.dp else 1.dp,
+                                color = if (isPressed) accent else Color(0xFF475569),
+                                shape = RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp)
+                            )
+                            .pointerInput(note) {
+                                detectTapGestures(
+                                    onPress = {
+                                        activeNoteLabel = midiNoteNamePt(note)
+                                        onPressNote(note, 0.94f)
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            onReleaseNote(note)
+                                        }
+                                    }
+                                )
+                            }
+                            .padding(bottom = 8.dp),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(16.dp)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (isPressed) AppInk else accent)
+                            )
+                            if (offset % 12 == 0) {
+                                Text(
+                                    text = midiNoteNamePt(note),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (isPressed) AppInk else Color(0xFF0F172A)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            blackSpecs.forEach { (whiteIdx, semiOffset) ->
+                val note = (baseMidi + semiOffset).coerceIn(0, 127)
+                val isPressed = pressedNotes.contains(note)
+                val leftOffset = whiteWidth * (whiteIdx + 1) - (blackWidth / 2f)
+
+                Box(
+                    modifier = Modifier
+                        .offset(x = leftOffset)
+                        .width(blackWidth)
+                        .height(blackHeight)
+                        .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                        .background(
+                            if (isPressed) {
+                                Brush.verticalGradient(listOf(AppMagenta, Color(0xFF7E22CE)))
+                            } else {
+                                Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF050811)))
+                            }
+                        )
+                        .border(
+                            width = if (isPressed) 1.8.dp else 1.dp,
+                            color = if (isPressed) AppMagenta else AppCyan.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+                        )
+                        .pointerInput(note) {
+                            detectTapGestures(
+                                onPress = {
+                                    activeNoteLabel = midiNoteNamePt(note)
+                                    onPressNote(note, 0.96f)
+                                    try {
+                                        tryAwaitRelease()
+                                    } finally {
+                                        onReleaseNote(note)
+                                    }
+                                }
+                            )
+                        }
+                        .padding(bottom = 6.dp),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(10.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (isPressed) AppAmber else AppCyan.copy(alpha = 0.65f))
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1060,7 +1344,7 @@ fun TmTimbresApp(
                 color = AppCyan
             )
 
-            listOf(0 to "FADERS", 1 to "SETUPS").forEach { (tabIdx, tabTitle) ->
+            listOf(0 to "FADERS", 2 to "PIANO", 1 to "SETUPS").forEach { (tabIdx, tabTitle) ->
                 val active = activeTab == tabIdx
                 Box(
                     modifier = Modifier
@@ -1259,6 +1543,19 @@ fun TmTimbresApp(
                                 audioEngine.setAudioOutputConfig(devId, bursts)
                             }
                         }
+                    )
+                }
+
+                2 -> {
+                    ColorfulPianoStage(
+                        pressedNotes = pressedNotes,
+                        sustain = sustain,
+                        onToggleSustain = {
+                            sustain = !sustain
+                            audioEngine.setSustain(sustain)
+                        },
+                        onPressNote = ::pressNote,
+                        onReleaseNote = ::releaseNote
                     )
                 }
 
