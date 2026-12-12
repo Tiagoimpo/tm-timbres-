@@ -2392,17 +2392,27 @@ fun FadersTab(
         if (idx in scenes.indices) {
             selectedSceneIdx = idx
             val preset = scenes[idx]
-            preset.layers.forEach { saved ->
-                if (saved.index in layers.indices) {
-                    onLayerChanged(saved)
-                }
-            }
             channelPanMap.clear(); channelPanMap.putAll(preset.panByChannel)
             channelBrightMap.clear(); channelBrightMap.putAll(preset.brightByChannel)
             channelBassMap.clear(); channelBassMap.putAll(preset.bassByChannel)
             channelMidMap.clear(); channelMidMap.putAll(preset.midByChannel)
             channelTrebleMap.clear(); channelTrebleMap.putAll(preset.trebleByChannel)
             channelReverbMap.clear(); channelReverbMap.putAll(preset.reverbByChannel)
+            preset.layers.forEach { saved ->
+                if (saved.index in layers.indices) {
+                    val ch = saved.index
+                    onLayerChanged(
+                        saved.copy(
+                            pan = channelPanMap[ch] ?: saved.pan,
+                            brightness01 = channelBrightMap[ch] ?: saved.brightness01,
+                            bass01 = channelBassMap[ch] ?: saved.bass01,
+                            mid01 = channelMidMap[ch] ?: saved.mid01,
+                            treble01 = channelTrebleMap[ch] ?: saved.treble01,
+                            reverb01 = channelReverbMap[ch] ?: saved.reverb01
+                        )
+                    )
+                }
+            }
             onApplyScene(preset.name)
         }
     }
@@ -2584,6 +2594,13 @@ fun FadersTab(
                         val matchingNotes = pressedNotes.count { n -> n in layer.minKey..layer.maxKey }
                         val isSoundingNow = isAudiblyActive && matchingNotes > 0 && layer.volume01 > 0.01f
 
+                        val panVal = channelPanMap[layer.index] ?: layer.pan
+                        val brightVal = channelBrightMap[layer.index] ?: layer.brightness01
+                        val bassVal = channelBassMap[layer.index] ?: layer.bass01
+                        val midVal = channelMidMap[layer.index] ?: layer.mid01
+                        val trebleVal = channelTrebleMap[layer.index] ?: layer.treble01
+                        val reverbVal = channelReverbMap[layer.index] ?: layer.reverb01
+
                         MontageChannelStrip(
                             layer = layer,
                             midiMap = midiMap,
@@ -2594,12 +2611,12 @@ fun FadersTab(
                             isAudiblyActive = isAudiblyActive,
                             isSoundingNow = isSoundingNow,
                             activeNoteCount = matchingNotes,
-                            panValue = channelPanMap[layer.index] ?: 0f,
-                            brightValue = channelBrightMap[layer.index] ?: 0.55f,
-                            bassValue = channelBassMap[layer.index] ?: 0.5f,
-                            midValue = channelMidMap[layer.index] ?: 0.5f,
-                            trebleValue = channelTrebleMap[layer.index] ?: 0.5f,
-                            reverbValue = channelReverbMap[layer.index] ?: 0.25f,
+                            panValue = panVal,
+                            brightValue = brightVal,
+                            bassValue = bassVal,
+                            midValue = midVal,
+                            trebleValue = trebleVal,
+                            reverbValue = reverbVal,
                             onAddNextFader = {
                                 if (shownCount < maxFaders) {
                                     onUpdateVisibleFaders(shownCount + 1)
@@ -2613,12 +2630,36 @@ fun FadersTab(
                                 onLayerChanged(layer.copy(enabled = nextEnabled))
                             },
                             onToggleSolo = { toggleSoloForChannel(layer.index) },
-                            onChangePan = { pan -> channelPanMap[layer.index] = pan.coerceIn(-1f, 1f) },
-                            onChangeBright = { v -> channelBrightMap[layer.index] = v.coerceIn(0f, 1f) },
-                            onChangeBass = { v -> channelBassMap[layer.index] = v.coerceIn(0f, 1f) },
-                            onChangeMid = { v -> channelMidMap[layer.index] = v.coerceIn(0f, 1f) },
-                            onChangeTreble = { v -> channelTrebleMap[layer.index] = v.coerceIn(0f, 1f) },
-                            onChangeReverb = { v -> channelReverbMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangePan = { pan ->
+                                val clamped = pan.coerceIn(-1f, 1f)
+                                channelPanMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(pan = clamped))
+                            },
+                            onChangeBright = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelBrightMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(brightness01 = clamped))
+                            },
+                            onChangeBass = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelBassMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(bass01 = clamped))
+                            },
+                            onChangeMid = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelMidMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(mid01 = clamped))
+                            },
+                            onChangeTreble = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelTrebleMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(treble01 = clamped))
+                            },
+                            onChangeReverb = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelReverbMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(reverb01 = clamped))
+                            },
                             onOpenAudioPlateForChannel = { idx ->
                                 onRefreshAudio?.invoke()
                                 audioModalChannelIdx = idx
@@ -2670,6 +2711,13 @@ fun FadersTab(
                         val matchingNotes = pressedNotes.count { n -> n in layer.minKey..layer.maxKey }
                         val isSoundingNow = isAudiblyActive && matchingNotes > 0 && layer.volume01 > 0.01f
 
+                        val panVal = channelPanMap[layer.index] ?: layer.pan
+                        val brightVal = channelBrightMap[layer.index] ?: layer.brightness01
+                        val bassVal = channelBassMap[layer.index] ?: layer.bass01
+                        val midVal = channelMidMap[layer.index] ?: layer.mid01
+                        val trebleVal = channelTrebleMap[layer.index] ?: layer.treble01
+                        val reverbVal = channelReverbMap[layer.index] ?: layer.reverb01
+
                         MontageChannelStrip(
                             layer = layer,
                             midiMap = midiMap,
@@ -2680,12 +2728,12 @@ fun FadersTab(
                             isAudiblyActive = isAudiblyActive,
                             isSoundingNow = isSoundingNow,
                             activeNoteCount = matchingNotes,
-                            panValue = channelPanMap[layer.index] ?: 0f,
-                            brightValue = channelBrightMap[layer.index] ?: 0.55f,
-                            bassValue = channelBassMap[layer.index] ?: 0.5f,
-                            midValue = channelMidMap[layer.index] ?: 0.5f,
-                            trebleValue = channelTrebleMap[layer.index] ?: 0.5f,
-                            reverbValue = channelReverbMap[layer.index] ?: 0.25f,
+                            panValue = panVal,
+                            brightValue = brightVal,
+                            bassValue = bassVal,
+                            midValue = midVal,
+                            trebleValue = trebleVal,
+                            reverbValue = reverbVal,
                             onAddNextFader = {
                                 if (shownCount < maxFaders) {
                                     onUpdateVisibleFaders(shownCount + 1)
@@ -2699,12 +2747,36 @@ fun FadersTab(
                                 onLayerChanged(layer.copy(enabled = nextEnabled))
                             },
                             onToggleSolo = { toggleSoloForChannel(layer.index) },
-                            onChangePan = { pan -> channelPanMap[layer.index] = pan.coerceIn(-1f, 1f) },
-                            onChangeBright = { v -> channelBrightMap[layer.index] = v.coerceIn(0f, 1f) },
-                            onChangeBass = { v -> channelBassMap[layer.index] = v.coerceIn(0f, 1f) },
-                            onChangeMid = { v -> channelMidMap[layer.index] = v.coerceIn(0f, 1f) },
-                            onChangeTreble = { v -> channelTrebleMap[layer.index] = v.coerceIn(0f, 1f) },
-                            onChangeReverb = { v -> channelReverbMap[layer.index] = v.coerceIn(0f, 1f) },
+                            onChangePan = { pan ->
+                                val clamped = pan.coerceIn(-1f, 1f)
+                                channelPanMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(pan = clamped))
+                            },
+                            onChangeBright = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelBrightMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(brightness01 = clamped))
+                            },
+                            onChangeBass = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelBassMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(bass01 = clamped))
+                            },
+                            onChangeMid = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelMidMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(mid01 = clamped))
+                            },
+                            onChangeTreble = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelTrebleMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(treble01 = clamped))
+                            },
+                            onChangeReverb = { v ->
+                                val clamped = v.coerceIn(0f, 1f)
+                                channelReverbMap[layer.index] = clamped
+                                onLayerChanged(layer.copy(reverb01 = clamped))
+                            },
                             onOpenAudioPlateForChannel = { idx ->
                                 onRefreshAudio?.invoke()
                                 audioModalChannelIdx = idx
@@ -2803,7 +2875,7 @@ fun FadersTab(
                 channelIndex = activeAudioCh,
                 channelMuted = !targetLayer.enabled,
                 channelSolo = soloChannelIdx == activeAudioCh,
-                channelPan = channelPanMap[activeAudioCh] ?: 0f,
+                channelPan = channelPanMap[activeAudioCh] ?: targetLayer.pan,
                 audioDevices = audioDevices,
                 selectedAudioId = selectedAudioId,
                 bufferBursts = bufferBursts,
@@ -2828,7 +2900,11 @@ fun FadersTab(
                     onLayerChanged(targetLayer.copy(enabled = nextEnabled))
                 },
                 onToggleChannelSolo = { toggleSoloForChannel(activeAudioCh) },
-                onChangeChannelPan = { pan -> channelPanMap[activeAudioCh] = pan.coerceIn(-1f, 1f) },
+                onChangeChannelPan = { pan ->
+                    val clamped = pan.coerceIn(-1f, 1f)
+                    channelPanMap[activeAudioCh] = clamped
+                    onLayerChanged(targetLayer.copy(pan = clamped))
+                },
                 onOpenChannelConfig = { onOpenSlotConfig(activeAudioCh) },
                 onDismiss = { audioModalChannelIdx = null }
             )
