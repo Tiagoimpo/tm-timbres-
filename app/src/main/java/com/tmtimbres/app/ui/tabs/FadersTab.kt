@@ -110,7 +110,6 @@ fun FadersTab(
 
     var audioModalChannelIdx by remember { mutableStateOf<Int?>(null) }
     var soloChannelIdx by remember { mutableStateOf<Int?>(null) }
-    var pendingMapTarget by remember { mutableStateOf<MappableTarget?>(null) }
 
     val channelPanMap = remember { mutableStateMapOf<Int, Float>() }
     val channelBrightMap = remember { mutableStateMapOf<Int, Float>() }
@@ -369,16 +368,16 @@ fun FadersTab(
 
             val spacingDp = 6.dp
             val cardWidth = if (isPortrait) {
-                ((screenWidth - 12.dp) / 2f).coerceIn(142.dp, 220.dp)
+                ((screenWidth - 12.dp) / 2f).coerceIn(156.dp, 235.dp)
             } else {
                 val cols = shownCount.coerceAtMost(4)
                 val availableWidth = screenWidth - (spacingDp * (cols - 1))
-                (availableWidth / cols.toFloat()).coerceIn(138.dp, 240.dp)
+                (availableWidth / cols.toFloat()).coerceIn(156.dp, 260.dp)
             }
             val faderHeight = if (isPortrait) {
-                (screenHeight * 0.36f).coerceIn(120.dp, 290.dp)
+                (screenHeight * 0.34f).coerceIn(115.dp, 270.dp)
             } else {
-                (screenHeight * 0.36f).coerceIn(105.dp, 260.dp)
+                (screenHeight * 0.34f).coerceIn(100.dp, 240.dp)
             }
 
             Row(
@@ -467,19 +466,13 @@ fun FadersTab(
                             onLayerChanged(layer.copy(volume01 = newVol.coerceIn(0f, 1f)))
                         },
                         onSaveVolume = onSaveAll,
-                        onRequestMapTarget = { pendingMapTarget = it }
+                        onRequestMapTarget = { target ->
+                            // Mapeamento direto sem janela intermediária de confirmação
+                            onStartMidiLearn(target.key, target.title)
+                        }
                     )
                 }
             }
-        }
-
-        val targetToMap = pendingMapTarget
-        if (targetToMap != null) {
-            QuickMapDialog(
-                target = targetToMap,
-                onConfirmMap = onStartMidiLearn,
-                onDismiss = { pendingMapTarget = null }
-            )
         }
 
         if (showRenameSceneDialog) {
