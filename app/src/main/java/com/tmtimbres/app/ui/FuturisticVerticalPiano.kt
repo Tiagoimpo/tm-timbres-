@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,12 @@ private val TextLight = Color(0xFFF1F5F9)
 private val TextDim = Color(0xFF7C8DA6)
 
 private val NOTE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+private val VERTICAL_KEY_SHAPE = RoundedCornerShape(
+    topEnd = 8.dp,
+    bottomEnd = 8.dp,
+    topStart = 4.dp,
+    bottomStart = 4.dp
+)
 
 private fun midiNoteToName(midiNote: Int): String {
     val safe = midiNote.coerceIn(0, 127)
@@ -70,6 +77,13 @@ fun FuturisticVerticalPiano(
     val endNote = (startNote + 17).coerceIn(startNote + 1, 127)
     val keys = remember(startNote, endNote) { (startNote..endNote).toList() }
     var lastPlayedLabel by remember { mutableStateOf("--") }
+
+    LaunchedEffect(pressedNotes.lastOrNull()) {
+        val latest = pressedNotes.lastOrNull()
+        if (latest != null) {
+            lastPlayedLabel = midiNoteToName(latest)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -150,12 +164,12 @@ fun FuturisticVerticalPiano(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(if (isBlack) 0.72f else 1f)
-                        .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp, topStart = 4.dp, bottomStart = 4.dp))
+                        .clip(VERTICAL_KEY_SHAPE)
                         .background(keyBrush)
                         .border(
                             width = if (isPressed) 1.5.dp else 1.dp,
                             color = borderColor,
-                            shape = RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp, topStart = 4.dp, bottomStart = 4.dp)
+                            shape = VERTICAL_KEY_SHAPE
                         )
                         .pointerInput(note) {
                             detectTapGestures(
