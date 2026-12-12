@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.text.Normalizer
@@ -14,7 +15,8 @@ import org.json.JSONObject
 
 data class ExternalSfFileEntry(
     val displayName: String,
-    val uri: Uri
+    val uri: Uri,
+    val localPath: String = ""
 )
 
 object Sf2LibraryManager {
@@ -33,14 +35,22 @@ object Sf2LibraryManager {
         return File(context.filesDir, "saved_timbres_library.json")
     }
 
-    fun saveLibraryToDisk(context: Context, options: List<TimbrePresetOption>) {
+    fun saveLibraryToDisk(
+        context: Context,
+        options: List<TimbrePresetOption>,
+        pathByLabel: Map<String, String> = emptyMap()
+    ) {
         runCatching {
             val arr = JSONArray()
             options.forEach { opt ->
+                val resolvedPath = pathByLabel[opt.sfLabel]
+                    ?: buildLocalSf2File(context, opt.sfLabel)?.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+                    ?: ""
                 val obj = JSONObject()
                 obj.put("presetIndex", opt.presetIndex)
                 obj.put("presetName", opt.presetName)
                 obj.put("sfLabel", opt.sfLabel)
+                obj.put("internalPath", resolvedPath)
                 arr.put(obj)
             }
             val root = JSONObject()
@@ -49,7 +59,10 @@ object Sf2LibraryManager {
         }
     }
 
-    fun loadLibraryFromDisk(context: Context): List<TimbrePresetOption> {
+    fun loadLibraryFromDisk(
+        context: Context,
+        onResolvedPaths: ((Map<String, String>) -> Unit)? = null
+    ): List<TimbrePresetOption> {
         return runCatching {
             val file = getLibraryJsonFile(context)
             if (!file.isFile || file.length() <= 0L) return@runCatching emptyList()
@@ -57,12 +70,24 @@ object Sf2LibraryManager {
             val root = JSONObject(text)
             val arr = root.optJSONArray("items") ?: return@runCatching emptyList()
             val list = mutableListOf<TimbrePresetOption>()
+            val resolvedPaths = mutableMapOf<String, String>()
+
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val presetIndex = obj.optInt("presetIndex", 0)
                 val presetName = obj.optString("presetName", "").trim()
                 val sfLabel = obj.optString("sfLabel", "").trim()
+                val savedInternalPath = obj.optString("internalPath", "").trim()
+
                 if (sfLabel.isNotBlank()) {
+                    val localCandidate = savedInternalPath.takeIf { it.isNotBlank() }?.let { File(it) }
+                        ?.takeIf { it.isFile && it.length() > 0L }
+                        ?: buildLocalSf2File(context, sfLabel)?.takeIf { it.isFile && it.length() > 0L }
+
+                    if (localCandidate != null) {
+                        resolvedPaths[sfLabel] = localCandidate.absolutePath
+                    }
+
                     list.add(
                         TimbrePresetOption(
                             presetIndex = presetIndex,
@@ -71,6 +96,9 @@ object Sf2LibraryManager {
                         )
                     )
                 }
+            }
+            if (resolvedPaths.isNotEmpty()) {
+                onResolvedPaths?.invoke(resolvedPaths)
             }
             list
         }.getOrElse { emptyList() }
@@ -118,6 +146,77 @@ object Sf2LibraryManager {
         }
     }
 
+    private fun extractPresetNamesFromStream(input: InputStream): List<String> {
+        val header12 = ByteArray(12)
+        if (input.readNBytesCompat(header12, 0, 12) < 12) return emptyList()
+
+        val presetNames = mutableListOf<String>()
+        val chunkHeader = ByteArray(8)
+
+        while (input.readNBytesCompat(chunkHeader, 0, 8) == 8) {
+            val chunkId = String(chunkHeader, 0, 4, Charsets.US_ASCII)
+            val chunkSize = readInt32LE(chunkHeader, 4)
+            if (chunkSize < 0) break
+
+            val paddedSize = chunkSize.toLong() + (chunkSize % 2)
+            if (chunkId == "LIST" && chunkSize >= 4) {
+                val listTypeBytes = ByteArray(4)
+                if (input.readNBytesCompat(listTypeBytes, 0, 4) < 4) break
+                val listType = String(listTypeBytes, 0, 4, Charsets.US_ASCII)
+                var remainingInList = chunkSize.toLong() - 4L
+
+                if (listType == "pdta") {
+                    while (remainingInList >= 8L) {
+                        val subHeader = ByteArray(8)
+                        if (input.readNBytesCompat(subHeader, 0, 8) < 8) {
+                            remainingInList = 0L
+                            break
+                        }
+                        remainingInList -= 8L
+                        val subId = String(subHeader, 0, 4, Charsets.US_ASCII)
+                        val subSize = readInt32LE(subHeader, 4)
+                        if (subSize < 0) {
+                            remainingInList = 0L
+                            break
+                        }
+                        val subPadded = subSize.toLong() + (subSize % 2)
+
+                        if (subId == "PHDR" && subSize >= 38) {
+                            val phdrBytes = ByteArray(subSize)
+                            val readPhdr = input.readNBytesCompat(phdrBytes, 0, subSize)
+                            val count = readPhdr / 38
+                            for (i in 0 until count) {
+                                val recStart = i * 38
+                                val zeroIdx = (0 until 20).firstOrNull { phdrBytes[recStart + it] == 0.toByte() } ?: 20
+                                val presetName = String(phdrBytes, recStart, zeroIdx, Charsets.ISO_8859_1).trim()
+                                if (presetName.isNotBlank() && presetName != "EOP") {
+                                    presetNames.add(presetName)
+                                }
+                            }
+                            val leftToSkip = subPadded - readPhdr.toLong()
+                            if (leftToSkip > 0L) {
+                                input.skipFullyCompat(leftToSkip)
+                            }
+                        } else {
+                            input.skipFullyCompat(subPadded)
+                        }
+                        remainingInList -= subPadded
+                    }
+                    if (remainingInList > 0L) {
+                        input.skipFullyCompat(remainingInList)
+                    }
+                    break
+                } else {
+                    input.skipFullyCompat(remainingInList + (chunkSize % 2))
+                }
+            } else {
+                input.skipFullyCompat(paddedSize)
+            }
+        }
+
+        return presetNames
+    }
+
     fun parseSf2Presets(context: Context, entry: ExternalSfFileEntry): List<TimbrePresetOption> {
         val fallbackName = entry.displayName.substringBeforeLast(".").ifBlank { entry.displayName }
         val fallbackOption = listOf(
@@ -129,86 +228,27 @@ object Sf2LibraryManager {
         )
 
         return runCatching {
-            val stream = context.contentResolver.openInputStream(entry.uri) ?: return@runCatching fallbackOption
-            stream.use { input ->
-                val header12 = ByteArray(12)
-                if (input.readNBytesCompat(header12, 0, 12) < 12) return@runCatching fallbackOption
+            val localFile = entry.localPath.takeIf { it.isNotBlank() }?.let { File(it) }
+                ?.takeIf { it.isFile && it.length() > 0L }
+                ?: buildLocalSf2File(context, entry.displayName)?.takeIf { it.isFile && it.length() > 0L }
 
-                val presetNames = mutableListOf<String>()
-                val chunkHeader = ByteArray(8)
+            val presetNames = if (localFile != null) {
+                FileInputStream(localFile).use { extractPresetNamesFromStream(it) }
+            } else {
+                context.contentResolver.openInputStream(entry.uri)?.use { extractPresetNamesFromStream(it) }
+                    ?: emptyList()
+            }
 
-                while (input.readNBytesCompat(chunkHeader, 0, 8) == 8) {
-                    val chunkId = String(chunkHeader, 0, 4, Charsets.US_ASCII)
-                    val chunkSize = readInt32LE(chunkHeader, 4)
-                    if (chunkSize < 0) break
-
-                    val paddedSize = chunkSize.toLong() + (chunkSize % 2)
-                    if (chunkId == "LIST" && chunkSize >= 4) {
-                        val listTypeBytes = ByteArray(4)
-                        if (input.readNBytesCompat(listTypeBytes, 0, 4) < 4) break
-                        val listType = String(listTypeBytes, 0, 4, Charsets.US_ASCII)
-                        var remainingInList = chunkSize.toLong() - 4L
-
-                        if (listType == "pdta") {
-                            while (remainingInList >= 8L) {
-                                val subHeader = ByteArray(8)
-                                if (input.readNBytesCompat(subHeader, 0, 8) < 8) {
-                                    remainingInList = 0L
-                                    break
-                                }
-                                remainingInList -= 8L
-                                val subId = String(subHeader, 0, 4, Charsets.US_ASCII)
-                                val subSize = readInt32LE(subHeader, 4)
-                                if (subSize < 0) {
-                                    remainingInList = 0L
-                                    break
-                                }
-                                val subPadded = subSize.toLong() + (subSize % 2)
-
-                                if (subId == "PHDR" && subSize >= 38) {
-                                    val phdrBytes = ByteArray(subSize)
-                                    val readPhdr = input.readNBytesCompat(phdrBytes, 0, subSize)
-                                    val count = readPhdr / 38
-                                    for (i in 0 until count) {
-                                        val recStart = i * 38
-                                        val zeroIdx = (0 until 20).firstOrNull { phdrBytes[recStart + it] == 0.toByte() } ?: 20
-                                        val presetName = String(phdrBytes, recStart, zeroIdx, Charsets.ISO_8859_1).trim()
-                                        if (presetName.isNotBlank() && presetName != "EOP") {
-                                            presetNames.add(presetName)
-                                        }
-                                    }
-                                    val leftToSkip = subPadded - readPhdr.toLong()
-                                    if (leftToSkip > 0L) {
-                                        input.skipFullyCompat(leftToSkip)
-                                    }
-                                } else {
-                                    input.skipFullyCompat(subPadded)
-                                }
-                                remainingInList -= subPadded
-                            }
-                            if (remainingInList > 0L) {
-                                input.skipFullyCompat(remainingInList)
-                            }
-                            break
-                        } else {
-                            input.skipFullyCompat(remainingInList + (chunkSize % 2))
-                        }
-                    } else {
-                        input.skipFullyCompat(paddedSize)
-                    }
+            if (presetNames.isNotEmpty()) {
+                presetNames.mapIndexed { index, pName ->
+                    TimbrePresetOption(
+                        presetIndex = index,
+                        presetName = pName,
+                        sfLabel = entry.displayName
+                    )
                 }
-
-                if (presetNames.isNotEmpty()) {
-                    presetNames.mapIndexed { index, pName ->
-                        TimbrePresetOption(
-                            presetIndex = index,
-                            presetName = pName,
-                            sfLabel = entry.displayName
-                        )
-                    }
-                } else {
-                    fallbackOption
-                }
+            } else {
+                fallbackOption
             }
         }.getOrElse {
             fallbackOption
@@ -263,7 +303,17 @@ object Sf2LibraryManager {
                                     DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId)
                                 }.getOrNull()
                                 if (itemUri != null) {
-                                    result.add(ExternalSfFileEntry(displayName = name, uri = itemUri))
+                                    val existingLocal = buildLocalSf2File(context, name)
+                                        ?.takeIf { it.isFile && it.length() > 0L }
+                                        ?.absolutePath
+                                        .orEmpty()
+                                    result.add(
+                                        ExternalSfFileEntry(
+                                            displayName = name,
+                                            uri = itemUri,
+                                            localPath = existingLocal
+                                        )
+                                    )
                                 }
                             }
                         }
