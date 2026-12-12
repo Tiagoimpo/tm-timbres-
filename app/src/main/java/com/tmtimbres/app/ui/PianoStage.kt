@@ -834,18 +834,18 @@ internal fun ColorfulPianoStage(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(StageCard)
-                    .border(1.dp, StageCyan.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isPortrait) {
+            if (isPortrait) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StageCard)
+                        .border(1.dp, StageCyan.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "PIANOS:",
                         fontSize = 9.sp,
@@ -873,90 +873,6 @@ internal fun ColorfulPianoStage(
                             )
                         }
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(StageWell)
-                            .border(1.dp, StageCyan, RoundedCornerShape(7.dp))
-                            .clickable { deckBaseMidis[1] = (deckBaseMidis[1] - 12).coerceAtLeast(0) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "OCT -",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = StageCyan
-                        )
-                    }
-
-                    Text(
-                        text = "OITAVA ${noteNamePt(deckBaseMidis[1])}–${noteNamePt((deckBaseMidis[1] + 48).coerceAtMost(127))}",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = StageText
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(StageWell)
-                            .border(1.dp, StageCyan, RoundedCornerShape(7.dp))
-                            .clickable { deckBaseMidis[1] = (deckBaseMidis[1] + 12).coerceAtMost(79) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "OCT +",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = StageCyan
-                        )
-                    }
-                }
-
-                Text(
-                    text = "NOTA: $activeNoteLabel",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = StageGreen
-                )
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (sustain) StageAmber else StageWell)
-                        .border(1.dp, StageAmber, RoundedCornerShape(7.dp))
-                        .clickable(onClick = onToggleSustain)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (sustain) "SUSTAIN ON" else "SUSTAIN",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (sustain) StageInk else StageAmber
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(StageWell)
-                        .border(1.dp, StageGreen, RoundedCornerShape(7.dp))
-                        .clickable(onClick = onSaveAll)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "SALVAR",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = StageGreen
-                    )
                 }
             }
 
@@ -990,7 +906,6 @@ internal fun ColorfulPianoStage(
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        // Acima do botão: atalho direto para FADER + botão EFEITOS (abre volume e todos os knobs)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1031,7 +946,6 @@ internal fun ColorfulPianoStage(
                             }
                         }
 
-                        // Botão principal: clique ativa/desativa o timbre na hora e mostra o nome do instrumento
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1081,7 +995,6 @@ internal fun ColorfulPianoStage(
                             }
                         }
 
-                        // Rodapé do botão: abrir galeria de timbres direto por aqui
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
