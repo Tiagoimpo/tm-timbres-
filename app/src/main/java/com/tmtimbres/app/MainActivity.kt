@@ -256,11 +256,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("unused")
     private fun clipboardRead(): String {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
         return cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
     }
 
+    @Suppress("unused")
     private fun clipboardWrite(label: String, text: String) {
         (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
             ?.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -364,7 +366,7 @@ class MainActivity : ComponentActivity() {
                 val mutex = layerMutexes.getOrNull(l.index)
                 if (mutex != null) {
                     mutex.withLock {
-                        if (l.enabled && l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
+                        if (l.sfPath.isNotBlank() && File(l.sfPath).exists()) {
                             runCatching {
                                 if (nativeLoadLayerSoundFont(l.index, l.sfPath)) {
                                     loadedSfPathByLayer[l.index] = l.sfPath
@@ -385,14 +387,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("unused")
     fun startInfinitePad(noteName: String = "C", volume01: Float = 0.75f) {
         runCatching { infinitePad.start(noteName = noteName, volume01 = volume01) }
     }
 
+    @Suppress("unused")
     fun setInfinitePadNote(noteName: String) {
         runCatching { infinitePad.setRootNote(noteName) }
     }
 
+    @Suppress("unused")
     fun setInfinitePadVolume(volume01: Float) {
         runCatching { infinitePad.setVolume01(volume01) }
     }
@@ -421,38 +426,6 @@ class MainActivity : ComponentActivity() {
                 treble01 = l.treble01,
                 reverb01 = l.reverb01
             )
-        }
-    }
-
-    private fun applySingleLayerNative(l: LayerUiState) {
-        val mutex = layerMutexes.getOrNull(l.index)
-        val sfPath = l.sfPath
-        val alreadyLoaded = loadedSfPathByLayer[l.index] == sfPath
-        val needsSfLoad = sfPath.isNotBlank() && !alreadyLoaded && File(sfPath).exists()
-
-        if (!needsSfLoad && mutex == null) {
-            pushLayerConfigDirect(l)
-            return
-        }
-
-        scope.launch(Dispatchers.IO) {
-            val targetMutex = mutex ?: return@launch
-            targetMutex.withLock {
-                if (needsSfLoad) {
-                    runCatching {
-                        if (nativeLoadLayerSoundFont(l.index, sfPath)) {
-                            loadedSfPathByLayer[l.index] = sfPath
-                        }
-                    }
-                }
-                pushLayerConfigDirect(l)
-            }
-        }
-    }
-
-    private fun applyLayersNative(list: List<LayerUiState>) {
-        list.forEach { l ->
-            applySingleLayerNative(l)
         }
     }
 
@@ -512,6 +485,7 @@ class MainActivity : ComponentActivity() {
         runCatching { nativeSetAudioOutputConfig(if (devId > 0) devId else 0, bursts.coerceIn(1, 6)) }
     }
 
+    @Suppress("unused")
     private fun listSavedSfs(): List<SavedSfItem> {
         val diskItems = CATEGORIES.flatMap { cat ->
             File(filesDir, "soundfonts/$cat").listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase() }
@@ -538,6 +512,7 @@ class MainActivity : ComponentActivity() {
         return emptyList()
     }
 
+    @Suppress("unused")
     private fun loadSfPath(layerIdx: Int, path: String, label: String, onResult: (LayerSfLoadResult) -> Unit) {
         val factoryPresets = prefsRepo.getPresetCacheWithFactory()[path]
         if (!factoryPresets.isNullOrEmpty() && !File(path).exists()) {
@@ -596,6 +571,7 @@ class MainActivity : ComponentActivity() {
             if (i >= 0 && c.moveToFirst()) c.getString(i) else null
         } ?: (uri.lastPathSegment ?: "soundfont_${System.currentTimeMillis()}.sf2")
 
+    @Suppress("unused")
     private fun importSf(layerIdx: Int, uri: Uri, onResult: (LayerSfLoadResult) -> Unit) {
         scope.launch {
             val res = withContext(Dispatchers.IO) {
@@ -626,6 +602,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("unused")
     private fun importSfBatch(layerIdx: Int, uris: List<Uri>, onResult: (LayerSfLoadResult) -> Unit) {
         if (uris.isEmpty()) {
             onResult(LayerSfLoadResult(false, "", "", emptyList()))
