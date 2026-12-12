@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
@@ -55,12 +57,14 @@ private val MeterGreen = Color(0xFF00E676)
 private val MeterRed = Color(0xFFFF1744)
 private val MeterText = Color(0xFFF1F5F9)
 private val MeterMuted = Color(0xFF64748B)
+private val MeterShape = RoundedCornerShape(6.dp)
 
 internal fun formatDb(vol01: Float): String {
     val v = vol01.coerceIn(0f, 1f)
     if (v <= 0.002f) return "-∞"
     val db = (20.0 * log10(v.toDouble())).coerceIn(-60.0, 6.0)
-    return if (db > 0.0) "+${String.format("%.1f", db)}dB" else "${String.format("%.1f", db)}dB"
+    val formatted = String.format(Locale.getDefault(), "%.1f", db)
+    return if (db > 0.0) "+${formatted}dB" else "${formatted}dB"
 }
 
 @Composable
@@ -74,6 +78,10 @@ internal fun ColorLedEncoderKnob(
     modifier: Modifier = Modifier
 ) {
     val clamped = value01.coerceIn(0f, 1f)
+    val latestValue by rememberUpdatedState(clamped)
+    val latestChange by rememberUpdatedState(onChange01)
+    val latestReset by rememberUpdatedState(onResetCenter)
+    val latestMap by rememberUpdatedState(onRequestMap)
 
     Column(
         modifier = modifier,
@@ -83,17 +91,17 @@ internal fun ColorLedEncoderKnob(
         Box(
             modifier = Modifier
                 .size(28.dp)
-                .pointerInput(clamped) {
+                .pointerInput(Unit) {
                     detectTapGestures(
-                        onDoubleTap = { onResetCenter() },
-                        onLongPress = { onRequestMap() }
+                        onDoubleTap = { latestReset() },
+                        onLongPress = { latestMap() }
                     )
                 }
-                .pointerInput(clamped) {
+                .pointerInput(Unit) {
                     detectHorizontalDragGestures { change, dragAmount ->
                         change.consume()
                         val delta = dragAmount / 70f
-                        onChange01((clamped + delta).coerceIn(0f, 1f))
+                        latestChange((latestValue + delta).coerceIn(0f, 1f))
                     }
                 },
             contentAlignment = Alignment.Center
@@ -212,12 +220,12 @@ internal fun LiveTimbreWaveMeter(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(MeterShape)
             .background(MeterWell)
             .border(
                 width = 1.dp,
                 color = if (isSoundingNow && isAudiblyActive) accentColor else MeterBorder,
-                shape = RoundedCornerShape(6.dp)
+                shape = MeterShape
             )
             .padding(3.dp)
     ) {
