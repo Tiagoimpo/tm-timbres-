@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,10 +49,11 @@ private val StageMagenta = Color(0xFFE040FB)
 private val StageText = Color(0xFFF1F5F9)
 private val StageInk = Color(0xFF050811)
 
+private val NOTE_NAMES_PT = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
 private fun noteNamePt(note: Int): String {
-    val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
     val safe = note.coerceIn(0, 127)
-    return "${names[safe % 12]}${(safe / 12) - 1}"
+    return "${NOTE_NAMES_PT[safe % 12]}${(safe / 12) - 1}"
 }
 
 @Composable
@@ -71,7 +73,8 @@ private fun PianoOctaveDeck(
     modifier: Modifier = Modifier
 ) {
     val deckAccent = listOf(StageCyan, StageGreen, StageMagenta)[deckIndex % 3]
-    val totalWhiteWidth = (whiteKeyWidth * whiteOffsets.size) + (3.dp * (whiteOffsets.size - 1))
+    val keySpacing = 3.dp
+    val totalWhiteWidth = (whiteKeyWidth * whiteOffsets.size) + (keySpacing * (whiteOffsets.size - 1))
 
     Column(
         modifier = modifier
@@ -163,6 +166,8 @@ private fun PianoOctaveDeck(
         ) {
             val blackWidth = whiteKeyWidth * 0.62f
             val blackHeight = maxHeight * 0.56f
+            val whiteShape = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+            val blackShape = RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
 
             Box(
                 modifier = Modifier
@@ -171,7 +176,7 @@ private fun PianoOctaveDeck(
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(keySpacing)
                 ) {
                     whiteOffsets.forEachIndexed { idx, offset ->
                         val note = (baseMidi + offset).coerceIn(0, 127)
@@ -182,7 +187,7 @@ private fun PianoOctaveDeck(
                             modifier = Modifier
                                 .width(whiteKeyWidth)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                                .clip(whiteShape)
                                 .background(
                                     if (isPressed) {
                                         Brush.verticalGradient(
@@ -197,7 +202,7 @@ private fun PianoOctaveDeck(
                                 .border(
                                     width = if (isPressed) 2.dp else 1.dp,
                                     color = if (isPressed) accent else Color(0xFF475569),
-                                    shape = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+                                    shape = whiteShape
                                 )
                                 .pointerInput(note) {
                                     detectTapGestures(
@@ -243,14 +248,14 @@ private fun PianoOctaveDeck(
                 blackSpecs.forEach { (whiteIdx, semiOffset) ->
                     val note = (baseMidi + semiOffset).coerceIn(0, 127)
                     val isPressed = pressedNotes.contains(note)
-                    val leftOffset = (whiteKeyWidth + 3.dp) * (whiteIdx + 1) - (blackWidth / 2f)
+                    val leftOffset = (whiteKeyWidth + keySpacing) * (whiteIdx + 1) - (blackWidth / 2f)
 
                     Box(
                         modifier = Modifier
                             .offset(x = leftOffset)
                             .width(blackWidth)
                             .height(blackHeight)
-                            .clip(RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp))
+                            .clip(blackShape)
                             .background(
                                 if (isPressed) {
                                     Brush.verticalGradient(listOf(StageMagenta, Color(0xFF7E22CE)))
@@ -261,7 +266,7 @@ private fun PianoOctaveDeck(
                             .border(
                                 width = if (isPressed) 1.8.dp else 1.dp,
                                 color = if (isPressed) StageMagenta else StageCyan.copy(alpha = 0.35f),
-                                shape = RoundedCornerShape(bottomStart = 7.dp, bottomEnd = 7.dp)
+                                shape = blackShape
                             )
                             .pointerInput(note) {
                                 detectTapGestures(
@@ -303,9 +308,7 @@ internal fun ColorfulPianoStage(
     modifier: Modifier = Modifier
 ) {
     var deckCount by remember { mutableIntStateOf(3) }
-    var baseMidi1 by remember { mutableIntStateOf(36) }
-    var baseMidi2 by remember { mutableIntStateOf(48) }
-    var baseMidi3 by remember { mutableIntStateOf(60) }
+    val deckBaseMidis = remember { mutableStateListOf(36, 48, 60) }
     var activeNoteLabel by remember { mutableStateOf("--") }
 
     val whiteOffsets = listOf(0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24)
@@ -394,7 +397,7 @@ internal fun ColorfulPianoStage(
                             .clip(RoundedCornerShape(7.dp))
                             .background(StageWell)
                             .border(1.dp, StageCyan, RoundedCornerShape(7.dp))
-                            .clickable { baseMidi2 = (baseMidi2 - 12).coerceAtLeast(12) }
+                            .clickable { deckBaseMidis[1] = (deckBaseMidis[1] - 12).coerceAtLeast(12) }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
@@ -407,7 +410,7 @@ internal fun ColorfulPianoStage(
                     }
 
                     Text(
-                        text = "OITAVA ${noteNamePt(baseMidi2)}",
+                        text = "OITAVA ${noteNamePt(deckBaseMidis[1])}",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -419,7 +422,7 @@ internal fun ColorfulPianoStage(
                             .clip(RoundedCornerShape(7.dp))
                             .background(StageWell)
                             .border(1.dp, StageCyan, RoundedCornerShape(7.dp))
-                            .clickable { baseMidi2 = (baseMidi2 + 12).coerceAtMost(96) }
+                            .clickable { deckBaseMidis[1] = (deckBaseMidis[1] + 12).coerceAtMost(96) }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
@@ -465,53 +468,17 @@ internal fun ColorfulPianoStage(
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (activeCount >= 1) {
+                    for (idx in 0 until activeCount) {
                         PianoOctaveDeck(
-                            deckIndex = 0,
-                            baseMidi = baseMidi1,
+                            deckIndex = idx,
+                            baseMidi = deckBaseMidis[idx],
                             whiteOffsets = whiteOffsets,
                             blackSpecs = blackSpecs,
                             whiteKeyAccents = whiteKeyAccents,
                             whiteKeyWidth = fingerKeyWidth,
                             pressedNotes = pressedNotes,
                             activeNoteLabel = activeNoteLabel,
-                            onChangeBaseMidi = { baseMidi1 = it },
-                            onNoteDown = { activeNoteLabel = noteNamePt(it) },
-                            onPressNote = onPressNote,
-                            onReleaseNote = onReleaseNote,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    if (activeCount >= 2) {
-                        PianoOctaveDeck(
-                            deckIndex = 1,
-                            baseMidi = baseMidi2,
-                            whiteOffsets = whiteOffsets,
-                            blackSpecs = blackSpecs,
-                            whiteKeyAccents = whiteKeyAccents,
-                            whiteKeyWidth = fingerKeyWidth,
-                            pressedNotes = pressedNotes,
-                            activeNoteLabel = activeNoteLabel,
-                            onChangeBaseMidi = { baseMidi2 = it },
-                            onNoteDown = { activeNoteLabel = noteNamePt(it) },
-                            onPressNote = onPressNote,
-                            onReleaseNote = onReleaseNote,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    if (activeCount >= 3) {
-                        PianoOctaveDeck(
-                            deckIndex = 2,
-                            baseMidi = baseMidi3,
-                            whiteOffsets = whiteOffsets,
-                            blackSpecs = blackSpecs,
-                            whiteKeyAccents = whiteKeyAccents,
-                            whiteKeyWidth = fingerKeyWidth,
-                            pressedNotes = pressedNotes,
-                            activeNoteLabel = activeNoteLabel,
-                            onChangeBaseMidi = { baseMidi3 = it },
+                            onChangeBaseMidi = { deckBaseMidis[idx] = it },
                             onNoteDown = { activeNoteLabel = noteNamePt(it) },
                             onPressNote = onPressNote,
                             onReleaseNote = onReleaseNote,
@@ -522,14 +489,14 @@ internal fun ColorfulPianoStage(
             } else {
                 PianoOctaveDeck(
                     deckIndex = 0,
-                    baseMidi = baseMidi2,
+                    baseMidi = deckBaseMidis[1],
                     whiteOffsets = whiteOffsets,
                     blackSpecs = blackSpecs,
                     whiteKeyAccents = whiteKeyAccents,
                     whiteKeyWidth = fingerKeyWidth,
                     pressedNotes = pressedNotes,
                     activeNoteLabel = activeNoteLabel,
-                    onChangeBaseMidi = { baseMidi2 = it },
+                    onChangeBaseMidi = { deckBaseMidis[1] = it },
                     onNoteDown = { activeNoteLabel = noteNamePt(it) },
                     onPressNote = onPressNote,
                     onReleaseNote = onReleaseNote,
