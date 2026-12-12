@@ -546,6 +546,15 @@ fun TmTimbresApp(
         if (updatedLayer.index in layers.indices) {
             layers[updatedLayer.index] = updatedLayer
         }
+        audioEngine.setLayerToneFx(
+            layerIndex = updatedLayer.index,
+            pan = updatedLayer.pan,
+            brightness01 = updatedLayer.brightness01,
+            bass01 = updatedLayer.bass01,
+            mid01 = updatedLayer.mid01,
+            treble01 = updatedLayer.treble01,
+            reverb01 = updatedLayer.reverb01
+        )
         scope.launch(Dispatchers.IO) {
             val label = updatedLayer.sfLabel.trim()
             val expectedLocal = if (label.isNotBlank()) buildLocalSf2File(context, label) else null
@@ -615,6 +624,15 @@ fun TmTimbresApp(
 
             val finalLayer = if (updatedLayer.index in layers.indices) layers[updatedLayer.index] else updatedLayer
             audioEngine.setLayerConfig(finalLayer)
+            audioEngine.setLayerToneFx(
+                layerIndex = finalLayer.index,
+                pan = finalLayer.pan,
+                brightness01 = finalLayer.brightness01,
+                bass01 = finalLayer.bass01,
+                mid01 = finalLayer.mid01,
+                treble01 = finalLayer.treble01,
+                reverb01 = finalLayer.reverb01
+            )
         }
     }
 
@@ -670,6 +688,14 @@ fun TmTimbresApp(
                             enabled = if (v > 0.01f && current.sfLabel.isNotBlank()) true else current.enabled
                         )
                     )
+                }
+                "pan" -> {
+                    val panVal = (normalizedValue.coerceIn(0f, 1f) * 2f) - 1f
+                    applyLayerToEngine(current.copy(pan = panVal))
+                }
+                "tone" -> {
+                    val toneVal = normalizedValue.coerceIn(0f, 1f)
+                    applyLayerToEngine(current.copy(brightness01 = toneVal, treble01 = toneVal))
                 }
                 "mute" -> {
                     if (normalizedValue > 0.5f) {
