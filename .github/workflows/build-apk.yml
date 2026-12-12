@@ -90,9 +90,7 @@ jobs:
         env:
           TM_KEYSTORE_PATH: /home/runner/.tm_signing/tmtimbres.jks
           TM_KEY_PASS: ${{ secrets.TM_TIMBRES }}
-        run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
