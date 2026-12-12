@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +70,7 @@ import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -125,6 +127,9 @@ fun TmTimbresApp(
     val midiMap = remember { mutableStateMapOf<String, String>() }
     val sfUriByLabel = remember { mutableStateMapOf<String, Uri>() }
     val localSfPathByLabel = remember { mutableStateMapOf<String, String>() }
+    val layerLoadJobs = remember { mutableMapOf<Int, Job>() }
+    val layerLoadVersion = remember { mutableMapOf<Int, Long>() }
+    val lastNoteTriggerMs = remember { mutableMapOf<String, Long>() }
 
     val savedScenes = remember { mutableStateListOf<SavedScenePreset>() }
     var activeSceneName by remember { mutableStateOf("CENA 1") }
@@ -186,7 +191,7 @@ fun TmTimbresApp(
     }
 
     fun indexLocalSoundFontsFromDisk(): Int {
-        val sfDir = File(context.filesDir, "soundfonts")
+        val sfDir = Sf2LibraryManager.getSoundFontsDir(context)
         if (!sfDir.exists() || !sfDir.isDirectory) return 0
         val files = sfDir.listFiles { f -> f.isFile && f.name.endsWith(".sf2", ignoreCase = true) && f.length() > 0L }
             .orEmpty()
@@ -203,72 +208,101 @@ fun TmTimbresApp(
         prefs.edit().putInt("visible_faders", clamped).apply()
     }
 
-    fun applyLayerToEngine(updatedLayer: LayerUiState, uriOverride: Uri? = null) {
-        if (updatedLayer.index in layers.indices) {
-            layers[updatedLayer.index] = updatedLayer
-        }
-        audioEngine.setLayerToneFx(
-            layerIndex = updatedLayer.index,
-            pan = updatedLayer.pan,
-            brightness01 = updatedLayer.brightness01,
-            bass01 = updatedLayer.bass01,
-            mid01 = updatedLayer.mid01,
-            treble01 = updatedLayer.treble01,
-            reverb01 = updatedLayer.reverb01
+    fun applyFxAndStateOnly(updatedLayer: LayerUiState) {
+        if (updatedLayer.index !in layers.indices) return
+        val current = layers[updatedLayer.index]
+        val merged = updatedLayer.copy(
+            sfPath = updatedLayer.sfPath.ifBlank { current.sfPath }
         )
-        scope.launch(Dispatchers.IO) {
-            val label = updatedLayer.sfLabel.trim()
-            val cachedLocalPath = updatedLayer.sfPath.trim().ifBlank {
-                localSfPathByLabel[label].orEmpty()
-            }
-            val existingLocalFile = cachedLocalPath.takeIf { it.isNotBlank() }?.let { File(it) }
-                ?.takeIf { it.exists() && it.length() > 0L }
+        layers[updatedLayer.index] = merged
+        playback.applyLayerFxAndConfig(merged)
+    }
 
-            val layerWithLocal = if (existingLocalFile != null) {
-                updatedLayer.copy(sfPath = existingLocalFile.absolutePath)
-            } else {
-                updatedLayer
-            }
+    fun loadAndApplySoundFontLayer(
+        updatedLayer: LayerUiState,
+        uriOverride: Uri? = null,
+        showErrorToast: Boolean = true
+    ) {
+        if (updatedLayer.index !in layers.indices) return
+        val idx = updatedLayer.index
+        val label = updatedLayer.sfLabel.trim()
+        val cachedLocalPath = updatedLayer.sfPath.trim().ifBlank {
+            localSfPathByLabel[label].orEmpty()
+        }
+        val existingLocalFile = cachedLocalPath.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?.takeIf { it.exists() && it.length() > 0L }
 
+        val immediateLayer = if (existingLocalFile != null) {
+            updatedLayer.copy(sfPath = existingLocalFile.absolutePath)
+        } else {
+            updatedLayer
+        }
+        layers[idx] = immediateLayer
+        playback.applyLayerFxAndConfig(immediateLayer)
+
+        if (label.isBlank() && immediateLayer.sfPath.isBlank()) {
+            return
+        }
+
+        val nextVersion = (layerLoadVersion[idx] ?: 0L) + 1L
+        layerLoadVersion[idx] = nextVersion
+        layerLoadJobs[idx]?.cancel()
+
+        layerLoadJobs[idx] = scope.launch(Dispatchers.IO) {
             val (loadedOk, localFile) = playback.loadLayerWithAutoRecovery(
-                layer = layerWithLocal,
+                layer = immediateLayer,
                 uriOverride = uriOverride ?: sfUriByLabel[label],
                 cachedUriByLabel = sfUriByLabel,
                 folderUriString = externalFolderUriString
             )
 
-            if (loadedOk && localFile != null) {
-                val activePath = localFile.absolutePath
-                if (label.isNotBlank()) {
-                    localSfPathByLabel[label] = activePath
+            withContext(Dispatchers.Main) {
+                if (layerLoadVersion[idx] != nextVersion || idx !in layers.indices) {
+                    return@withContext
                 }
-                withContext(Dispatchers.Main) {
-                    if (updatedLayer.index in layers.indices) {
-                        layers[updatedLayer.index] = layers[updatedLayer.index].copy(
-                            sfPath = activePath,
-                            enabled = updatedLayer.enabled
-                        )
+                val latestUiLayer = layers[idx]
+                if (loadedOk && localFile != null) {
+                    val activePath = localFile.absolutePath
+                    if (label.isNotBlank()) {
+                        localSfPathByLabel[label] = activePath
                     }
-                    lastMidiStatus = "P${updatedLayer.index + 1} OK (${localFile.length() / 1024} KB)"
-                }
-            } else if (label.isNotBlank()) {
-                withContext(Dispatchers.Main) {
-                    if (updatedLayer.index in layers.indices) {
-                        layers[updatedLayer.index] = layers[updatedLayer.index].copy(enabled = false)
-                    }
+                    val synced = latestUiLayer.copy(
+                        sfPath = activePath,
+                        enabled = latestUiLayer.enabled
+                    )
+                    layers[idx] = synced
+                    playback.applyLayerFxAndConfig(synced)
+                    lastMidiStatus = "P${idx + 1} OK (${localFile.length() / 1024} KB)"
+                } else if (label.isNotBlank()) {
+                    val disabledLayer = latestUiLayer.copy(enabled = false)
+                    layers[idx] = disabledLayer
+                    playback.applyLayerFxAndConfig(disabledLayer)
                     lastMidiStatus = "Falha ao ler $label"
-                    Toast.makeText(
-                        context,
-                        "Não foi possível carregar '$label'. Use +SF2 para importar o arquivo.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    if (showErrorToast) {
+                        Toast.makeText(
+                            context,
+                            "Não foi possível carregar '$label'. Use +SF2 para importar o arquivo.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
+        }
+    }
 
-            val finalLayer = withContext(Dispatchers.Main) {
-                if (updatedLayer.index in layers.indices) layers[updatedLayer.index] else updatedLayer
-            }
-            playback.applyLayerFxAndConfig(finalLayer)
+    fun applyLayerToEngine(updatedLayer: LayerUiState, uriOverride: Uri? = null) {
+        if (updatedLayer.index !in layers.indices) return
+        val previous = layers[updatedLayer.index]
+        val sfOrPresetChanged =
+            !previous.sfLabel.equals(updatedLayer.sfLabel, ignoreCase = true) ||
+                !previous.sfPath.equals(updatedLayer.sfPath, ignoreCase = true) ||
+                previous.presetIndex != updatedLayer.presetIndex ||
+                uriOverride != null
+
+        if (sfOrPresetChanged) {
+            loadAndApplySoundFontLayer(updatedLayer, uriOverride = uriOverride)
+        } else {
+            applyFxAndStateOnly(updatedLayer)
         }
     }
 
@@ -294,7 +328,7 @@ fun TmTimbresApp(
         }
     }
 
-    fun applySceneByName(sceneName: String) {
+    fun applySceneByName(sceneName: String, showToast: Boolean = true) {
         val cleanName = sceneName.trim()
         if (cleanName.isBlank()) return
         val preset = savedScenes.find { it.name.equals(cleanName, ignoreCase = true) }
@@ -321,26 +355,22 @@ fun TmTimbresApp(
                         localSfPathByLabel[savedLayer.sfLabel].orEmpty()
                     }
                 )
-                layers[savedLayer.index] = restored
                 if (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) {
-                    applyLayerToEngine(restored, sfUriByLabel[restored.sfLabel])
-                } else {
-                    audioEngine.setLayerToneFx(
-                        layerIndex = restored.index,
-                        pan = restored.pan,
-                        brightness01 = restored.brightness01,
-                        bass01 = restored.bass01,
-                        mid01 = restored.mid01,
-                        treble01 = restored.treble01,
-                        reverb01 = restored.reverb01
+                    loadAndApplySoundFontLayer(
+                        updatedLayer = restored,
+                        uriOverride = sfUriByLabel[restored.sfLabel],
+                        showErrorToast = false
                     )
-                    playback.applyLayerFxAndConfig(restored)
+                } else {
+                    applyFxAndStateOnly(restored)
                 }
             }
         }
 
         lastMidiStatus = "Cena carregada: ${preset.name}"
-        Toast.makeText(context, "Cena '${preset.name}' carregada!", Toast.LENGTH_SHORT).show()
+        if (showToast) {
+            Toast.makeText(context, "Cena '${preset.name}' carregada!", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun pressNote(note: Int, velocity: Float) {
@@ -384,7 +414,7 @@ fun TmTimbresApp(
             when (action) {
                 "vol" -> {
                     val v = normalizedValue.coerceIn(0f, 1f)
-                    applyLayerToEngine(
+                    applyFxAndStateOnly(
                         current.copy(
                             volume01 = v,
                             enabled = if (v > 0.01f && current.sfLabel.isNotBlank()) true else current.enabled
@@ -393,33 +423,33 @@ fun TmTimbresApp(
                 }
                 "pan" -> {
                     val panVal = (normalizedValue.coerceIn(0f, 1f) * 2f) - 1f
-                    applyLayerToEngine(current.copy(pan = panVal))
+                    applyFxAndStateOnly(current.copy(pan = panVal))
                 }
                 "tone" -> {
                     val toneVal = normalizedValue.coerceIn(0f, 1f)
-                    applyLayerToEngine(current.copy(brightness01 = toneVal, treble01 = toneVal))
+                    applyFxAndStateOnly(current.copy(brightness01 = toneVal, treble01 = toneVal))
                 }
                 "bass" -> {
-                    applyLayerToEngine(current.copy(bass01 = normalizedValue.coerceIn(0f, 1f)))
+                    applyFxAndStateOnly(current.copy(bass01 = normalizedValue.coerceIn(0f, 1f)))
                 }
                 "mid" -> {
-                    applyLayerToEngine(current.copy(mid01 = normalizedValue.coerceIn(0f, 1f)))
+                    applyFxAndStateOnly(current.copy(mid01 = normalizedValue.coerceIn(0f, 1f)))
                 }
                 "treble" -> {
-                    applyLayerToEngine(current.copy(treble01 = normalizedValue.coerceIn(0f, 1f)))
+                    applyFxAndStateOnly(current.copy(treble01 = normalizedValue.coerceIn(0f, 1f)))
                 }
                 "reverb" -> {
-                    applyLayerToEngine(current.copy(reverb01 = normalizedValue.coerceIn(0f, 1f)))
+                    applyFxAndStateOnly(current.copy(reverb01 = normalizedValue.coerceIn(0f, 1f)))
                 }
                 "mute" -> {
                     if (normalizedValue > 0.5f) {
-                        applyLayerToEngine(current.copy(enabled = !current.enabled))
+                        applyFxAndStateOnly(current.copy(enabled = !current.enabled))
                     }
                 }
                 "solo" -> {
                     if (normalizedValue > 0.5f) {
                         layers.forEachIndexed { idx, l ->
-                            applyLayerToEngine(l.copy(enabled = idx == slotIdx && l.sfLabel.isNotBlank()))
+                            applyFxAndStateOnly(l.copy(enabled = idx == slotIdx && l.sfLabel.isNotBlank()))
                         }
                     }
                 }
@@ -430,7 +460,7 @@ fun TmTimbresApp(
                         } + 1) % timbreOptions.size
                         val chosen = timbreOptions[nextIdx]
                         val sfChanged = !current.sfLabel.equals(chosen.sfLabel, ignoreCase = true)
-                        applyLayerToEngine(
+                        loadAndApplySoundFontLayer(
                             current.copy(
                                 enabled = true,
                                 presetIndex = chosen.presetIndex,
@@ -442,7 +472,7 @@ fun TmTimbresApp(
                                     current.sfPath
                                 }
                             ),
-                            sfUriByLabel[chosen.sfLabel]
+                            uriOverride = sfUriByLabel[chosen.sfLabel]
                         )
                     }
                 }
@@ -490,8 +520,24 @@ fun TmTimbresApp(
                                 if (vel > 0) {
                                     val tag = "note_$note"
                                     mainHandler.post {
+                                        val now = SystemClock.elapsedRealtime()
+                                        val prev = lastNoteTriggerMs[tag] ?: 0L
                                         if (isListeningMidi && midiLearnKey != null) {
+                                            lastNoteTriggerMs[tag] = now
                                             handleIncomingMidiControl(tag, 1f)
+                                        } else if (now - prev > 140L) {
+                                            lastNoteTriggerMs[tag] = now
+                                            val mappedKey = midiMap.entries.find {
+                                                it.value.equals(tag, ignoreCase = true)
+                                            }?.key
+                                            if (mappedKey != null && (
+                                                    mappedKey.endsWith("_mute") ||
+                                                        mappedKey.endsWith("_solo") ||
+                                                        mappedKey.endsWith("_preset")
+                                                    )
+                                            ) {
+                                                handleIncomingMidiControl(tag, 1f)
+                                            }
                                         }
                                     }
                                 }
@@ -777,7 +823,7 @@ fun TmTimbresApp(
                             sfLabel = first.sfLabel,
                             sfPath = localFile?.absolutePath.orEmpty()
                         )
-                        applyLayerToEngine(updated, uri)
+                        loadAndApplySoundFontLayer(updated, uriOverride = uri)
                     }
                     Toast.makeText(
                         context,
@@ -792,6 +838,8 @@ fun TmTimbresApp(
 
     DisposableEffect(Unit) {
         onDispose {
+            layerLoadJobs.values.forEach { it.cancel() }
+            layerLoadJobs.clear()
             openedMidiDevices.values.forEach { dev ->
                 runCatching { dev.close() }
             }
@@ -814,19 +862,18 @@ fun TmTimbresApp(
             lastMidiStatus = "Salvos no app: ${timbreOptions.size} timbres ($localCount SF2)"
         }
 
+        refreshAudioDevicesList()
+        val started = audioEngine.startAudio()
+        audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+
         if (loadedScenes.isNotEmpty()) {
             savedScenes.clear()
             savedScenes.addAll(loadedScenes)
             val prefScene = prefs.getString("active_scene_name", null)
             val initialScene = loadedScenes.find { it.name.equals(prefScene, ignoreCase = true) }
                 ?: loadedScenes.first()
-            activeSceneName = initialScene.name
-        }
-
-        refreshAudioDevicesList()
-        val started = audioEngine.startAudio()
-        audioEngine.setMasterVolume(if (muted) 0f else masterVol)
-        if (savedItems.isEmpty()) {
+            applySceneByName(initialScene.name, showToast = false)
+        } else if (savedItems.isEmpty()) {
             lastMidiStatus = if (started) "Áudio pronto · Use +SF2 para salvar" else "Áudio inativo · Abra ÁUDIO & MIDI"
         }
         showStartupConfirm = true
@@ -1289,7 +1336,7 @@ fun TmTimbresApp(
                         currentLayer.sfPath
                     }
                 )
-                applyLayerToEngine(updated, sfUriByLabel[option.sfLabel])
+                loadAndApplySoundFontLayer(updated, uriOverride = sfUriByLabel[option.sfLabel])
             },
             onDoubleSelectPreset = { option ->
                 val sfChanged = !currentLayer.sfLabel.equals(option.sfLabel, ignoreCase = true)
@@ -1304,7 +1351,7 @@ fun TmTimbresApp(
                         currentLayer.sfPath
                     }
                 )
-                applyLayerToEngine(updated, sfUriByLabel[option.sfLabel])
+                loadAndApplySoundFontLayer(updated, uriOverride = sfUriByLabel[option.sfLabel])
                 sfSelectorSlot = null
             },
             onDeletePreset = { option ->
