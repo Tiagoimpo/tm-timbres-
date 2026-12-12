@@ -53,7 +53,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 
 class MainActivity : ComponentActivity() {
 
@@ -121,6 +123,109 @@ class MainActivity : ComponentActivity() {
             runCatching { System.loadLibrary("tmtimbres") }
         }
         private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
+    }
+
+    private fun readInt32LE(bytes: ByteArray, offset: Int): Int {
+        return (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+    }
+
+    private fun InputStream.readNBytesExact(buffer: ByteArray, off: Int, len: Int): Int {
+        var total = 0
+        while (total < len) {
+            val read = read(buffer, off + total, len - total)
+            if (read <= 0) break
+            total += read
+        }
+        return total
+    }
+
+    private fun InputStream.skipExact(bytesToSkip: Long) {
+        var remaining = bytesToSkip
+        while (remaining > 0L) {
+            val skipped = skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val buf = ByteArray(minOf(remaining, 8192L).toInt())
+                val read = read(buf)
+                if (read <= 0) break
+                remaining -= read.toLong()
+            }
+        }
+    }
+
+    private fun parseSf2InternalPresetNames(sfFile: File): List<String> {
+        if (!sfFile.isFile || sfFile.length() < 16L) return emptyList()
+        return runCatching {
+            FileInputStream(sfFile).use { input ->
+                val riffHeader = ByteArray(12)
+                if (input.readNBytesExact(riffHeader, 0, 12) < 12) return@runCatching emptyList()
+
+                val foundPresets = mutableListOf<String>()
+                val chunkHeader = ByteArray(8)
+
+                while (input.readNBytesExact(chunkHeader, 0, 8) == 8) {
+                    val chunkId = String(chunkHeader, 0, 4, Charsets.US_ASCII)
+                    val chunkSize = readInt32LE(chunkHeader, 4)
+                    if (chunkSize < 0) break
+
+                    val paddedSize = chunkSize.toLong() + (chunkSize % 2)
+                    if (chunkId == "LIST" && chunkSize >= 4) {
+                        val listTypeBytes = ByteArray(4)
+                        if (input.readNBytesExact(listTypeBytes, 0, 4) < 4) break
+                        val listType = String(listTypeBytes, 0, 4, Charsets.US_ASCII)
+                        var remainingInList = chunkSize.toLong() - 4L
+
+                        if (listType == "pdta") {
+                            while (remainingInList >= 8L) {
+                                val subHeader = ByteArray(8)
+                                if (input.readNBytesExact(subHeader, 0, 8) < 8) {
+                                    remainingInList = 0L
+                                    break
+                                }
+                                remainingInList -= 8L
+                                val subId = String(subHeader, 0, 4, Charsets.US_ASCII)
+                                val subSize = readInt32LE(subHeader, 4)
+                                if (subSize < 0) {
+                                    remainingInList = 0L
+                                    break
+                                }
+                                val subPadded = subSize.toLong() + (subSize % 2)
+
+                                if (subId == "PHDR" && subSize >= 38) {
+                                    val phdrBytes = ByteArray(subSize)
+                                    val bytesRead = input.readNBytesExact(phdrBytes, 0, subSize)
+                                    val recordCount = bytesRead / 38
+                                    for (i in 0 until recordCount) {
+                                        val start = i * 38
+                                        val endIdx = (0 until 20).firstOrNull { phdrBytes[start + it] == 0.toByte() } ?: 20
+                                        val name = String(phdrBytes, start, endIdx, Charsets.ISO_8859_1).trim()
+                                        if (name.isNotBlank() && name != "EOP") {
+                                            foundPresets.add(name)
+                                        }
+                                    }
+                                    val extra = subPadded - bytesRead.toLong()
+                                    if (extra > 0L) input.skipExact(extra)
+                                } else {
+                                    input.skipExact(subPadded)
+                                }
+                                remainingInList -= subPadded
+                            }
+                            if (remainingInList > 0L) input.skipExact(remainingInList)
+                            break
+                        } else {
+                            input.skipExact(remainingInList + (chunkSize % 2))
+                        }
+                    } else {
+                        input.skipExact(paddedSize)
+                    }
+                }
+                foundPresets
+            }
+        }.getOrElse { emptyList() }
     }
 
     fun applyLayerToneFx(
@@ -404,10 +509,19 @@ class MainActivity : ComponentActivity() {
         return merged.values.toList()
     }
 
-    private fun readPresets(layerIdx: Int): List<String> =
-        (0 until nativeGetLayerPresetCount(layerIdx)).map { i ->
-            nativeGetLayerPresetName(layerIdx, i).ifBlank { "Timbre ${i + 1}" }
+    private fun readPresets(layerIdx: Int, sfFile: File? = null): List<String> {
+        val nativeCount = runCatching { nativeGetLayerPresetCount(layerIdx) }.getOrDefault(0)
+        if (nativeCount > 0) {
+            return (0 until nativeCount).map { i ->
+                nativeGetLayerPresetName(layerIdx, i).ifBlank { "Timbre ${i + 1}" }
+            }
         }
+        if (sfFile != null && sfFile.exists()) {
+            val parsed = parseSf2InternalPresetNames(sfFile)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
 
     private fun loadSfPath(layerIdx: Int, path: String, label: String, onResult: (LayerSfLoadResult) -> Unit) {
         val factoryPresets = prefsRepo.getPresetCacheWithFactory()[path]
@@ -418,22 +532,34 @@ class MainActivity : ComponentActivity() {
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 val mutex = layerMutexes.getOrNull(layerIdx)
+                val sfFile = File(path)
                 val block: suspend () -> LayerSfLoadResult = {
                     runCatching {
-                        if (!nativeLoadLayerSoundFont(layerIdx, path)) {
-                            if (!factoryPresets.isNullOrEmpty()) LayerSfLoadResult(true, path, label, factoryPresets)
-                            else LayerSfLoadResult(false, path, label, emptyList())
-                        } else {
+                        val loadedNative = nativeLoadLayerSoundFont(layerIdx, path)
+                        if (loadedNative) {
                             loadedSfPathByLayer[layerIdx] = path
-                            val real = readPresets(layerIdx)
-                            if (real.isNotEmpty()) {
-                                prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (path to real))
-                            }
-                            LayerSfLoadResult(true, path, label, real.ifEmpty { factoryPresets.orEmpty() })
+                        }
+                        val real = readPresets(layerIdx, sfFile)
+                        if (real.isNotEmpty()) {
+                            prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (path to real))
+                            LayerSfLoadResult(true, path, label, real)
+                        } else if (!loadedNative && !factoryPresets.isNullOrEmpty()) {
+                            LayerSfLoadResult(true, path, label, factoryPresets)
+                        } else if (loadedNative) {
+                            val fallbackName = sfFile.nameWithoutExtension.ifBlank { label }
+                            LayerSfLoadResult(true, path, label, listOf(fallbackName))
+                        } else {
+                            LayerSfLoadResult(false, path, label, emptyList())
                         }
                     }.getOrElse {
-                        if (!factoryPresets.isNullOrEmpty()) LayerSfLoadResult(true, path, label, factoryPresets)
-                        else LayerSfLoadResult(false, path, label, emptyList())
+                        val fallbackParsed = parseSf2InternalPresetNames(sfFile)
+                        if (fallbackParsed.isNotEmpty()) {
+                            LayerSfLoadResult(true, path, label, fallbackParsed)
+                        } else if (!factoryPresets.isNullOrEmpty()) {
+                            LayerSfLoadResult(true, path, label, factoryPresets)
+                        } else {
+                            LayerSfLoadResult(false, path, label, emptyList())
+                        }
                     }
                 }
                 if (mutex != null) mutex.withLock { block() } else block()
@@ -443,7 +569,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun detectCategory(lowerName: String): String = when {
-        listOf("piano", "rhodes", "upright", "grand").any { lowerName.contains(it) } -> "pianos"
+        listOf("piano", "rhodes", "upright", "grand", "epiano", "dx7").any { lowerName.contains(it) } -> "pianos"
         listOf("string", "viol", "cello", "orch").any { lowerName.contains(it) } -> "strings"
         listOf("pad", "ambient", "synth", "choir").any { lowerName.contains(it) } -> "pad"
         else -> "outros"
@@ -466,16 +592,17 @@ class MainActivity : ComponentActivity() {
                         val out = File(filesDir, "soundfonts/$cat").apply { mkdirs() }.resolve(name)
                         contentResolver.openInputStream(uri)?.use { inp -> FileOutputStream(out).use { inp.copyTo(it) } }
                             ?: return@runCatching LayerSfLoadResult(false, "", name, emptyList())
-                        if (!nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) {
-                            LayerSfLoadResult(false, out.absolutePath, name, emptyList())
-                        } else {
+                        val loadedNative = nativeLoadLayerSoundFont(layerIdx, out.absolutePath)
+                        if (loadedNative) {
                             loadedSfPathByLayer[layerIdx] = out.absolutePath
-                            val presets = readPresets(layerIdx)
-                            val updatedSf = (prefsRepo.getSavedSoundFonts() + SavedSfItem(cat, name, out.absolutePath)).distinctBy { it.path }
-                            prefsRepo.saveSavedSoundFonts(updatedSf)
-                            prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (out.absolutePath to presets))
-                            LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
                         }
+                        val presets = readPresets(layerIdx, out).ifEmpty {
+                            listOf(out.nameWithoutExtension.ifBlank { name })
+                        }
+                        val updatedSf = (prefsRepo.getSavedSoundFonts() + SavedSfItem(cat, name, out.absolutePath)).distinctBy { it.path }
+                        prefsRepo.saveSavedSoundFonts(updatedSf)
+                        prefsRepo.savePresetCache(prefsRepo.getPresetCache() + (out.absolutePath to presets))
+                        LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
                     }.getOrElse { LayerSfLoadResult(false, "", "Erro ao carregar .sf2", emptyList()) }
                 }
                 if (mutex != null) mutex.withLock { block() } else block()
@@ -509,13 +636,16 @@ class MainActivity : ComponentActivity() {
                                 if (out.exists() && out.length() > 0L) {
                                     val item = SavedSfItem(cat, name, out.absolutePath)
                                     importedItems.add(item)
-                                    if (nativeLoadLayerSoundFont(layerIdx, out.absolutePath)) {
+                                    val loadedNative = nativeLoadLayerSoundFont(layerIdx, out.absolutePath)
+                                    if (loadedNative) {
                                         loadedSfPathByLayer[layerIdx] = out.absolutePath
-                                        val presets = readPresets(layerIdx)
-                                        cacheUpdates[out.absolutePath] = presets
-                                        if (idx == uris.lastIndex) {
-                                            lastLoaded = LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
-                                        }
+                                    }
+                                    val presets = readPresets(layerIdx, out).ifEmpty {
+                                        listOf(out.nameWithoutExtension.ifBlank { name })
+                                    }
+                                    cacheUpdates[out.absolutePath] = presets
+                                    if (idx == uris.lastIndex) {
+                                        lastLoaded = LayerSfLoadResult(true, out.absolutePath, "$cat/$name", presets)
                                     }
                                 }
                             }
