@@ -75,6 +75,15 @@ class MainActivity : ComponentActivity() {
         octaveOffset: Int,
         volume01: Float
     )
+    private external fun nativeSetLayerToneFx(
+        layerIndex: Int,
+        pan: Float,
+        brightness01: Float,
+        bass01: Float,
+        mid01: Float,
+        treble01: Float,
+        reverb01: Float
+    )
     private external fun nativeSetPitchBend(pitchWheel14Bit: Int)
     private external fun nativeSetSustain(down: Boolean)
     private external fun nativeSetMasterGain(gain: Float)
@@ -112,6 +121,28 @@ class MainActivity : ComponentActivity() {
             runCatching { System.loadLibrary("tmtimbres") }
         }
         private val CATEGORIES = listOf("pianos", "strings", "pad", "outros")
+    }
+
+    fun applyLayerToneFx(
+        layerIndex: Int,
+        pan: Float,
+        brightness01: Float,
+        bass01: Float,
+        mid01: Float,
+        treble01: Float,
+        reverb01: Float
+    ) {
+        runCatching {
+            nativeSetLayerToneFx(
+                layerIndex = layerIndex,
+                pan = pan.coerceIn(-1f, 1f),
+                brightness01 = brightness01.coerceIn(0f, 1f),
+                bass01 = bass01.coerceIn(0f, 1f),
+                mid01 = mid01.coerceIn(0f, 1f),
+                treble01 = treble01.coerceIn(0f, 1f),
+                reverb01 = reverb01.coerceIn(0f, 1f)
+            )
+        }
     }
 
     private fun clipboardRead(): String {
