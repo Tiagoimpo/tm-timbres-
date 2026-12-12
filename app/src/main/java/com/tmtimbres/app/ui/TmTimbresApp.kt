@@ -68,10 +68,10 @@ import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.tabs.FadersTab
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 private val AppBg = Color(0xFF050811)
 private val AppTopBar = Color(0xFF0B1120)
@@ -133,7 +133,6 @@ fun TmTimbresApp(
     var isListeningMidi by remember { mutableStateOf(false) }
     var midiLearnKey by remember { mutableStateOf<String?>(null) }
     var midiLearnLabel by remember { mutableStateOf<String?>(null) }
-    var pendingConfirmTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastMidiStatus by remember { mutableStateOf("Biblioteca interna pronta") }
 
     var externalFolderUriString by remember { mutableStateOf(prefs.getString("external_sf_folder_uri", null)) }
@@ -254,23 +253,14 @@ fun TmTimbresApp(
                     lastMidiStatus = "P${updatedLayer.index + 1} OK (${localFile.length() / 1024} KB)"
                 }
             } else if (label.isNotBlank()) {
-                val hasFolder = !externalFolderUriString.isNullOrBlank()
                 withContext(Dispatchers.Main) {
                     if (updatedLayer.index in layers.indices) {
                         layers[updatedLayer.index] = layers[updatedLayer.index].copy(enabled = false)
                     }
-                    lastMidiStatus = if (!hasFolder) {
-                        "Selecione a pasta .SF2 para importar $label"
-                    } else {
-                        "Falha ao ler $label"
-                    }
+                    lastMidiStatus = "Falha ao ler $label"
                     Toast.makeText(
                         context,
-                        if (!hasFolder) {
-                            "Abra SETUPS e escolha a pasta .SF2 para salvar '$label' no app."
-                        } else {
-                            "Não foi possível carregar '$label'."
-                        },
+                        "Não foi possível carregar '$label'. Use +SF2 para importar o arquivo.",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -377,7 +367,6 @@ fun TmTimbresApp(
             isListeningMidi = false
             midiLearnKey = null
             midiLearnLabel = null
-            pendingConfirmTarget = null
             Toast.makeText(context, confirmMsg, Toast.LENGTH_SHORT).show()
             return
         }
@@ -559,13 +548,8 @@ fun TmTimbresApp(
         midiLearnKey = key
         midiLearnLabel = label
         isListeningMidi = true
-        pendingConfirmTarget = null
-        lastMidiStatus = "Aguardando sinal MIDI para $label..."
+        lastMidiStatus = "MIDI: mexa no controle para $label..."
         openMidiInputsForListening()
-    }
-
-    fun requestDoubleClickMapConfirm(key: String, label: String) {
-        pendingConfirmTarget = key to label
     }
 
     fun refreshMidiPortsList() {
@@ -796,6 +780,11 @@ fun TmTimbresApp(
                         )
                         applyLayerToEngine(updated, uri)
                     }
+                    Toast.makeText(
+                        context,
+                        "Salvo no app: $docName (${parsed.size} timbre(s))",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
                 isImportingPreset = false
             }
@@ -839,7 +828,7 @@ fun TmTimbresApp(
         val started = audioEngine.startAudio()
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
         if (savedItems.isEmpty()) {
-            lastMidiStatus = if (started) "Áudio pronto · Salve .SF2 no app" else "Áudio inativo · Abra ÁUDIO & MIDI"
+            lastMidiStatus = if (started) "Áudio pronto · Use +SF2 para salvar" else "Áudio inativo · Abra ÁUDIO & MIDI"
         }
         showStartupConfirm = true
     }
@@ -1001,7 +990,7 @@ fun TmTimbresApp(
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "A MAPEAR: ${midiLearnLabel ?: ""} (TOCAR PARA CANCELAR)",
+                        text = "MIDI: ${midiLearnLabel ?: ""} (TOCAR P/ CANCELAR)",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -1070,7 +1059,7 @@ fun TmTimbresApp(
                             singleSfPickerLauncher.launch(arrayOf("*/*"))
                         },
                         onStartMidiLearn = { key, label ->
-                            requestDoubleClickMapConfirm(key, label)
+                            startMidiLearnFlow(key, label)
                         },
                         onLayerChanged = { updated ->
                             applyLayerToEngine(updated)
@@ -1126,7 +1115,7 @@ fun TmTimbresApp(
                             Toast.makeText(context, "Configuração e cena salvas!", Toast.LENGTH_SHORT).show()
                         },
                         onRequestMapTarget = { target ->
-                            requestDoubleClickMapConfirm(target.key, target.title)
+                            startMidiLearnFlow(target.key, target.title)
                         },
                         onPressNote = ::pressNote,
                         onReleaseNote = ::releaseNote
@@ -1163,133 +1152,24 @@ fun TmTimbresApp(
                             color = AppGreen
                         )
 
-                        Text(
-                            text = externalFolderUriString ?: "Nenhuma pasta externa selecionada ainda.",
-                            fontSize = 11.sp,
-                            color = AppMuted
-                        )
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(AppGreen)
-                                    .clickable { folderPickerLauncher.launch(null) }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = "IMPORTAR PASTA SF2",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = AppInk
-                                )
-                            }
-
-                            val savedUri = externalFolderUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                            if (savedUri != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(AppWell)
-                                        .border(1.dp, AppAmber, RoundedCornerShape(7.dp))
-                                        .clickable {
-                                            activeTab = 0
-                                            startExternalFolderScan(savedUri)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = "SINCRONIZAR PASTA",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = AppAmber
-                                    )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(AppGreen)
+                                .clickable {
+                                    importTargetSlot = null
+                                    singleSfPickerLauncher.launch(arrayOf("*/*"))
                                 }
-                            }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "+SF2 (BAIXAR E SALVAR)",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppInk
+                            )
                         }
-                    }
-                }
-            }
-        }
-    }
-
-    val confirmPair = pendingConfirmTarget
-    if (confirmPair != null) {
-        val (targetKey, targetTitle) = confirmPair
-        val existingCc = midiMap[targetKey]
-        Dialog(onDismissRequest = { pendingConfirmTarget = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(AppTopBar)
-                    .border(1.5.dp, AppAmber, RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "MAPEAR CONTROLE MIDI",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppAmber
-                )
-                Text(
-                    text = "Deseja mapear esta função MIDI?\nFunção: $targetTitle",
-                    fontSize = 11.sp,
-                    color = AppText
-                )
-                if (!existingCc.isNullOrBlank()) {
-                    Text(
-                        text = "Atual: $existingCc",
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = AppGreen
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(AppWell)
-                            .border(1.dp, AppBorder, RoundedCornerShape(8.dp))
-                            .clickable { pendingConfirmTarget = null }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "CANCELAR",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppText
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(AppGreen)
-                            .clickable {
-                                pendingConfirmTarget = null
-                                startMidiLearnFlow(targetKey, targetTitle)
-                            }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "MAPEAR",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppInk
-                        )
                     }
                 }
             }
@@ -1314,19 +1194,19 @@ fun TmTimbresApp(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "AGUARDANDO SINAL MIDI",
+                    text = "MIDI · AGUARDANDO SINAL",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
                     color = AppCyan
                 )
                 Text(
-                    text = "Mexa o fader, knob ou aperte o botão no seu teclado MIDI para:\n$listeningTitle",
+                    text = "Mexa o controle no teclado MIDI para:\n$listeningTitle",
                     fontSize = 11.sp,
                     color = AppText
                 )
                 Text(
-                    text = "Assim que o sinal chegar, a janela fecha e confirma automaticamente.",
+                    text = "Fecha e confirma automaticamente ao receber o sinal.",
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     color = AppGreen
@@ -1438,7 +1318,6 @@ fun TmTimbresApp(
     val activeSelectorSlot = sfSelectorSlot
     if (activeSelectorSlot != null && activeSelectorSlot in layers.indices) {
         val currentLayer = layers[activeSelectorSlot]
-        val savedUri = externalFolderUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
         TimbreSelectorModal(
             channelIndex = activeSelectorSlot,
             currentPresetIndex = currentLayer.presetIndex,
@@ -1450,18 +1329,6 @@ fun TmTimbresApp(
             onImportSf = {
                 importTargetSlot = activeSelectorSlot
                 singleSfPickerLauncher.launch(arrayOf("*/*"))
-            },
-            onPickSfFolder = {
-                sfSelectorSlot = null
-                folderPickerLauncher.launch(null)
-            },
-            onRescanSfFolder = {
-                if (savedUri != null) {
-                    startExternalFolderScan(savedUri)
-                } else {
-                    sfSelectorSlot = null
-                    folderPickerLauncher.launch(null)
-                }
             },
             onSelectPreset = { option ->
                 val sfChanged = !currentLayer.sfLabel.equals(option.sfLabel, ignoreCase = true)
@@ -1493,6 +1360,24 @@ fun TmTimbresApp(
                 )
                 applyLayerToEngine(updated, sfUriByLabel[option.sfLabel])
                 sfSelectorSlot = null
+            },
+            onDeletePreset = { option ->
+                timbreOptions.removeAll {
+                    it.sfLabel.equals(option.sfLabel, ignoreCase = true) &&
+                        it.presetIndex == option.presetIndex &&
+                        it.presetName.equals(option.presetName, ignoreCase = true)
+                }
+                persistLibrary()
+                val stillUsed = timbreOptions.any { it.sfLabel.equals(option.sfLabel, ignoreCase = true) }
+                if (!stillUsed) {
+                    val pathToDelete = localSfPathByLabel.remove(option.sfLabel)
+                    if (!pathToDelete.isNullOrBlank()) {
+                        scope.launch(Dispatchers.IO) {
+                            runCatching { File(pathToDelete).takeIf { it.exists() }?.delete() }
+                        }
+                    }
+                }
+                Toast.makeText(context, "Apagado: ${option.presetName}", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { sfSelectorSlot = null }
         )
