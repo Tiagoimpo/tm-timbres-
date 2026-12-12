@@ -841,11 +841,33 @@ fun TmTimbresApp(
 
                 2 -> {
                     ColorfulPianoStage(
+                        layers = layers,
+                        visibleFaders = visibleFaders,
+                        midiMap = midiMap,
                         pressedNotes = pressedNotes,
                         sustain = sustain,
                         onToggleSustain = {
                             sustain = !sustain
                             audioEngine.setSustain(sustain)
+                        },
+                        onLayerChanged = { updated ->
+                            applyLayerToEngine(updated)
+                        },
+                        onOpenTimbreGallery = { slotIdx ->
+                            sfSelectorSlot = slotIdx
+                        },
+                        onGoToFadersTab = {
+                            activeTab = 0
+                        },
+                        onSaveAll = {
+                            prefs.edit().putFloat("master_vol", masterVol).apply()
+                            Toast.makeText(context, "Configuração salva!", Toast.LENGTH_SHORT).show()
+                        },
+                        onRequestMapTarget = { target ->
+                            midiLearnKey = target.key
+                            midiLearnLabel = target.title
+                            isListeningMidi = true
+                            lastMidiStatus = "Aguardando sinal MIDI para ${target.title}..."
                         },
                         onPressNote = ::pressNote,
                         onReleaseNote = ::releaseNote
