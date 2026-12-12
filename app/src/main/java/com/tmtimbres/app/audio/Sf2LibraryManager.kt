@@ -19,6 +19,9 @@ data class ExternalSfFileEntry(
 
 object Sf2LibraryManager {
 
+    private const val MAX_TREE_FOLDERS = 250
+    private const val MAX_TREE_FILES = 2000
+
     fun normalizeLooseName(input: String): String {
         val noExt = input.substringBeforeLast(".").trim()
         val decomposed = Normalizer.normalize(noExt, Normalizer.Form.NFD)
@@ -215,14 +218,16 @@ object Sf2LibraryManager {
     fun listSf2FilesFromFolder(context: Context, treeUri: Uri): List<ExternalSfFileEntry> {
         val result = mutableListOf<ExternalSfFileEntry>()
         val visitedDocs = mutableSetOf<String>()
+        var foldersScanned = 0
 
         runCatching {
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
             val queue = ArrayDeque<String>().apply { add(rootDocId) }
 
-            while (queue.isNotEmpty()) {
+            while (queue.isNotEmpty() && foldersScanned < MAX_TREE_FOLDERS && result.size < MAX_TREE_FILES) {
                 val currentDocId = queue.removeFirst()
                 if (!visitedDocs.add(currentDocId)) continue
+                foldersScanned++
 
                 val childrenUri = runCatching {
                     DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentDocId)
@@ -244,7 +249,7 @@ object Sf2LibraryManager {
                         val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                         val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
 
-                        while (cursor.moveToNext()) {
+                        while (cursor.moveToNext() && result.size < MAX_TREE_FILES) {
                             val childDocId = if (idCol >= 0) cursor.getString(idCol) else null ?: continue
                             val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
                             val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
@@ -271,12 +276,14 @@ object Sf2LibraryManager {
     }
 
     fun buildLocalSf2File(context: Context, displayName: String): File? {
-        val cleaned = displayName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val baseName = File(displayName.trim()).name
+        val cleaned = baseName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         if (cleaned.isBlank() || cleaned == "." || cleaned == "..") return null
         val fileName = if (cleaned.endsWith(".sf2", ignoreCase = true)) cleaned else "$cleaned.sf2"
         val dir = File(context.filesDir, "sf2_library").apply { mkdirs() }
         val target = File(dir, fileName)
-        return if (target.absolutePath == dir.absolutePath) null else target
+        val dirCanonical = dir.canonicalPath + File.separator
+        return if (target.canonicalPath.startsWith(dirCanonical)) target else null
     }
 
     fun copyUriToLocalSf2(context: Context, uri: Uri, displayName: String): File? {
