@@ -27,6 +27,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+          cache-read-only: false
 
       - name: Cache fixed keystore
         id: cache-keystore
@@ -89,7 +90,9 @@ jobs:
         env:
           TM_KEYSTORE_PATH: /home/runner/.tm_signing/tmtimbres.jks
           TM_KEY_PASS: ${{ secrets.TM_TIMBRES }}
-        run: gradle assembleDebug --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
