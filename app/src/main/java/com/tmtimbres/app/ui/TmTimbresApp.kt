@@ -6,10 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiManager
+import android.media.midi.MidiReceiver
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.tmtimbres.app.audio.AudioEngineBridge
 import com.tmtimbres.app.audio.ExternalSfFileEntry
 import com.tmtimbres.app.audio.Sf2LibraryManager
@@ -84,6 +90,7 @@ fun TmTimbresApp(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val prefs = remember { context.getSharedPreferences("tm_timbres_prefs", Context.MODE_PRIVATE) }
     val prefStore = remember { context.getSharedPreferences("tm_timbres_audio_midi_pref", Context.MODE_PRIVATE) }
     val playback = remember(context, audioEngine) { TmPlaybackController(context, audioEngine) }
@@ -121,6 +128,7 @@ fun TmTimbresApp(
     var isListeningMidi by remember { mutableStateOf(false) }
     var midiLearnKey by remember { mutableStateOf<String?>(null) }
     var midiLearnLabel by remember { mutableStateOf<String?>(null) }
+    var pendingConfirmTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastMidiStatus by remember { mutableStateOf("Biblioteca interna pronta") }
 
     var externalFolderUriString by remember { mutableStateOf(prefs.getString("external_sf_folder_uri", null)) }
@@ -138,10 +146,32 @@ fun TmTimbresApp(
 
     val audioDevices = remember { mutableStateListOf<AudioDeviceEntry>() }
     val midiPorts = remember { mutableStateListOf<MidiPortOption>() }
+    val openedMidiDevices = remember { mutableStateMapOf<Int, MidiDevice>() }
     var selectedAudioId by remember { mutableIntStateOf(-1) }
     var selectedMidiId by remember { mutableIntStateOf(-1) }
     var bufferBursts by remember { mutableIntStateOf(3) }
     var latencyMs by remember { mutableFloatStateOf(18.0f) }
+
+    fun saveMidiMapToPrefs() {
+        val serialized = midiMap.entries.joinToString(";") { "${it.key}=${it.value}" }
+        prefs.edit().putString("midi_map_entries", serialized).apply()
+    }
+
+    fun loadMidiMapFromPrefs() {
+        val raw = prefs.getString("midi_map_entries", "").orEmpty()
+        if (raw.isBlank()) return
+        midiMap.clear()
+        raw.split(";").forEach { entry ->
+            val idx = entry.indexOf('=')
+            if (idx > 0 && idx < entry.length - 1) {
+                val k = entry.substring(0, idx).trim()
+                val v = entry.substring(idx + 1).trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) {
+                    midiMap[k] = v
+                }
+            }
+        }
+    }
 
     fun persistLibrary() {
         val snapshot = timbreOptions.toList()
@@ -263,18 +293,23 @@ fun TmTimbresApp(
     fun handleIncomingMidiControl(controlTag: String, normalizedValue: Float) {
         if (isListeningMidi && midiLearnKey != null) {
             val targetKey = midiLearnKey!!
+            val targetTitle = midiLearnLabel ?: targetKey
             midiMap[targetKey] = controlTag
-            lastMidiStatus = "Mapeado: ${midiLearnLabel ?: targetKey} -> $controlTag"
+            saveMidiMapToPrefs()
+            val confirmMsg = "Mapeado: $targetTitle -> $controlTag"
+            lastMidiStatus = confirmMsg
             isListeningMidi = false
             midiLearnKey = null
             midiLearnLabel = null
+            pendingConfirmTarget = null
+            Toast.makeText(context, confirmMsg, Toast.LENGTH_SHORT).show()
             return
         }
 
         val mappedEntry = midiMap.entries.find { it.value.equals(controlTag, ignoreCase = true) } ?: return
         val key = mappedEntry.key
 
-        val slotMatch = Regex("^slot_(\\d+)_(vol|pan|tone|solo|mute|preset)$").find(key)
+        val slotMatch = Regex("^slot_(\\d+)_(vol|pan|tone|bass|mid|treble|reverb|solo|mute|preset)$").find(key)
         if (slotMatch != null) {
             val slotNum = slotMatch.groupValues[1].toIntOrNull() ?: return
             val slotIdx = slotNum - 1
@@ -299,6 +334,18 @@ fun TmTimbresApp(
                 "tone" -> {
                     val toneVal = normalizedValue.coerceIn(0f, 1f)
                     applyLayerToEngine(current.copy(brightness01 = toneVal, treble01 = toneVal))
+                }
+                "bass" -> {
+                    applyLayerToEngine(current.copy(bass01 = normalizedValue.coerceIn(0f, 1f)))
+                }
+                "mid" -> {
+                    applyLayerToEngine(current.copy(mid01 = normalizedValue.coerceIn(0f, 1f)))
+                }
+                "treble" -> {
+                    applyLayerToEngine(current.copy(treble01 = normalizedValue.coerceIn(0f, 1f)))
+                }
+                "reverb" -> {
+                    applyLayerToEngine(current.copy(reverb01 = normalizedValue.coerceIn(0f, 1f)))
                 }
                 "mute" -> {
                     if (normalizedValue > 0.5f) {
@@ -339,6 +386,113 @@ fun TmTimbresApp(
         }
     }
 
+    fun attachMidiReceiverToDevice(device: MidiDevice) {
+        val portCount = device.info.outputPortCount
+        if (portCount <= 0) return
+        val receiver = object : MidiReceiver() {
+            override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
+                var i = offset
+                val end = offset + count
+                while (i < end) {
+                    val statusByte = msg[i].toInt() and 0xFF
+                    if (statusByte == 0xF8 || statusByte == 0xFE) {
+                        i++
+                        continue
+                    }
+                    if ((statusByte and 0x80) == 0) {
+                        i++
+                        continue
+                    }
+                    val msgType = statusByte and 0xF0
+                    val channel = statusByte and 0x0F
+                    when (msgType) {
+                        0xB0 -> { // Control Change (CC / Fader / Knob / Botão)
+                            if (i + 2 < end) {
+                                val ccNum = msg[i + 1].toInt() and 0x7F
+                                val ccVal = msg[i + 2].toInt() and 0x7F
+                                val norm = (ccVal / 127f).coerceIn(0f, 1f)
+                                val tag = "cc_$ccNum"
+                                mainHandler.post {
+                                    handleIncomingMidiControl(tag, norm)
+                                }
+                                i += 3
+                            } else {
+                                break
+                            }
+                        }
+                        0x90 -> { // Note On (pode servir para pad/botão MIDI durante o mapeamento)
+                            if (i + 2 < end) {
+                                val note = msg[i + 1].toInt() and 0x7F
+                                val vel = msg[i + 2].toInt() and 0x7F
+                                if (vel > 0) {
+                                    val tag = "note_$note"
+                                    mainHandler.post {
+                                        if (isListeningMidi && midiLearnKey != null) {
+                                            handleIncomingMidiControl(tag, 1f)
+                                        }
+                                    }
+                                }
+                                i += 3
+                            } else {
+                                break
+                            }
+                        }
+                        0x80 -> {
+                            if (i + 2 < end) i += 3 else break
+                        }
+                        0xC0, 0xD0 -> {
+                            if (i + 1 < end) i += 2 else break
+                        }
+                        0xE0 -> {
+                            if (i + 2 < end) i += 3 else break
+                        }
+                        else -> i++
+                    }
+                }
+            }
+        }
+        for (p in 0 until portCount) {
+            runCatching {
+                device.openOutputPort(p)?.connect(receiver)
+            }
+        }
+    }
+
+    fun openMidiInputsForListening() {
+        val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
+        val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
+        } else {
+            @Suppress("DEPRECATION")
+            mm.devices.orEmpty().toList()
+        }
+        infos.filter { it.outputPortCount > 0 }.forEach { info ->
+            if (!openedMidiDevices.containsKey(info.id)) {
+                mm.openDevice(info, { opened ->
+                    if (opened != null) {
+                        openedMidiDevices[info.id] = opened
+                        attachMidiReceiverToDevice(opened)
+                    }
+                }, mainHandler)
+            } else {
+                openedMidiDevices[info.id]?.let { attachMidiReceiverToDevice(it) }
+            }
+        }
+    }
+
+    fun startMidiLearnFlow(key: String, label: String) {
+        midiLearnKey = key
+        midiLearnLabel = label
+        isListeningMidi = true
+        pendingConfirmTarget = null
+        lastMidiStatus = "Aguardando sinal MIDI para $label..."
+        openMidiInputsForListening()
+    }
+
+    fun requestDoubleClickMapConfirm(key: String, label: String) {
+        pendingConfirmTarget = key to label
+    }
+
     fun refreshMidiPortsList() {
         val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
         midiPorts.clear()
@@ -364,6 +518,7 @@ fun TmTimbresApp(
         } else if (selectedMidiId == -1 && midiPorts.isNotEmpty()) {
             selectedMidiId = midiPorts.first().id
         }
+        openMidiInputsForListening()
     }
 
     fun refreshAudioDevicesList() {
@@ -425,6 +580,7 @@ fun TmTimbresApp(
             latencyMs = nativeLatency
         }
         audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+        openMidiInputsForListening()
         lastMidiStatus = if (audioOk) {
             "OK: $chosenAudio · $chosenMidi"
         } else {
@@ -571,7 +727,17 @@ fun TmTimbresApp(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            openedMidiDevices.values.forEach { dev ->
+                runCatching { dev.close() }
+            }
+            openedMidiDevices.clear()
+        }
+    }
+
     LaunchedEffect(Unit) {
+        loadMidiMapFromPrefs()
         val localCount = withContext(Dispatchers.IO) { indexLocalSoundFontsFromDisk() }
         val savedItems = withContext(Dispatchers.IO) {
             runCatching { Sf2LibraryManager.loadLibraryFromDisk(context) }
@@ -809,16 +975,14 @@ fun TmTimbresApp(
                             singleSfPickerLauncher.launch(arrayOf("*/*"))
                         },
                         onStartMidiLearn = { key, label ->
-                            midiLearnKey = key
-                            midiLearnLabel = label
-                            isListeningMidi = true
-                            lastMidiStatus = "A aguardar sinal MIDI para $label..."
+                            requestDoubleClickMapConfirm(key, label)
                         },
                         onLayerChanged = { updated ->
                             applyLayerToEngine(updated)
                         },
                         onSaveAll = {
                             prefs.edit().putFloat("master_vol", masterVol).apply()
+                            saveMidiMapToPrefs()
                         },
                         onPressNote = ::pressNote,
                         onReleaseNote = ::releaseNote,
@@ -861,13 +1025,11 @@ fun TmTimbresApp(
                         },
                         onSaveAll = {
                             prefs.edit().putFloat("master_vol", masterVol).apply()
+                            saveMidiMapToPrefs()
                             Toast.makeText(context, "Configuração salva!", Toast.LENGTH_SHORT).show()
                         },
                         onRequestMapTarget = { target ->
-                            midiLearnKey = target.key
-                            midiLearnLabel = target.title
-                            isListeningMidi = true
-                            lastMidiStatus = "Aguardando sinal MIDI para ${target.title}..."
+                            requestDoubleClickMapConfirm(target.key, target.title)
                         },
                         onPressNote = ::pressNote,
                         onReleaseNote = ::releaseNote
@@ -944,6 +1106,149 @@ fun TmTimbresApp(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    val confirmPair = pendingConfirmTarget
+    if (confirmPair != null) {
+        val (targetKey, targetTitle) = confirmPair
+        val existingCc = midiMap[targetKey]
+        Dialog(onDismissRequest = { pendingConfirmTarget = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTopBar)
+                    .border(1.5.dp, AppAmber, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "MAPEAR CONTROLE MIDI",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppAmber
+                )
+                Text(
+                    text = "Deseja mapear esta função MIDI?\nFunção: $targetTitle",
+                    fontSize = 11.sp,
+                    color = AppText
+                )
+                if (!existingCc.isNullOrBlank()) {
+                    Text(
+                        text = "Atual: $existingCc",
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppGreen
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AppWell)
+                            .border(1.dp, AppBorder, RoundedCornerShape(8.dp))
+                            .clickable { pendingConfirmTarget = null }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "CANCELAR",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppText
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AppGreen)
+                            .clickable {
+                                pendingConfirmTarget = null
+                                startMidiLearnFlow(targetKey, targetTitle)
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "MAPEAR",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppInk
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (isListeningMidi && midiLearnKey != null) {
+        val listeningTitle = midiLearnLabel ?: midiLearnKey.orEmpty()
+        Dialog(onDismissRequest = {
+            isListeningMidi = false
+            midiLearnKey = null
+            midiLearnLabel = null
+            lastMidiStatus = "Mapeamento cancelado"
+        }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppTopBar)
+                    .border(1.5.dp, AppCyan, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "AGUARDANDO SINAL MIDI",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppCyan
+                )
+                Text(
+                    text = "Mexa o fader, knob ou aperte o botão no seu teclado MIDI para:\n$listeningTitle",
+                    fontSize = 11.sp,
+                    color = AppText
+                )
+                Text(
+                    text = "Assim que o sinal chegar, a janela fecha e confirma automaticamente.",
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppGreen
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AppWell)
+                        .border(1.dp, AppRedSoft, RoundedCornerShape(8.dp))
+                        .clickable {
+                            isListeningMidi = false
+                            midiLearnKey = null
+                            midiLearnLabel = null
+                            lastMidiStatus = "Mapeamento cancelado"
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "CANCELAR",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppRedSoft
+                    )
                 }
             }
         }
