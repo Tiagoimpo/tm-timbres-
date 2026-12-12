@@ -47,6 +47,33 @@ object FactorySoundFonts {
         )
     )
 
+    private fun copyAssetSafely(context: Context, assetPath: String, outFile: File): Boolean {
+        val tempFile = File(outFile.parentFile, "${outFile.name}.tmp")
+        return runCatching {
+            context.assets.open(assetPath).use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (!tempFile.exists() || tempFile.length() <= 0L) {
+                tempFile.delete()
+                return@runCatching false
+            }
+            if (outFile.exists() && !outFile.delete()) {
+                tempFile.delete()
+                return@runCatching false
+            }
+            val renamed = tempFile.renameTo(outFile)
+            if (!renamed) {
+                tempFile.delete()
+            }
+            renamed && outFile.exists() && outFile.length() > 0L
+        }.getOrElse {
+            tempFile.delete()
+            false
+        }
+    }
+
     fun installAndLoadCatalog(
         context: Context,
         extractPresetsFromFile: (File) -> List<String> = { emptyList() }
@@ -59,15 +86,9 @@ object FactorySoundFonts {
             val assetPath = "factory_sf2/${spec.assetFileName}"
             val outFile = File(targetDir, spec.assetFileName)
 
-            val shouldCopy = !outFile.exists() || outFile.length() == 0L
+            val shouldCopy = !outFile.exists() || outFile.length() <= 0L
             if (shouldCopy) {
-                runCatching {
-                    context.assets.open(assetPath).use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                }
+                copyAssetSafely(context, assetPath, outFile)
             }
 
             val effectiveFile = if (outFile.exists() && outFile.length() > 0L) outFile else null
@@ -75,7 +96,9 @@ object FactorySoundFonts {
             val presets = if (effectiveFile != null) {
                 val realPresets = runCatching { extractPresetsFromFile(effectiveFile) }
                     .getOrDefault(emptyList())
+                    .map { it.trim() }
                     .filter { it.isNotBlank() }
+                    .distinct()
                 if (realPresets.isNotEmpty()) realPresets else spec.fallbackPresets
             } else {
                 spec.fallbackPresets
