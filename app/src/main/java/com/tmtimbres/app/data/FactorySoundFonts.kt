@@ -59,20 +59,18 @@ object FactorySoundFonts {
             val assetPath = "factory_sf2/${spec.assetFileName}"
             val outFile = File(targetDir, spec.assetFileName)
 
-            val copiedOk = runCatching {
-                context.assets.open(assetPath).use { input ->
-                    FileOutputStream(outFile).use { output ->
-                        input.copyTo(output)
+            val shouldCopy = !outFile.exists() || outFile.length() == 0L
+            if (shouldCopy) {
+                runCatching {
+                    context.assets.open(assetPath).use { input ->
+                        FileOutputStream(outFile).use { output ->
+                            input.copyTo(output)
+                        }
                     }
                 }
-                true
-            }.getOrDefault(false)
-
-            val effectiveFile = when {
-                copiedOk && outFile.exists() && outFile.length() > 0L -> outFile
-                outFile.exists() && outFile.length() > 0L -> outFile
-                else -> null
             }
+
+            val effectiveFile = if (outFile.exists() && outFile.length() > 0L) outFile else null
 
             val presets = if (effectiveFile != null) {
                 val realPresets = runCatching { extractPresetsFromFile(effectiveFile) }
