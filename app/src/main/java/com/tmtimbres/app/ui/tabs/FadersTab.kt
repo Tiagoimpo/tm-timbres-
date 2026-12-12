@@ -144,11 +144,16 @@ fun FadersTab(
     var sceneNameDraft by remember { mutableStateOf("") }
 
     LaunchedEffect(sceneNames) {
-        if (sceneNames.isNotEmpty() && scenes.size < sceneNames.size) {
-            for (i in scenes.size until sceneNames.size) {
-                scenes.add(
+        if (sceneNames.isEmpty()) return@LaunchedEffect
+        val updated = mutableListOf<ScenePresetData>()
+        sceneNames.forEachIndexed { idx, sName ->
+            val existing = scenes.getOrNull(idx)
+            if (existing != null) {
+                updated.add(existing.copy(name = sName))
+            } else {
+                updated.add(
                     ScenePresetData(
-                        name = sceneNames[i],
+                        name = sName,
                         layers = layers.map { it.copy() },
                         panByChannel = channelPanMap.toMap(),
                         brightByChannel = channelBrightMap.toMap(),
@@ -158,6 +163,17 @@ fun FadersTab(
                         reverbByChannel = channelReverbMap.toMap()
                     )
                 )
+            }
+        }
+        scenes.clear()
+        scenes.addAll(updated)
+    }
+
+    LaunchedEffect(activeScene, scenes.size) {
+        if (activeScene.isNotBlank()) {
+            val matchedIdx = scenes.indexOfFirst { it.name.equals(activeScene, ignoreCase = true) }
+            if (matchedIdx >= 0) {
+                selectedSceneIdx = matchedIdx
             }
         }
     }
@@ -182,6 +198,8 @@ fun FadersTab(
     fun applySceneAt(idx: Int) {
         if (idx in scenes.indices) {
             selectedSceneIdx = idx
+            soloChannelIdx = null
+            preSoloEnabledMap.clear()
             val preset = scenes[idx]
             channelPanMap.clear(); channelPanMap.putAll(preset.panByChannel)
             channelBrightMap.clear(); channelBrightMap.putAll(preset.brightByChannel)
@@ -209,6 +227,7 @@ fun FadersTab(
     }
 
     fun toggleSoloForChannel(targetIdx: Int) {
+        if (targetIdx !in layers.indices) return
         if (soloChannelIdx == targetIdx) {
             soloChannelIdx = null
             layers.forEach { layer ->
@@ -365,20 +384,40 @@ fun FadersTab(
                         color = MontageText
                     )
                 }
+
+                if (onToggleSustain != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(SceneChipShape)
+                            .background(if (sustain) MontageAmber.copy(alpha = 0.22f) else MontageWell)
+                            .border(0.9.dp, if (sustain) MontageAmber else MontageBorder, SceneChipShape)
+                            .clickable(onClick = onToggleSustain)
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (sustain) "SUSTAIN ON" else "SUSTAIN OFF",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (sustain) MontageAmber else MontageText
+                        )
+                    }
+                }
             }
 
             val spacingDp = 6.dp
             val cardWidth = if (isPortrait) {
-                ((screenWidth - 12.dp) / 2f).coerceIn(156.dp, 235.dp)
+                val rawHalf = (screenWidth - 12.dp) / 2f
+                rawHalf.coerceIn(136.dp, 235.dp)
             } else {
                 val cols = shownCount.coerceAtMost(4)
-                val availableWidth = screenWidth - (spacingDp * (cols - 1))
-                (availableWidth / cols.toFloat()).coerceIn(156.dp, 260.dp)
+                val availableWidth = (screenWidth - (spacingDp * (cols - 1))).coerceAtLeast(136.dp)
+                (availableWidth / cols.toFloat()).coerceIn(136.dp, 260.dp)
             }
             val faderHeight = if (isPortrait) {
-                (screenHeight * 0.34f).coerceIn(115.dp, 270.dp)
+                (screenHeight * 0.34f).coerceIn(110.dp, 270.dp)
             } else {
-                (screenHeight * 0.34f).coerceIn(100.dp, 240.dp)
+                (screenHeight * 0.34f).coerceIn(96.dp, 240.dp)
             }
 
             Row(
@@ -419,6 +458,9 @@ fun FadersTab(
                         },
                         onToggleEnabled = { nextEnabled ->
                             if (soloChannelIdx != null && soloChannelIdx != layer.index && nextEnabled) {
+                                soloChannelIdx = null
+                                preSoloEnabledMap.clear()
+                            } else if (soloChannelIdx == layer.index && !nextEnabled) {
                                 soloChannelIdx = null
                                 preSoloEnabledMap.clear()
                             }
@@ -551,6 +593,9 @@ fun FadersTab(
                 onToggleChannelMute = {
                     val nextEnabled = !targetLayer.enabled
                     if (soloChannelIdx != null && soloChannelIdx != activeAudioCh && nextEnabled) {
+                        soloChannelIdx = null
+                        preSoloEnabledMap.clear()
+                    } else if (soloChannelIdx == activeAudioCh && !nextEnabled) {
                         soloChannelIdx = null
                         preSoloEnabledMap.clear()
                     }
