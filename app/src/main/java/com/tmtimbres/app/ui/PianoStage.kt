@@ -6,7 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -126,17 +127,25 @@ private fun PianoQuickChannelFxDialog(
     val accent = remember(layer.index) {
         listOf(StageCyan, StageMagenta, StageGreen, StageAmber, StageBlueGlow)[layer.index % 5]
     }
-    var localVolume by remember(layer.index) { mutableFloatStateOf(layer.volume01.coerceIn(0f, 1f)) }
+
+    var workingLayer by remember(layer.index) { mutableStateOf(layer) }
     var isDraggingVol by remember(layer.index) { mutableStateOf(false) }
 
-    LaunchedEffect(layer.index, layer.volume01, isDraggingVol) {
+    LaunchedEffect(layer, isDraggingVol) {
         if (!isDraggingVol) {
-            localVolume = layer.volume01.coerceIn(0f, 1f)
+            workingLayer = layer
         }
     }
 
-    val presetDisplayName = layer.presetName.ifBlank {
-        layer.sfLabel.substringAfterLast("/").substringBeforeLast(".").ifBlank { "Sem Timbre" }
+    fun applyLayerUpdate(transform: (LayerUiState) -> LayerUiState) {
+        val next = transform(workingLayer)
+        workingLayer = next
+        onLayerChanged(next)
+    }
+
+    val localVolume = workingLayer.volume01.coerceIn(0f, 1f)
+    val presetDisplayName = workingLayer.presetName.ifBlank {
+        workingLayer.sfLabel.substringAfterLast("/").substringBeforeLast(".").ifBlank { "Sem Timbre" }
     }
     val volPct = (localVolume * 100f).roundToInt()
     val dbText = formatDb(localVolume)
@@ -183,7 +192,7 @@ private fun PianoQuickChannelFxDialog(
                             .border(1.dp, StageCyan, RoundedCornerShape(6.dp))
                             .clickable {
                                 onDismiss()
-                                onGoToFadersTab(layer.index)
+                                onGoToFadersTab(workingLayer.index)
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
@@ -223,7 +232,7 @@ private fun PianoQuickChannelFxDialog(
                     .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                     .clickable {
                         onDismiss()
-                        onOpenTimbreGallery(layer.index)
+                        onOpenTimbreGallery(workingLayer.index)
                     }
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -238,7 +247,7 @@ private fun PianoQuickChannelFxDialog(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(if (layer.enabled) StageGreen else StageMuted)
+                            .background(if (workingLayer.enabled) StageGreen else StageMuted)
                     )
                     Text(
                         text = presetDisplayName,
@@ -290,19 +299,18 @@ private fun PianoQuickChannelFxDialog(
                         onValueChange = { newVal ->
                             isDraggingVol = true
                             val clamped = newVal.coerceIn(0f, 1f)
-                            localVolume = clamped
-                            onLayerChanged(
-                                layer.copy(
+                            applyLayerUpdate { curr ->
+                                curr.copy(
                                     volume01 = clamped,
-                                    enabled = if (!layer.enabled && clamped > 0.01f && layer.sfLabel.isNotBlank()) true else layer.enabled
+                                    enabled = if (!curr.enabled && clamped > 0.01f && curr.sfLabel.isNotBlank()) true else curr.enabled
                                 )
-                            )
+                            }
                         },
                         onDragEnd = {
                             isDraggingVol = false
                             onSaveAll()
                         },
-                        accentColor = if (layer.enabled) accent else StageMuted,
+                        accentColor = if (workingLayer.enabled) accent else StageMuted,
                         trackWidth = 14.dp,
                         knobWidth = 44.dp,
                         knobHeight = 22.dp,
@@ -349,15 +357,15 @@ private fun PianoQuickChannelFxDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ColorLedEncoderKnob(
-                            label = "PAN:${formatStagePanLabel(layer.pan)}",
-                            value01 = ((layer.pan + 1f) * 0.5f).coerceIn(0f, 1f),
+                            label = "PAN:${formatStagePanLabel(workingLayer.pan)}",
+                            value01 = ((workingLayer.pan + 1f) * 0.5f).coerceIn(0f, 1f),
                             accentColor = StageMagenta,
                             knobSize = 30.dp,
                             onChange01 = { norm ->
-                                onLayerChanged(layer.copy(pan = (norm * 2f) - 1f))
+                                applyLayerUpdate { it.copy(pan = ((norm * 2f) - 1f).coerceIn(-1f, 1f)) }
                             },
                             onResetCenter = {
-                                onLayerChanged(layer.copy(pan = 0f))
+                                applyLayerUpdate { it.copy(pan = 0f) }
                             },
                             onRequestMap = {
                                 onRequestMapTarget(
@@ -372,14 +380,14 @@ private fun PianoQuickChannelFxDialog(
 
                         ColorLedEncoderKnob(
                             label = "BRILHO",
-                            value01 = layer.brightness01.coerceIn(0f, 1f),
+                            value01 = workingLayer.brightness01.coerceIn(0f, 1f),
                             accentColor = accent,
                             knobSize = 30.dp,
                             onChange01 = { v ->
-                                onLayerChanged(layer.copy(brightness01 = v))
+                                applyLayerUpdate { it.copy(brightness01 = v.coerceIn(0f, 1f)) }
                             },
                             onResetCenter = {
-                                onLayerChanged(layer.copy(brightness01 = 0.55f))
+                                applyLayerUpdate { it.copy(brightness01 = 0.55f) }
                             },
                             onRequestMap = {
                                 onRequestMapTarget(
@@ -394,14 +402,14 @@ private fun PianoQuickChannelFxDialog(
 
                         ColorLedEncoderKnob(
                             label = "GRAVE",
-                            value01 = layer.bass01.coerceIn(0f, 1f),
+                            value01 = workingLayer.bass01.coerceIn(0f, 1f),
                             accentColor = StageGreen,
                             knobSize = 30.dp,
                             onChange01 = { v ->
-                                onLayerChanged(layer.copy(bass01 = v))
+                                applyLayerUpdate { it.copy(bass01 = v.coerceIn(0f, 1f)) }
                             },
                             onResetCenter = {
-                                onLayerChanged(layer.copy(bass01 = 0.5f))
+                                applyLayerUpdate { it.copy(bass01 = 0.5f) }
                             },
                             onRequestMap = {
                                 onRequestMapTarget(
@@ -422,14 +430,14 @@ private fun PianoQuickChannelFxDialog(
                     ) {
                         ColorLedEncoderKnob(
                             label = "MÉDIO",
-                            value01 = layer.mid01.coerceIn(0f, 1f),
+                            value01 = workingLayer.mid01.coerceIn(0f, 1f),
                             accentColor = StageAmber,
                             knobSize = 30.dp,
                             onChange01 = { v ->
-                                onLayerChanged(layer.copy(mid01 = v))
+                                applyLayerUpdate { it.copy(mid01 = v.coerceIn(0f, 1f)) }
                             },
                             onResetCenter = {
-                                onLayerChanged(layer.copy(mid01 = 0.5f))
+                                applyLayerUpdate { it.copy(mid01 = 0.5f) }
                             },
                             onRequestMap = {
                                 onRequestMapTarget(
@@ -444,14 +452,14 @@ private fun PianoQuickChannelFxDialog(
 
                         ColorLedEncoderKnob(
                             label = "AGUDO",
-                            value01 = layer.treble01.coerceIn(0f, 1f),
+                            value01 = workingLayer.treble01.coerceIn(0f, 1f),
                             accentColor = StageBlueGlow,
                             knobSize = 30.dp,
                             onChange01 = { v ->
-                                onLayerChanged(layer.copy(treble01 = v))
+                                applyLayerUpdate { it.copy(treble01 = v.coerceIn(0f, 1f)) }
                             },
                             onResetCenter = {
-                                onLayerChanged(layer.copy(treble01 = 0.5f))
+                                applyLayerUpdate { it.copy(treble01 = 0.5f) }
                             },
                             onRequestMap = {
                                 onRequestMapTarget(
@@ -466,14 +474,14 @@ private fun PianoQuickChannelFxDialog(
 
                         ColorLedEncoderKnob(
                             label = "REVERB",
-                            value01 = layer.reverb01.coerceIn(0f, 1f),
+                            value01 = workingLayer.reverb01.coerceIn(0f, 1f),
                             accentColor = StageGreen,
                             knobSize = 30.dp,
                             onChange01 = { v ->
-                                onLayerChanged(layer.copy(reverb01 = v))
+                                applyLayerUpdate { it.copy(reverb01 = v.coerceIn(0f, 1f)) }
                             },
                             onResetCenter = {
-                                onLayerChanged(layer.copy(reverb01 = 0.25f))
+                                applyLayerUpdate { it.copy(reverb01 = 0.25f) }
                             },
                             onRequestMap = {
                                 onRequestMapTarget(
@@ -497,18 +505,18 @@ private fun PianoQuickChannelFxDialog(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(7.dp))
-                        .background(if (layer.enabled) StageGreen.copy(alpha = 0.22f) else StageRed.copy(alpha = 0.22f))
-                        .border(1.dp, if (layer.enabled) StageGreen else StageRed, RoundedCornerShape(7.dp))
-                        .clickable { onLayerChanged(layer.copy(enabled = !layer.enabled)) }
+                        .background(if (workingLayer.enabled) StageGreen.copy(alpha = 0.22f) else StageRed.copy(alpha = 0.22f))
+                        .border(1.dp, if (workingLayer.enabled) StageGreen else StageRed, RoundedCornerShape(7.dp))
+                        .clickable { applyLayerUpdate { it.copy(enabled = !it.enabled) } }
                         .padding(vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (layer.enabled) "TIMBRE ATIVO (DESATIVAR)" else "TIMBRE DESATIVADO (ATIVAR)",
+                        text = if (workingLayer.enabled) "TIMBRE ATIVO (DESATIVAR)" else "TIMBRE DESATIVADO (ATIVAR)",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = if (layer.enabled) StageGreen else StageRed
+                        color = if (workingLayer.enabled) StageGreen else StageRed
                     )
                 }
 
@@ -552,11 +560,12 @@ private fun PianoOctaveDeck(
     onReleaseNote: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val safeBaseMidi = baseMidi.coerceIn(0, 79)
     val deckAccent = listOf(StageCyan, StageGreen, StageMagenta)[deckIndex % 3]
     val keySpacing = 3.dp
     val whiteCount = whiteOffsets.size.coerceAtLeast(1)
     val totalWhiteWidth = (whiteKeyWidth * whiteCount) + (keySpacing * (whiteCount - 1).coerceAtLeast(0))
-    val endNote = (baseMidi + 48).coerceAtMost(127)
+    val endNote = (safeBaseMidi + 48).coerceAtMost(127)
 
     Column(
         modifier = modifier
@@ -589,7 +598,7 @@ private fun PianoOctaveDeck(
                         .clip(RoundedCornerShape(6.dp))
                         .background(StageWell)
                         .border(1.dp, deckAccent, RoundedCornerShape(6.dp))
-                        .clickable { onChangeBaseMidi((baseMidi - 12).coerceAtLeast(0)) }
+                        .clickable { onChangeBaseMidi((safeBaseMidi - 12).coerceIn(0, 79)) }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -602,7 +611,7 @@ private fun PianoOctaveDeck(
                 }
 
                 Text(
-                    text = "${noteNamePt(baseMidi)}–${noteNamePt(endNote)} (49)",
+                    text = "${noteNamePt(safeBaseMidi)}–${noteNamePt(endNote)} (49)",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
@@ -614,7 +623,7 @@ private fun PianoOctaveDeck(
                         .clip(RoundedCornerShape(6.dp))
                         .background(StageWell)
                         .border(1.dp, deckAccent, RoundedCornerShape(6.dp))
-                        .clickable { onChangeBaseMidi((baseMidi + 12).coerceAtMost(79)) }
+                        .clickable { onChangeBaseMidi((safeBaseMidi + 12).coerceIn(0, 79)) }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -661,7 +670,7 @@ private fun PianoOctaveDeck(
                     horizontalArrangement = Arrangement.spacedBy(keySpacing)
                 ) {
                     whiteOffsets.forEachIndexed { idx, offset ->
-                        val note = (baseMidi + offset).coerceIn(0, 127)
+                        val note = (safeBaseMidi + offset).coerceIn(0, 127)
                         val isPressed = pressedNotes.contains(note)
                         val accent = whiteKeyAccents[idx % whiteKeyAccents.size]
 
@@ -687,17 +696,18 @@ private fun PianoOctaveDeck(
                                     shape = whiteShape
                                 )
                                 .pointerInput(note) {
-                                    detectTapGestures(
-                                        onPress = {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitFirstDown(requireUnconsumed = false)
                                             onNoteDown(note)
                                             onPressNote(note, 0.94f)
                                             try {
-                                                tryAwaitRelease()
+                                                waitForUpOrCancellation()
                                             } finally {
                                                 onReleaseNote(note)
                                             }
                                         }
-                                    )
+                                    }
                                 }
                                 .padding(bottom = 6.dp),
                             contentAlignment = Alignment.BottomCenter
@@ -728,7 +738,7 @@ private fun PianoOctaveDeck(
                 }
 
                 blackSpecs.forEach { (whiteIdx, semiOffset) ->
-                    val note = (baseMidi + semiOffset).coerceIn(0, 127)
+                    val note = (safeBaseMidi + semiOffset).coerceIn(0, 127)
                     val isPressed = pressedNotes.contains(note)
                     val leftOffset = (whiteKeyWidth + keySpacing) * (whiteIdx + 1) - (blackWidth / 2f)
 
@@ -751,17 +761,18 @@ private fun PianoOctaveDeck(
                                 shape = blackShape
                             )
                             .pointerInput(note) {
-                                detectTapGestures(
-                                    onPress = {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitFirstDown(requireUnconsumed = false)
                                         onNoteDown(note)
                                         onPressNote(note, 0.96f)
                                         try {
-                                            tryAwaitRelease()
+                                            waitForUpOrCancellation()
                                         } finally {
                                             onReleaseNote(note)
                                         }
                                     }
-                                )
+                                }
                             }
                             .padding(bottom = 5.dp),
                         contentAlignment = Alignment.BottomCenter
@@ -834,18 +845,18 @@ internal fun ColorfulPianoStage(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            if (isPortrait) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(StageCard)
-                        .border(1.dp, StageCyan.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StageCard)
+                    .border(1.dp, StageCyan.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isPortrait) {
                     Text(
                         text = "PIANOS:",
                         fontSize = 9.sp,
@@ -874,9 +885,25 @@ internal fun ColorfulPianoStage(
                         }
                     }
                 }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (sustain) StageAmber.copy(alpha = 0.25f) else StageWell)
+                        .border(1.dp, if (sustain) StageAmber else StageBorder, RoundedCornerShape(6.dp))
+                        .clickable(onClick = onToggleSustain)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (sustain) "SUSTAIN: ON" else "SUSTAIN: OFF",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (sustain) StageAmber else StageText
+                    )
+                }
             }
 
-            // Barra de botões dos timbres intercalada com os faders (com IR P/ FADER, ativar/desativar, galeria e EFEITOS)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1034,7 +1061,7 @@ internal fun ColorfulPianoStage(
                             whiteKeyWidth = fingerKeyWidth,
                             pressedNotes = pressedNotes,
                             activeNoteLabel = activeNoteLabel,
-                            onChangeBaseMidi = { deckBaseMidis[idx] = it },
+                            onChangeBaseMidi = { deckBaseMidis[idx] = it.coerceIn(0, 79) },
                             onNoteDown = { activeNoteLabel = noteNamePt(it) },
                             onPressNote = onPressNote,
                             onReleaseNote = onReleaseNote,
@@ -1052,7 +1079,7 @@ internal fun ColorfulPianoStage(
                     whiteKeyWidth = fingerKeyWidth,
                     pressedNotes = pressedNotes,
                     activeNoteLabel = activeNoteLabel,
-                    onChangeBaseMidi = { deckBaseMidis[1] = it },
+                    onChangeBaseMidi = { deckBaseMidis[1] = it.coerceIn(0, 79) },
                     onNoteDown = { activeNoteLabel = noteNamePt(it) },
                     onPressNote = onPressNote,
                     onReleaseNote = onReleaseNote,
