@@ -4,119 +4,166 @@ import android.content.Context
 import android.net.Uri
 import com.tmtimbres.app.model.LayerUiState
 import java.io.File
+import java.io.FileOutputStream
 
 class TmPlaybackController(
     private val context: Context,
     private val audioEngine: AudioEngineBridge
 ) {
-    fun resolveExternalSfEntry(
-        label: String,
-        uriOverride: Uri?,
-        cachedUriByLabel: MutableMap<String, Uri>,
-        folderUriString: String?
-    ): ExternalSfFileEntry? {
-        if (uriOverride != null) {
-            return ExternalSfFileEntry(displayName = label, uri = uriOverride)
-        }
-        val cachedUri = cachedUriByLabel[label]
-        if (cachedUri != null) {
-            return ExternalSfFileEntry(displayName = label, uri = cachedUri)
-        }
-        val targetNorm = Sf2LibraryManager.normalizeLooseName(label)
-        val cachedLoose = cachedUriByLabel.entries.firstOrNull { (k, _) ->
-            val kNorm = Sf2LibraryManager.normalizeLooseName(k)
-            kNorm.isNotBlank() && (kNorm == targetNorm || kNorm.contains(targetNorm) || targetNorm.contains(kNorm))
-        }
-        if (cachedLoose != null) {
-            return ExternalSfFileEntry(displayName = cachedLoose.key, uri = cachedLoose.value)
+
+    fun resolveLocalSf2File(
+        layer: LayerUiState,
+        uriOverride: Uri? = null,
+        cachedUriByLabel: Map<String, Uri> = emptyMap(),
+        folderUriString: String? = null
+    ): File? {
+        val label = layer.sfLabel.trim()
+        val explicitPath = layer.sfPath.trim()
+
+        if (explicitPath.isNotBlank()) {
+            val f = File(explicitPath)
+            if (f.exists() && f.isFile && f.length() > 0L) {
+                return f
+            }
         }
 
-        if (!folderUriString.isNullOrBlank()) {
+        if (label.isNotBlank()) {
+            val directLocal = Sf2LibraryManager.buildLocalSf2File(context, label)
+            if (directLocal.exists() && directLocal.isFile && directLocal.length() > 0L) {
+                return directLocal
+            }
+
+            val sfDir = Sf2LibraryManager.getSoundFontsDir(context)
+            val targetNorm = Sf2LibraryManager.normalizeLooseName(label)
+            val matchedFile = sfDir.listFiles { file ->
+                file.isFile && file.name.endsWith(".sf2", ignoreCase = true) && file.length() > 0L
+            }.orEmpty().firstOrNull { file ->
+                file.name.equals(label, ignoreCase = true) ||
+                    (targetNorm.isNotEmpty() && Sf2LibraryManager.normalizeLooseName(file.name) == targetNorm)
+            }
+            if (matchedFile != null) {
+                return matchedFile
+            }
+        }
+
+        val resolvedUri = uriOverride ?: if (label.isNotBlank()) cachedUriByLabel[label] else null
+        if (resolvedUri != null) {
+            val fileName = if (label.isNotBlank()) {
+                label
+            } else {
+                Sf2LibraryManager.queryDisplayName(context, resolvedUri)
+            }
+            val targetFile = Sf2LibraryManager.buildLocalSf2File(context, fileName)
+            val copied = copyUriDirectly(resolvedUri, targetFile)
+            if (copied != null && copied.exists() && copied.length() > 0L) {
+                return copied
+            }
+        }
+
+        if (!folderUriString.isNullOrBlank() && label.isNotBlank()) {
             val treeUri = runCatching { Uri.parse(folderUriString) }.getOrNull()
             if (treeUri != null) {
-                val files = Sf2LibraryManager.listSf2FilesFromFolder(context, treeUri)
-                files.forEach { cachedUriByLabel[it.displayName] = it.uri }
-                val matched = files.firstOrNull { entry ->
+                val targetNorm = Sf2LibraryManager.normalizeLooseName(label)
+                val entries = runCatching {
+                    Sf2LibraryManager.listSf2FilesFromFolder(context, treeUri)
+                }.getOrDefault(emptyList())
+                val matchedEntry = entries.firstOrNull { entry ->
                     entry.displayName.equals(label, ignoreCase = true) ||
-                        entry.displayName.substringBeforeLast(".").equals(label.substringBeforeLast("."), ignoreCase = true) ||
-                        (targetNorm.isNotBlank() && Sf2LibraryManager.normalizeLooseName(entry.displayName).let { n ->
-                            n == targetNorm || n.contains(targetNorm) || targetNorm.contains(n)
-                        })
+                        (targetNorm.isNotEmpty() && Sf2LibraryManager.normalizeLooseName(entry.displayName) == targetNorm)
                 }
-                if (matched != null) {
-                    return matched
+                if (matchedEntry != null) {
+                    val targetFile = Sf2LibraryManager.buildLocalSf2File(context, matchedEntry.displayName)
+                    val copied = copyUriDirectly(matchedEntry.uri, targetFile)
+                    if (copied != null && copied.exists() && copied.length() > 0L) {
+                        return copied
+                    }
                 }
             }
         }
+
         return null
+    }
+
+    private fun copyUriDirectly(uri: Uri, targetFile: File): File? {
+        return runCatching {
+            Sf2LibraryManager.getSoundFontsDir(context)
+            val tmp = File(targetFile.parentFile, "${targetFile.name}.tmp")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tmp).use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                    }
+                    output.flush()
+                }
+            } ?: return null
+
+            if (!tmp.exists() || tmp.length() <= 0L) {
+                tmp.delete()
+                return null
+            }
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            if (tmp.renameTo(targetFile)) targetFile else tmp
+        }.getOrNull()
     }
 
     fun loadLayerWithAutoRecovery(
         layer: LayerUiState,
-        uriOverride: Uri?,
-        cachedUriByLabel: MutableMap<String, Uri>,
-        folderUriString: String?
+        uriOverride: Uri? = null,
+        cachedUriByLabel: Map<String, Uri> = emptyMap(),
+        folderUriString: String? = null
     ): Pair<Boolean, File?> {
-        val label = layer.sfLabel.trim()
-        val expectedLocal = if (label.isNotBlank()) Sf2LibraryManager.buildLocalSf2File(context, label) else null
+        val localFile = resolveLocalSf2File(
+            layer = layer,
+            uriOverride = uriOverride,
+            cachedUriByLabel = cachedUriByLabel,
+            folderUriString = folderUriString
+        ) ?: return false to null
 
-        var localFile: File? = when {
-            layer.sfPath.isNotBlank() &&
-                File(layer.sfPath).isFile &&
-                File(layer.sfPath).length() > 0L &&
-                (expectedLocal == null || File(layer.sfPath).name.equals(expectedLocal.name, ignoreCase = true)) ->
-                File(layer.sfPath)
-            expectedLocal != null && expectedLocal.isFile && expectedLocal.length() > 0L ->
-                expectedLocal
-            else -> null
-        }
-
-        var loadedOk = false
-        if (localFile != null && localFile.isFile && localFile.length() > 0L) {
-            loadedOk = audioEngine.loadLayerSoundFont(layer.index, localFile.absolutePath)
-        }
-
-        if (!loadedOk && label.isNotBlank()) {
-            val resolved = resolveExternalSfEntry(label, uriOverride, cachedUriByLabel, folderUriString)
-            if (resolved != null) {
-                cachedUriByLabel[label] = resolved.uri
-                cachedUriByLabel[resolved.displayName] = resolved.uri
-                val copied = Sf2LibraryManager.copyUriToLocalSf2(context, resolved.uri, label)
-                    ?: Sf2LibraryManager.copyUriToLocalSf2(context, resolved.uri, resolved.displayName)
-                if (copied != null && copied.isFile && copied.length() > 0L) {
-                    localFile = copied
-                    loadedOk = audioEngine.loadLayerSoundFont(layer.index, copied.absolutePath)
-                }
-            }
-        }
-
-        return loadedOk to localFile
+        val loaded = audioEngine.loadSoundFontForLayer(
+            layerIndex = layer.index,
+            filePath = localFile.absolutePath,
+            presetIndex = layer.presetIndex.coerceAtLeast(0)
+        )
+        return loaded to localFile
     }
 
     fun applyLayerFxAndConfig(layer: LayerUiState) {
-        audioEngine.setLayerConfig(layer)
+        audioEngine.setLayerEnabled(layer.index, layer.enabled)
+        audioEngine.setLayerVolume(layer.index, layer.volume01.coerceIn(0f, 1f))
+        audioEngine.setLayerPan(layer.index, layer.pan.coerceIn(-1f, 1f))
         audioEngine.setLayerToneFx(
             layerIndex = layer.index,
-            pan = layer.pan,
-            brightness01 = layer.brightness01,
-            bass01 = layer.bass01,
-            mid01 = layer.mid01,
-            treble01 = layer.treble01,
-            reverb01 = layer.reverb01
+            pan = layer.pan.coerceIn(-1f, 1f),
+            brightness01 = layer.brightness01.coerceIn(0f, 1f),
+            bass01 = layer.bass01.coerceIn(0f, 1f),
+            mid01 = layer.mid01.coerceIn(0f, 1f),
+            treble01 = layer.treble01.coerceIn(0f, 1f),
+            reverb01 = layer.reverb01.coerceIn(0f, 1f)
         )
     }
 
-    fun playNoteOnLayers(layers: List<LayerUiState>, note: Int, velocity: Float, muted: Boolean) {
+    fun playNoteOnLayers(
+        layers: List<LayerUiState>,
+        note: Int,
+        velocity: Float,
+        muted: Boolean
+    ) {
         if (muted) return
-        if (!audioEngine.isAudioRunning) {
-            audioEngine.startAudio()
-        }
-        val safeVel = velocity.coerceIn(0f, 1f)
+        val vel = velocity.coerceIn(0.05f, 1f)
         layers.forEach { layer ->
-            val hasSource = layer.sfLabel.isNotBlank() || layer.sfPath.isNotBlank()
-            if (layer.enabled && hasSource && note in layer.minKey..layer.maxKey) {
-                val transposedKey = (note + layer.octaveOffset * 12).coerceIn(0, 127)
-                audioEngine.noteOn(layer.index, transposedKey, safeVel)
+            if (!layer.enabled || layer.volume01 <= 0.001f) return@forEach
+            val transposed = (note + (layer.octaveOffset * 12) + layer.transposeSemitones).coerceIn(0, 127)
+            if (transposed in layer.minKey..layer.maxKey) {
+                audioEngine.noteOn(
+                    layerIndex = layer.index,
+                    note = transposed,
+                    velocity = vel
+                )
             }
         }
     }
