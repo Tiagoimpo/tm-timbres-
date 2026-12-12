@@ -11,13 +11,14 @@ constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
 constexpr float kSmoothTransitionSeconds = 0.030f;
 constexpr float kPi = 3.14159265358979323846f;
 
-inline float sanitizeSample(float v) {
+inline float sanitizeSample(float v) noexcept {
     return std::isfinite(v) ? v : 0.0f;
 }
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine() {
-    sustainDown_ = false;
+    sustainDown_.store(false, std::memory_order_release);
+    masterGain_.store(1.0f, std::memory_order_release);
     mixScratchBuffer_.assign(kInitialScratchSamples, 0.0f);
     reverbBufL_.assign(static_cast<size_t>(kReverbDelayL), 0.0f);
     reverbBufR_.assign(static_cast<size_t>(kReverbDelayR), 0.0f);
@@ -52,7 +53,7 @@ TmTimbresEngine::TmTimbresEngine() {
     }
 }
 
-void TmTimbresEngine::releaseAllSoundFonts() {
+void TmTimbresEngine::releaseAllSoundFonts() noexcept {
     flushPendingSoundFontsOnAudioThread();
 
     if (audioThreadSf_) {
@@ -74,13 +75,16 @@ TmTimbresEngine::~TmTimbresEngine() {
 }
 
 bool TmTimbresEngine::startAudio() {
-    if (stream_) {
-        oboe::StreamState st = stream_->getState();
+    auto currentStream = stream_.load(std::memory_order_acquire);
+    if (currentStream) {
+        oboe::StreamState st = currentStream->getState();
         if (st == oboe::StreamState::Started || st == oboe::StreamState::Open) {
             return true;
         }
+        stopAudio();
     }
 
+    std::shared_ptr<oboe::AudioStream> newStream;
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
@@ -96,25 +100,24 @@ bool TmTimbresEngine::startAudio() {
         builder.setDeviceId(devId);
     }
 
-    oboe::Result result = builder.openStream(stream_);
-    if (result != oboe::Result::OK || !stream_) {
+    oboe::Result result = builder.openStream(newStream);
+    if (result != oboe::Result::OK || !newStream) {
         builder.setSharingMode(oboe::SharingMode::Shared);
-        result = builder.openStream(stream_);
+        result = builder.openStream(newStream);
     }
-    if (result != oboe::Result::OK || !stream_) {
-        stream_.reset();
+    if (result != oboe::Result::OK || !newStream) {
         return false;
     }
 
-    const int32_t burst = stream_->getFramesPerBurst();
+    const int32_t burst = newStream->getFramesPerBurst();
     if (burst > 0) {
         const int32_t bursts = bufferBursts_.load(std::memory_order_acquire);
         const int32_t safeBursts = std::clamp(bursts, 2, 8);
         const int32_t desired = burst * safeBursts;
-        stream_->setBufferSizeInFrames(std::min(desired, stream_->getBufferCapacityInFrames()));
+        newStream->setBufferSizeInFrames(std::min(desired, newStream->getBufferCapacityInFrames()));
     }
 
-    const int32_t sr = stream_->getSampleRate() > 0 ? stream_->getSampleRate() : 48000;
+    const int32_t sr = newStream->getSampleRate() > 0 ? newStream->getSampleRate() : 48000;
     sampleRate_.store(sr, std::memory_order_release);
 
     if (audioThreadSf_) {
@@ -126,20 +129,21 @@ bool TmTimbresEngine::startAudio() {
         }
     }
 
-    result = stream_->requestStart();
+    result = newStream->requestStart();
     if (result != oboe::Result::OK) {
-        stream_->close();
-        stream_.reset();
+        newStream->close();
         return false;
     }
+
+    stream_.store(newStream, std::memory_order_release);
     return true;
 }
 
 void TmTimbresEngine::stopAudio() {
-    if (stream_) {
-        stream_->stop();
-        stream_->close();
-        stream_.reset();
+    auto s = stream_.exchange(nullptr, std::memory_order_acq_rel);
+    if (s) {
+        s->stop();
+        s->close();
     }
 }
 
@@ -150,10 +154,11 @@ bool TmTimbresEngine::setAudioOutputConfig(int32_t deviceId, int32_t bufferBurst
     return startAudio();
 }
 
-float TmTimbresEngine::getEstimatedLatencyMs() const {
+float TmTimbresEngine::getEstimatedLatencyMs() const noexcept {
     const int32_t sr = sampleRate_.load(std::memory_order_acquire);
-    if (!stream_ || sr <= 0) return 0.0f;
-    const int32_t buf = stream_->getBufferSizeInFrames();
+    auto s = stream_.load(std::memory_order_acquire);
+    if (!s || sr <= 0) return 0.0f;
+    const int32_t buf = s->getBufferSizeInFrames();
     return (static_cast<float>(buf) * 1000.0f) / static_cast<float>(sr);
 }
 
@@ -175,17 +180,17 @@ bool TmTimbresEngine::loadSoundFontFromPath(const std::string& path) {
         names.emplace_back(pName ? pName : "");
     }
 
-    {
-        std::lock_guard<std::mutex> lock(presetCacheMutex_);
-        cachedPresetNames_ = std::move(names);
-    }
-
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SwapSoundFont;
     cmd.newSf = loaded;
     if (!commandQueue_.push(cmd)) {
         tsf_close(loaded);
         return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(presetCacheMutex_);
+        cachedPresetNames_ = std::move(names);
     }
     return true;
 }
@@ -209,11 +214,6 @@ bool TmTimbresEngine::loadLayerSoundFontFromPath(int layerIndex, const std::stri
         names.emplace_back(pName ? pName : "");
     }
 
-    {
-        std::lock_guard<std::mutex> lock(presetCacheMutex_);
-        cachedLayerPresetNames_[layerIndex] = std::move(names);
-    }
-
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SetLayerSoundFont;
     cmd.value = layerIndex;
@@ -221,6 +221,11 @@ bool TmTimbresEngine::loadLayerSoundFontFromPath(int layerIndex, const std::stri
     if (!commandQueue_.push(cmd)) {
         tsf_close(loaded);
         return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(presetCacheMutex_);
+        cachedLayerPresetNames_[layerIndex] = std::move(names);
     }
     return true;
 }
@@ -250,7 +255,7 @@ std::string TmTimbresEngine::getLayerPresetName(int layerIndex, int presetIndex)
     return list[presetIndex];
 }
 
-void TmTimbresEngine::noteOn(int key, float velocity) {
+void TmTimbresEngine::noteOn(int key, float velocity) noexcept {
     AudioCommand cmd{};
     cmd.type = AudioCommandType::NoteOn;
     cmd.key = std::clamp(key, 0, 127);
@@ -258,55 +263,55 @@ void TmTimbresEngine::noteOn(int key, float velocity) {
     commandQueue_.push(cmd);
 }
 
-void TmTimbresEngine::noteOff(int key) {
+void TmTimbresEngine::noteOff(int key) noexcept {
     AudioCommand cmd{};
     cmd.type = AudioCommandType::NoteOff;
     cmd.key = std::clamp(key, 0, 127);
     commandQueue_.push(cmd);
 }
 
-void TmTimbresEngine::setMainPreset(int presetIndex) {
+void TmTimbresEngine::setMainPreset(int presetIndex) noexcept {
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SetPreset;
     cmd.value = std::max(0, presetIndex);
     commandQueue_.push(cmd);
 }
 
-void TmTimbresEngine::setLayerConfig(const LayerParams& params) {
+void TmTimbresEngine::setLayerConfig(const LayerParams& params) noexcept {
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SetLayerConfig;
     cmd.layer = params;
     commandQueue_.push(cmd);
 }
 
-void TmTimbresEngine::setPitchBend(int pitchWheel14Bit) {
+void TmTimbresEngine::setPitchBend(int pitchWheel14Bit) noexcept {
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SetPitchBend;
     cmd.value = std::clamp(pitchWheel14Bit, 0, 16383);
     commandQueue_.push(cmd);
 }
 
-void TmTimbresEngine::setSustain(bool down) {
+void TmTimbresEngine::setSustain(bool down) noexcept {
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SetSustain;
     cmd.value = down ? 1 : 0;
     commandQueue_.push(cmd);
 }
 
-void TmTimbresEngine::setMasterGain(float gain) {
+void TmTimbresEngine::setMasterGain(float gain) noexcept {
     AudioCommand cmd{};
     cmd.type = AudioCommandType::SetMasterGain;
     cmd.velocity = std::clamp(sanitizeSample(gain), 0.0f, 1.0f);
     commandQueue_.push(cmd);
 }
 
-void TmTimbresEngine::allNotesOff() {
+void TmTimbresEngine::allNotesOff() noexcept {
     AudioCommand cmd{};
     cmd.type = AudioCommandType::AllNotesOff;
     commandQueue_.push(cmd);
 }
 
-void TmTimbresEngine::triggerLayerSmoothTransitionOnAudioThread(int ch) {
+void TmTimbresEngine::triggerLayerSmoothTransitionOnAudioThread(int ch) noexcept {
     if (ch < 0 || ch >= kMaxLayersCount) return;
     const int sr = sampleRate_.load(std::memory_order_acquire) > 0
         ? sampleRate_.load(std::memory_order_acquire)
@@ -320,7 +325,7 @@ void TmTimbresEngine::remapActiveNotesForOctaveChangeOnAudioThread(
     int ch,
     int oldOctaveOffset,
     const LayerConfig& newConfig
-) {
+) noexcept {
     if (ch < 0 || ch >= kMaxLayersCount || !newConfig.sf) return;
 
     for (int k = 0; k < kMaxMidiNotes; ++k) {
@@ -348,7 +353,7 @@ void TmTimbresEngine::stopNotesOutsideRangeOnAudioThread(
     int maxKey,
     int octaveOffset,
     bool enabled
-) {
+) noexcept {
     if (ch < 0 || ch >= kMaxLayersCount || !layers_[ch].sf) return;
 
     for (int k = 0; k < kMaxMidiNotes; ++k) {
@@ -363,7 +368,7 @@ void TmTimbresEngine::stopNotesOutsideRangeOnAudioThread(
     }
 }
 
-void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
+void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) noexcept {
     const int ch = params.layerIndex;
     if (ch < 0 || ch >= kMaxLayersCount) return;
 
@@ -412,7 +417,7 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
     stopNotesOutsideRangeOnAudioThread(ch, cfg.minKey, cfg.maxKey, cfg.octaveOffset, cfg.enabled);
 }
 
-void TmTimbresEngine::flushPendingSoundFontsOnAudioThread() {
+void TmTimbresEngine::flushPendingSoundFontsOnAudioThread() noexcept {
     if (pendingDeleteSf_) {
         tsf_close(pendingDeleteSf_);
         pendingDeleteSf_ = nullptr;
@@ -425,7 +430,7 @@ void TmTimbresEngine::flushPendingSoundFontsOnAudioThread() {
     }
 }
 
-void TmTimbresEngine::processCommandsOnAudioThread() {
+void TmTimbresEngine::processCommandsOnAudioThread() noexcept {
     AudioCommand cmd{};
     while (commandQueue_.pop(cmd)) {
         switch (cmd.type) {
@@ -451,12 +456,13 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                 break;
             }
             case AudioCommandType::NoteOff: {
+                const bool sustDown = sustainDown_.load(std::memory_order_acquire);
                 for (int ch = 0; ch < kMaxLayersCount; ++ch) {
                     const LayerConfig& cfg = layers_[ch];
                     if (!cfg.sf) continue;
                     if (activeLayerNotes_[ch][cmd.key]) {
                         activeLayerNotes_[ch][cmd.key] = false;
-                        if (sustainDown_) {
+                        if (sustDown) {
                             sustainedLayerNotes_[ch][cmd.key] = true;
                         } else {
                             const int transposed = std::clamp(cmd.key + cfg.octaveOffset * 12, 0, 127);
@@ -464,7 +470,7 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                         }
                     }
                 }
-                if (audioThreadSf_ && !sustainDown_) {
+                if (audioThreadSf_ && !sustDown) {
                     tsf_note_off(audioThreadSf_, 0, cmd.key);
                 }
                 break;
@@ -532,7 +538,7 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
             }
             case AudioCommandType::SetSustain: {
                 const bool down = (cmd.value != 0);
-                sustainDown_ = down;
+                sustainDown_.store(down, std::memory_order_release);
                 if (!down) {
                     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
                         const LayerConfig& cfg = layers_[ch];
@@ -558,11 +564,11 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
                 break;
             }
             case AudioCommandType::SetMasterGain: {
-                masterGain_ = std::clamp(sanitizeSample(cmd.velocity), 0.0f, 1.0f);
+                masterGain_.store(std::clamp(sanitizeSample(cmd.velocity), 0.0f, 1.0f), std::memory_order_release);
                 break;
             }
             case AudioCommandType::AllNotesOff: {
-                sustainDown_ = false;
+                sustainDown_.store(false, std::memory_order_release);
                 for (int ch = 0; ch < kMaxLayersCount; ++ch) {
                     if (layers_[ch].sf) {
                         tsf_note_off_all(layers_[ch].sf);
@@ -665,44 +671,48 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
             const float inL = sanitizeSample(mixScratchBuffer_[idx]) * env;
             const float inR = sanitizeSample(mixScratchBuffer_[idx + 1]) * env;
 
-            cfg.lowStateL = sanitizeSample(cfg.lowStateL + lowAlpha * (inL - cfg.lowStateL));
-            cfg.lowStateR = sanitizeSample(cfg.lowStateR + lowAlpha * (inR - cfg.lowStateR));
+            cfg.lowStateL += lowAlpha * (inL - cfg.lowStateL);
+            cfg.lowStateR += lowAlpha * (inR - cfg.lowStateR);
 
             const float highTmpL = inL - cfg.lowStateL;
             const float highTmpR = inR - cfg.lowStateR;
-            cfg.highStateL = sanitizeSample(cfg.highStateL + highAlpha * (highTmpL - cfg.highStateL));
-            cfg.highStateR = sanitizeSample(cfg.highStateR + highAlpha * (highTmpR - cfg.highStateR));
+            cfg.highStateL += highAlpha * (highTmpL - cfg.highStateL);
+            cfg.highStateR += highAlpha * (highTmpR - cfg.highStateR);
 
             const float lowBandL = cfg.lowStateL;
             const float lowBandR = cfg.lowStateR;
             const float midBandL = cfg.highStateL;
             const float midBandR = cfg.highStateR;
-            const float highBandL = sanitizeSample(highTmpL - cfg.highStateL);
-            const float highBandR = sanitizeSample(highTmpR - cfg.highStateR);
+            const float highBandL = highTmpL - cfg.highStateL;
+            const float highBandR = highTmpR - cfg.highStateR;
 
-            const float procL = sanitizeSample((lowBandL * bassGain) + (midBandL * midGain) + (highBandL * highGain));
-            const float procR = sanitizeSample((lowBandR * bassGain) + (midBandR * midGain) + (highBandR * highGain));
+            const float procL = (lowBandL * bassGain) + (midBandL * midGain) + (highBandL * highGain);
+            const float procR = (lowBandR * bassGain) + (midBandR * midGain) + (highBandR * highGain);
 
-            const float chL = sanitizeSample(procL * panGainL);
-            const float chR = sanitizeSample(procR * panGainR);
+            const float chL = procL * panGainL;
+            const float chR = procR * panGainR;
 
-            out[idx] = sanitizeSample(out[idx] + chL);
-            out[idx + 1] = sanitizeSample(out[idx + 1] + chR);
+            out[idx] += chL;
+            out[idx + 1] += chR;
 
             if (useReverb) {
-                const float delayedL = sanitizeSample(reverbBufL_[static_cast<size_t>(reverbIdxL_)]);
-                const float delayedR = sanitizeSample(reverbBufR_[static_cast<size_t>(reverbIdxR_)]);
+                const float delayedL = reverbBufL_[static_cast<size_t>(reverbIdxL_)];
+                const float delayedR = reverbBufR_[static_cast<size_t>(reverbIdxR_)];
 
-                reverbBufL_[static_cast<size_t>(reverbIdxL_)] = sanitizeSample((chL * 0.55f) + (delayedR * 0.42f));
-                reverbBufR_[static_cast<size_t>(reverbIdxR_)] = sanitizeSample((chR * 0.55f) + (delayedL * 0.42f));
+                reverbBufL_[static_cast<size_t>(reverbIdxL_)] = (chL * 0.55f) + (delayedR * 0.42f);
+                reverbBufR_[static_cast<size_t>(reverbIdxR_)] = (chR * 0.55f) + (delayedL * 0.42f);
 
                 reverbIdxL_ = (reverbIdxL_ + 1) % kReverbDelayL;
                 reverbIdxR_ = (reverbIdxR_ + 1) % kReverbDelayR;
 
-                out[idx] = sanitizeSample(out[idx] + (delayedL * revSend));
-                out[idx + 1] = sanitizeSample(out[idx + 1] + (delayedR * revSend));
+                out[idx] += delayedL * revSend;
+                out[idx + 1] += delayedR * revSend;
             }
         }
+        cfg.lowStateL = sanitizeSample(cfg.lowStateL);
+        cfg.lowStateR = sanitizeSample(cfg.lowStateR);
+        cfg.highStateL = sanitizeSample(cfg.highStateL);
+        cfg.highStateR = sanitizeSample(cfg.highStateR);
         layerCrossfadeRemaining_[ch] = rem;
     }
 
@@ -710,21 +720,28 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         std::memset(mixScratchBuffer_.data(), 0, totalSamples * sizeof(float));
         tsf_render_float(audioThreadSf_, mixScratchBuffer_.data(), numFrames, 0);
         for (size_t i = 0; i < totalSamples; ++i) {
-            out[i] = sanitizeSample(out[i] + sanitizeSample(mixScratchBuffer_[i]));
+            out[i] += sanitizeSample(mixScratchBuffer_[i]);
         }
     }
 
-    const float gain = sanitizeSample(masterGain_);
+    const float gain = sanitizeSample(masterGain_.load(std::memory_order_acquire));
     for (size_t i = 0; i < totalSamples; ++i) {
         const float clean = sanitizeSample(out[i] * gain);
         out[i] = std::clamp(clean, -1.0f, 1.0f);
+    }
+
+    for (size_t i = 0; i < static_cast<size_t>(kReverbDelayL); ++i) {
+        reverbBufL_[i] = sanitizeSample(reverbBufL_[i]);
+    }
+    for (size_t i = 0; i < static_cast<size_t>(kReverbDelayR); ++i) {
+        reverbBufR_[i] = sanitizeSample(reverbBufR_[i]);
     }
 
     return oboe::DataCallbackResult::Continue;
 }
 
 void TmTimbresEngine::onErrorAfterClose(oboe::AudioStream* /*audioStream*/, oboe::Result error) {
-    if (error == oboe::Result::ErrorDisconnected && stream_) {
-        stream_.reset();
+    if (error == oboe::Result::ErrorDisconnected) {
+        stream_.store(nullptr, std::memory_order_release);
     }
 }
