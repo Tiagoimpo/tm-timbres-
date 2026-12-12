@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.AudioDeviceEntry
@@ -54,6 +56,9 @@ private val MontageGreen = Color(0xFF00E676)
 private val MontageText = Color(0xFFF1F5F9)
 private val MontageMuted = Color(0xFF64748B)
 private val MontageInk = Color(0xFF050811)
+
+private val SceneBarShape = RoundedCornerShape(8.dp)
+private val SceneChipShape = RoundedCornerShape(5.dp)
 
 data class TimbrePresetOption(
     val presetIndex: Int,
@@ -145,6 +150,27 @@ fun FadersTab(
     var showRenameSceneDialog by remember { mutableStateOf(false) }
     var sceneNameDraft by remember { mutableStateOf("") }
 
+    LaunchedEffect(sceneNames) {
+        if (sceneNames.isNotEmpty() && scenes.size < sceneNames.size) {
+            for (i in scenes.size until sceneNames.size) {
+                scenes.add(
+                    ScenePresetData(
+                        name = sceneNames[i],
+                        layers = layers.map { it.copy() },
+                        panByChannel = channelPanMap.toMap(),
+                        brightByChannel = channelBrightMap.toMap(),
+                        bassByChannel = channelBassMap.toMap(),
+                        midByChannel = channelMidMap.toMap(),
+                        trebleByChannel = channelTrebleMap.toMap(),
+                        reverbByChannel = channelReverbMap.toMap()
+                    )
+                )
+            }
+        }
+    }
+
+    val safeSceneIdx = selectedSceneIdx.coerceIn(0, (scenes.size - 1).coerceAtLeast(0))
+
     fun captureSceneAt(idx: Int) {
         if (idx in scenes.indices) {
             scenes[idx] = scenes[idx].copy(
@@ -233,9 +259,9 @@ fun FadersTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(SceneBarShape)
                     .background(MontageCard)
-                    .border(0.9.dp, MontageBorder, RoundedCornerShape(8.dp))
+                    .border(0.9.dp, MontageBorder, SceneBarShape)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -250,12 +276,12 @@ fun FadersTab(
                 )
 
                 scenes.forEachIndexed { idx, sc ->
-                    val active = idx == selectedSceneIdx
+                    val active = idx == safeSceneIdx
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(SceneChipShape)
                             .background(if (active) MontageCyan else MontageWell)
-                            .border(0.9.dp, if (active) MontageCyan else MontageBorder, RoundedCornerShape(5.dp))
+                            .border(0.9.dp, if (active) MontageCyan else MontageBorder, SceneChipShape)
                             .combinedClickable(
                                 onClick = { applySceneAt(idx) },
                                 onLongClick = {
@@ -279,9 +305,9 @@ fun FadersTab(
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(SceneChipShape)
                         .background(MontageWell)
-                        .border(0.9.dp, MontageGreen, RoundedCornerShape(5.dp))
+                        .border(0.9.dp, MontageGreen, SceneChipShape)
                         .clickable {
                             val nextIdx = scenes.size + 1
                             val created = ScenePresetData(
@@ -312,10 +338,10 @@ fun FadersTab(
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(SceneChipShape)
                         .background(MontageWell)
-                        .border(0.9.dp, MontageAmber, RoundedCornerShape(5.dp))
-                        .clickable { captureSceneAt(selectedSceneIdx) }
+                        .border(0.9.dp, MontageAmber, SceneChipShape)
+                        .clickable { captureSceneAt(safeSceneIdx) }
                         .padding(horizontal = 7.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -329,11 +355,11 @@ fun FadersTab(
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(SceneChipShape)
                         .background(MontageWell)
-                        .border(0.9.dp, MontageBorder, RoundedCornerShape(5.dp))
+                        .border(0.9.dp, MontageBorder, SceneChipShape)
                         .clickable {
-                            sceneNameDraft = scenes.getOrNull(selectedSceneIdx)?.name ?: activeScene
+                            sceneNameDraft = scenes.getOrNull(safeSceneIdx)?.name ?: activeScene
                             showRenameSceneDialog = true
                         }
                         .padding(horizontal = 7.dp, vertical = 4.dp)
@@ -348,210 +374,108 @@ fun FadersTab(
                 }
             }
 
-            if (isPortrait) {
-                val cardWidth = ((screenWidth - 12.dp) / 2f).coerceIn(142.dp, 220.dp)
-                val faderHeight = (screenHeight * 0.36f).coerceIn(120.dp, 290.dp)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    visibleList.forEach { layer ->
-                        val isSolo = soloChannelIdx == layer.index
-                        val isAudiblyActive = layer.enabled && !muted && (soloChannelIdx == null || isSolo)
-                        val matchingNotes = pressedNotes.count { n -> n in layer.minKey..layer.maxKey }
-                        val isSoundingNow = isAudiblyActive && matchingNotes > 0 && layer.volume01 > 0.01f
-
-                        val panVal = channelPanMap[layer.index] ?: layer.pan
-                        val brightVal = channelBrightMap[layer.index] ?: layer.brightness01
-                        val bassVal = channelBassMap[layer.index] ?: layer.bass01
-                        val midVal = channelMidMap[layer.index] ?: layer.mid01
-                        val trebleVal = channelTrebleMap[layer.index] ?: layer.treble01
-                        val reverbVal = channelReverbMap[layer.index] ?: layer.reverb01
-
-                        MontageChannelStrip(
-                            layer = layer,
-                            midiMap = midiMap,
-                            cardWidth = cardWidth,
-                            faderHeight = faderHeight,
-                            canAddMoreFaders = shownCount < maxFaders,
-                            isSolo = isSolo,
-                            isAudiblyActive = isAudiblyActive,
-                            isSoundingNow = isSoundingNow,
-                            activeNoteCount = matchingNotes,
-                            panValue = panVal,
-                            brightValue = brightVal,
-                            bassValue = bassVal,
-                            midValue = midVal,
-                            trebleValue = trebleVal,
-                            reverbValue = reverbVal,
-                            onAddNextFader = {
-                                if (shownCount < maxFaders) {
-                                    onUpdateVisibleFaders(shownCount + 1)
-                                }
-                            },
-                            onToggleEnabled = { nextEnabled ->
-                                if (soloChannelIdx != null && soloChannelIdx != layer.index && nextEnabled) {
-                                    soloChannelIdx = null
-                                    preSoloEnabledMap.clear()
-                                }
-                                onLayerChanged(layer.copy(enabled = nextEnabled))
-                            },
-                            onToggleSolo = { toggleSoloForChannel(layer.index) },
-                            onChangePan = { pan ->
-                                val clamped = pan.coerceIn(-1f, 1f)
-                                channelPanMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(pan = clamped))
-                            },
-                            onChangeBright = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelBrightMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(brightness01 = clamped))
-                            },
-                            onChangeBass = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelBassMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(bass01 = clamped))
-                            },
-                            onChangeMid = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelMidMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(mid01 = clamped))
-                            },
-                            onChangeTreble = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelTrebleMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(treble01 = clamped))
-                            },
-                            onChangeReverb = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelReverbMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(reverb01 = clamped))
-                            },
-                            onOpenAudioPlateForChannel = { idx ->
-                                onRefreshAudio?.invoke()
-                                audioModalChannelIdx = idx
-                            },
-                            onOpenConfig = onOpenSlotConfig,
-                            onOpenTimbre = onOpenSfSelector,
-                            onImportSlotSf = { slot ->
-                                onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
-                            },
-                            onChangeVolume = { newVol ->
-                                onLayerChanged(layer.copy(volume01 = newVol))
-                            },
-                            onSaveVolume = onSaveAll,
-                            onRequestMapTarget = { pendingMapTarget = it }
-                        )
-                    }
-                }
+            val spacingDp = 6.dp
+            val cardWidth = if (isPortrait) {
+                ((screenWidth - 12.dp) / 2f).coerceIn(142.dp, 220.dp)
             } else {
-                val spacingDp = 6.dp
                 val cols = shownCount.coerceAtMost(4)
                 val availableWidth = screenWidth - (spacingDp * (cols - 1))
-                val cardWidth = (availableWidth / cols.toFloat()).coerceIn(138.dp, 240.dp)
-                val faderHeight = (screenHeight * 0.36f).coerceIn(105.dp, 260.dp)
+                (availableWidth / cols.toFloat()).coerceIn(138.dp, 240.dp)
+            }
+            val faderHeight = if (isPortrait) {
+                (screenHeight * 0.36f).coerceIn(120.dp, 290.dp)
+            } else {
+                (screenHeight * 0.36f).coerceIn(105.dp, 260.dp)
+            }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(spacingDp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    visibleList.forEach { layer ->
-                        val isSolo = soloChannelIdx == layer.index
-                        val isAudiblyActive = layer.enabled && !muted && (soloChannelIdx == null || isSolo)
-                        val matchingNotes = pressedNotes.count { n -> n in layer.minKey..layer.maxKey }
-                        val isSoundingNow = isAudiblyActive && matchingNotes > 0 && layer.volume01 > 0.01f
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(spacingDp),
+                verticalAlignment = Alignment.Top
+            ) {
+                visibleList.forEach { layer ->
+                    val isSolo = soloChannelIdx == layer.index
+                    val isAudiblyActive = layer.enabled && !muted && (soloChannelIdx == null || isSolo)
+                    val matchingNotes = pressedNotes.count { n -> n in layer.minKey..layer.maxKey }
+                    val isSoundingNow = isAudiblyActive && matchingNotes > 0 && layer.volume01 > 0.01f
 
-                        val panVal = channelPanMap[layer.index] ?: layer.pan
-                        val brightVal = channelBrightMap[layer.index] ?: layer.brightness01
-                        val bassVal = channelBassMap[layer.index] ?: layer.bass01
-                        val midVal = channelMidMap[layer.index] ?: layer.mid01
-                        val trebleVal = channelTrebleMap[layer.index] ?: layer.treble01
-                        val reverbVal = channelReverbMap[layer.index] ?: layer.reverb01
-
-                        MontageChannelStrip(
-                            layer = layer,
-                            midiMap = midiMap,
-                            cardWidth = cardWidth,
-                            faderHeight = faderHeight,
-                            canAddMoreFaders = shownCount < maxFaders,
-                            isSolo = isSolo,
-                            isAudiblyActive = isAudiblyActive,
-                            isSoundingNow = isSoundingNow,
-                            activeNoteCount = matchingNotes,
-                            panValue = panVal,
-                            brightValue = brightVal,
-                            bassValue = bassVal,
-                            midValue = midVal,
-                            trebleValue = trebleVal,
-                            reverbValue = reverbVal,
-                            onAddNextFader = {
-                                if (shownCount < maxFaders) {
-                                    onUpdateVisibleFaders(shownCount + 1)
-                                }
-                            },
-                            onToggleEnabled = { nextEnabled ->
-                                if (soloChannelIdx != null && soloChannelIdx != layer.index && nextEnabled) {
-                                    soloChannelIdx = null
-                                    preSoloEnabledMap.clear()
-                                }
-                                onLayerChanged(layer.copy(enabled = nextEnabled))
-                            },
-                            onToggleSolo = { toggleSoloForChannel(layer.index) },
-                            onChangePan = { pan ->
-                                val clamped = pan.coerceIn(-1f, 1f)
-                                channelPanMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(pan = clamped))
-                            },
-                            onChangeBright = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelBrightMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(brightness01 = clamped))
-                            },
-                            onChangeBass = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelBassMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(bass01 = clamped))
-                            },
-                            onChangeMid = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelMidMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(mid01 = clamped))
-                            },
-                            onChangeTreble = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelTrebleMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(treble01 = clamped))
-                            },
-                            onChangeReverb = { v ->
-                                val clamped = v.coerceIn(0f, 1f)
-                                channelReverbMap[layer.index] = clamped
-                                onLayerChanged(layer.copy(reverb01 = clamped))
-                            },
-                            onOpenAudioPlateForChannel = { idx ->
-                                onRefreshAudio?.invoke()
-                                audioModalChannelIdx = idx
-                            },
-                            onOpenConfig = onOpenSlotConfig,
-                            onOpenTimbre = onOpenSfSelector,
-                            onImportSlotSf = { slot ->
-                                onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
-                            },
-                            onChangeVolume = { newVol ->
-                                onLayerChanged(layer.copy(volume01 = newVol))
-                            },
-                            onSaveVolume = onSaveAll,
-                            onRequestMapTarget = { pendingMapTarget = it }
-                        )
-                    }
+                    MontageChannelStrip(
+                        layer = layer,
+                        midiMap = midiMap,
+                        cardWidth = cardWidth,
+                        faderHeight = faderHeight,
+                        canAddMoreFaders = shownCount < maxFaders,
+                        isSolo = isSolo,
+                        isAudiblyActive = isAudiblyActive,
+                        isSoundingNow = isSoundingNow,
+                        activeNoteCount = matchingNotes,
+                        panValue = channelPanMap[layer.index] ?: layer.pan,
+                        brightValue = channelBrightMap[layer.index] ?: layer.brightness01,
+                        bassValue = channelBassMap[layer.index] ?: layer.bass01,
+                        midValue = channelMidMap[layer.index] ?: layer.mid01,
+                        trebleValue = channelTrebleMap[layer.index] ?: layer.treble01,
+                        reverbValue = channelReverbMap[layer.index] ?: layer.reverb01,
+                        onAddNextFader = {
+                            if (shownCount < maxFaders) {
+                                onUpdateVisibleFaders(shownCount + 1)
+                            }
+                        },
+                        onToggleEnabled = { nextEnabled ->
+                            if (soloChannelIdx != null && soloChannelIdx != layer.index && nextEnabled) {
+                                soloChannelIdx = null
+                                preSoloEnabledMap.clear()
+                            }
+                            onLayerChanged(layer.copy(enabled = nextEnabled))
+                        },
+                        onToggleSolo = { toggleSoloForChannel(layer.index) },
+                        onChangePan = { pan ->
+                            val clamped = pan.coerceIn(-1f, 1f)
+                            channelPanMap[layer.index] = clamped
+                            onLayerChanged(layer.copy(pan = clamped))
+                        },
+                        onChangeBright = { v ->
+                            val clamped = v.coerceIn(0f, 1f)
+                            channelBrightMap[layer.index] = clamped
+                            onLayerChanged(layer.copy(brightness01 = clamped))
+                        },
+                        onChangeBass = { v ->
+                            val clamped = v.coerceIn(0f, 1f)
+                            channelBassMap[layer.index] = clamped
+                            onLayerChanged(layer.copy(bass01 = clamped))
+                        },
+                        onChangeMid = { v ->
+                            val clamped = v.coerceIn(0f, 1f)
+                            channelMidMap[layer.index] = clamped
+                            onLayerChanged(layer.copy(mid01 = clamped))
+                        },
+                        onChangeTreble = { v ->
+                            val clamped = v.coerceIn(0f, 1f)
+                            channelTrebleMap[layer.index] = clamped
+                            onLayerChanged(layer.copy(treble01 = clamped))
+                        },
+                        onChangeReverb = { v ->
+                            val clamped = v.coerceIn(0f, 1f)
+                            channelReverbMap[layer.index] = clamped
+                            onLayerChanged(layer.copy(reverb01 = clamped))
+                        },
+                        onOpenAudioPlateForChannel = { idx ->
+                            onRefreshAudio?.invoke()
+                            audioModalChannelIdx = idx
+                        },
+                        onOpenConfig = onOpenSlotConfig,
+                        onOpenTimbre = onOpenSfSelector,
+                        onImportSlotSf = { slot ->
+                            onImportSfForSlot?.invoke(slot) ?: onOpenSfSelector(slot)
+                        },
+                        onChangeVolume = { newVol ->
+                            onLayerChanged(layer.copy(volume01 = newVol.coerceIn(0f, 1f)))
+                        },
+                        onSaveVolume = onSaveAll,
+                        onRequestMapTarget = { pendingMapTarget = it }
+                    )
                 }
             }
         }
@@ -594,10 +518,10 @@ fun FadersTab(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            val clean = sceneNameDraft.trim().ifBlank { "CENA ${selectedSceneIdx + 1}" }
-                            if (selectedSceneIdx in scenes.indices) {
-                                scenes[selectedSceneIdx] = scenes[selectedSceneIdx].copy(name = clean)
-                                captureSceneAt(selectedSceneIdx)
+                            val clean = sceneNameDraft.trim().ifBlank { "CENA ${safeSceneIdx + 1}" }
+                            if (safeSceneIdx in scenes.indices) {
+                                scenes[safeSceneIdx] = scenes[safeSceneIdx].copy(name = clean)
+                                captureSceneAt(safeSceneIdx)
                                 onApplyScene(clean)
                             }
                             showRenameSceneDialog = false
@@ -633,7 +557,7 @@ fun FadersTab(
                     onSelectAudioDevice?.invoke(devId, bursts)
                 },
                 onChangeMasterVol = { v ->
-                    onMasterVolChange(v)
+                    onMasterVolChange(v.coerceIn(0f, 1f))
                     onMasterVolDone()
                 },
                 onToggleMute = onToggleMute,
