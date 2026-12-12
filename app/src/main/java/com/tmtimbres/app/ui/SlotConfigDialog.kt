@@ -3,12 +3,14 @@ package com.tmtimbres.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,9 +45,15 @@ internal fun SlotConfigDialog(
     onUpdateLayer: (LayerUiState) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var minKey by remember(layer.index) { mutableIntStateOf(layer.minKey) }
-    var maxKey by remember(layer.index) { mutableIntStateOf(layer.maxKey) }
-    var octaveOffset by remember(layer.index) { mutableIntStateOf(layer.octaveOffset) }
+    var minKey by remember(layer.index, layer.minKey, layer.maxKey) {
+        mutableIntStateOf(layer.minKey.coerceIn(0, 127))
+    }
+    var maxKey by remember(layer.index, layer.minKey, layer.maxKey) {
+        mutableIntStateOf(layer.maxKey.coerceIn(minKey, 127))
+    }
+    var octaveOffset by remember(layer.index, layer.octaveOffset) {
+        mutableIntStateOf(layer.octaveOffset.coerceIn(-3, 3))
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -74,17 +82,21 @@ internal fun SlotConfigDialog(
                     color = DialogText
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(-2, -1, 0, 1, 2).forEach { oct ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(-3, -2, -1, 0, 1, 2, 3).forEach { oct ->
                         val active = octaveOffset == oct
                         Box(
                             modifier = Modifier
-                                .weight(1f)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (active) DialogCyan else DialogWell)
                                 .border(1.dp, if (active) DialogCyan else DialogBorder, RoundedCornerShape(6.dp))
                                 .clickable { octaveOffset = oct }
-                                .padding(vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -105,7 +117,10 @@ internal fun SlotConfigDialog(
                     color = DialogText
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -118,7 +133,45 @@ internal fun SlotConfigDialog(
                     ) {
                         Text(
                             text = "MÍN -12",
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = DialogText
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(DialogWell)
+                            .border(1.dp, DialogBorder, RoundedCornerShape(6.dp))
+                            .clickable { minKey = (minKey + 1).coerceIn(0, maxKey) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "MÍN +1",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = DialogText
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(DialogWell)
+                            .border(1.dp, DialogBorder, RoundedCornerShape(6.dp))
+                            .clickable { maxKey = (maxKey - 1).coerceIn(minKey, 127) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "MÁX -1",
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             color = DialogText
@@ -137,7 +190,7 @@ internal fun SlotConfigDialog(
                     ) {
                         Text(
                             text = "MÁX +12",
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             color = DialogText
@@ -174,11 +227,13 @@ internal fun SlotConfigDialog(
                             .clip(RoundedCornerShape(7.dp))
                             .background(DialogCyan)
                             .clickable {
+                                val finalMin = minKey.coerceIn(0, 127)
+                                val finalMax = maxKey.coerceIn(finalMin, 127)
                                 onUpdateLayer(
                                     layer.copy(
-                                        minKey = minKey,
-                                        maxKey = maxKey,
-                                        octaveOffset = octaveOffset
+                                        minKey = finalMin,
+                                        maxKey = finalMax,
+                                        octaveOffset = octaveOffset.coerceIn(-3, 3)
                                     )
                                 )
                                 onDismiss()
