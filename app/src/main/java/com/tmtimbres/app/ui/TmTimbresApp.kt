@@ -548,8 +548,12 @@ fun TmTimbresApp(
         }
         scope.launch(Dispatchers.IO) {
             val label = updatedLayer.sfLabel.trim()
+            val expectedLocal = if (label.isNotBlank()) buildLocalSf2File(context, label) else null
             val localFile: File? = when {
-                updatedLayer.sfPath.isNotBlank() && File(updatedLayer.sfPath).isFile && File(updatedLayer.sfPath).length() > 0L ->
+                updatedLayer.sfPath.isNotBlank() &&
+                    File(updatedLayer.sfPath).isFile &&
+                    File(updatedLayer.sfPath).length() > 0L &&
+                    (expectedLocal == null || File(updatedLayer.sfPath).name.equals(expectedLocal.name, ignoreCase = true)) ->
                     File(updatedLayer.sfPath)
                 label.isNotBlank() -> {
                     val candidate = buildLocalSf2File(context, label)
@@ -893,13 +897,16 @@ fun TmTimbresApp(
                             it.presetName == current.presetName && it.sfLabel == current.sfLabel
                         } + 1) % timbreOptions.size
                         val chosen = timbreOptions[nextIdx]
+                        val sfChanged = !current.sfLabel.equals(chosen.sfLabel, ignoreCase = true)
                         applyLayerToEngine(
                             current.copy(
                                 enabled = true,
                                 presetIndex = chosen.presetIndex,
                                 presetName = chosen.presetName,
-                                sfLabel = chosen.sfLabel
-                            )
+                                sfLabel = chosen.sfLabel,
+                                sfPath = if (sfChanged) "" else current.sfPath
+                            ),
+                            sfUriByLabel[chosen.sfLabel]
                         )
                     }
                 }
@@ -1334,11 +1341,13 @@ fun TmTimbresApp(
                 }
             },
             onSelectPreset = { option ->
+                val sfChanged = !currentLayer.sfLabel.equals(option.sfLabel, ignoreCase = true)
                 val updated = currentLayer.copy(
                     enabled = true,
                     presetIndex = option.presetIndex,
                     presetName = option.presetName,
-                    sfLabel = option.sfLabel
+                    sfLabel = option.sfLabel,
+                    sfPath = if (sfChanged) "" else currentLayer.sfPath
                 )
                 applyLayerToEngine(updated, sfUriByLabel[option.sfLabel])
             },
