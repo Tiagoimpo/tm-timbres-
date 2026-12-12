@@ -1,5 +1,6 @@
 package com.tmtimbres.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,10 +22,16 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +60,57 @@ data class MidiPortOption(
     val label: String
 )
 
+private fun isInternalCallOrEarpiece(dev: AudioDeviceEntry): Boolean {
+    val combined = "${dev.label} ${dev.typeName}".lowercase()
+    val blockedTokens = listOf(
+        "earpiece",
+        "voice",
+        "telephony",
+        "sco",
+        "in-call",
+        "incall",
+        "chamada",
+        "fone interno",
+        "auricular interno"
+    )
+    return blockedTokens.any { combined.contains(it) }
+}
+
+private fun filterPreferredAudioDevices(devices: List<AudioDeviceEntry>): List<AudioDeviceEntry> {
+    val seen = LinkedHashSet<String>()
+    val filtered = mutableListOf<AudioDeviceEntry>()
+
+    devices.forEach { dev ->
+        if (isInternalCallOrEarpiece(dev)) return@forEach
+        val key = "${dev.label.trim().lowercase()}|${dev.typeName.trim().lowercase()}|${dev.isUsbPlate}"
+        if (seen.add(key)) {
+            filtered.add(dev)
+        }
+    }
+
+    return filtered.sortedByDescending { dev ->
+        when {
+            dev.isUsbPlate -> 4
+            dev.typeName.contains("bluetooth", ignoreCase = true) -> 3
+            dev.typeName.contains("fone", ignoreCase = true) || dev.typeName.contains("headset", ignoreCase = true) -> 2
+            dev.typeName.contains("alto-falante", ignoreCase = true) -> 1
+            else -> 0
+        }
+    }
+}
+
+private fun parseSavedMidiIds(raw: String?): List<Int> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.split(",")
+        .mapNotNull { it.trim().toIntOrNull() }
+        .filter { it >= 0 }
+        .distinct()
+}
+
+private fun formatSavedMidiIds(ids: List<Int>): String {
+    return ids.filter { it >= 0 }.distinct().joinToString(",")
+}
+
 @Composable
 fun StartupAudioMidiConfirmDialog(
     audioDevices: List<AudioDeviceEntry>,
@@ -65,6 +123,40 @@ fun StartupAudioMidiConfirmDialog(
     onConfirm: () -> Unit,
     onSkip: () -> Unit
 ) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("tm_timbres_audio_midi_pref", 0) }
+    val filteredAudio = remember(audioDevices) { filterPreferredAudioDevices(audioDevices) }
+
+    var audioExpanded by remember { mutableStateOf(false) }
+    var midiExpanded by remember { mutableStateOf(false) }
+
+    val preferredAudioId = remember(filteredAudio, selectedAudioId) {
+        val savedId = prefs.getInt("preferred_audio_id", -1)
+        when {
+            filteredAudio.any { it.id == selectedAudioId } -> selectedAudioId
+            filteredAudio.any { it.id == savedId } -> savedId
+            filteredAudio.isNotEmpty() -> filteredAudio.first().id
+            else -> selectedAudioId
+        }
+    }
+
+    val preferredMidiId = remember(midiPorts, selectedMidiId) {
+        val savedIds = parseSavedMidiIds(prefs.getString("preferred_midi_ids", null))
+        when {
+            selectedMidiId >= 0 && midiPorts.any { it.id == selectedMidiId } -> selectedMidiId
+            savedIds.isNotEmpty() && midiPorts.any { it.id == savedIds.first() } -> savedIds.first()
+            midiPorts.size == 1 -> midiPorts.first().id
+            else -> selectedMidiId
+        }
+    }
+
+    val activeAudioLabel = filteredAudio.find { it.id == preferredAudioId }?.label
+        ?: audioDevices.find { it.id == preferredAudioId }?.label
+        ?: "Alto-falante do Celular"
+
+    val activeMidiLabel = midiPorts.find { it.id == preferredMidiId }?.label
+        ?: if (midiPorts.isEmpty()) "Sem controlador MIDI" else "Selecionar MIDI"
+
     Dialog(
         onDismissRequest = onSkip,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -72,7 +164,7 @@ fun StartupAudioMidiConfirmDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f),
+                .fillMaxHeight(0.86f),
             shape = RoundedCornerShape(12.dp),
             color = PanelBg
         ) {
@@ -89,7 +181,7 @@ fun StartupAudioMidiConfirmDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "CONFIRMAR PLACA DE ÁUDIO & MIDI",
+                        text = "PREFERÊNCIA DE ÁUDIO & MIDI",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -129,58 +221,92 @@ fun StartupAudioMidiConfirmDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(PanelCard)
-                            .border(1.dp, PanelBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, if (audioExpanded) AccentCyan else PanelBorder, RoundedCornerShape(8.dp))
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "1. QUAL PLACA / SAÍDA DE ÁUDIO USAR?",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AccentCyan
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { audioExpanded = !audioExpanded },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "ÁUDIO (PREFERÊNCIA)",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AccentCyan
+                                )
+                                Text(
+                                    text = activeAudioLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextMain,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
-                        if (audioDevices.isEmpty()) {
                             Text(
-                                text = "Nenhuma saída detectada. Conecte a placa USB e toque em ATUALIZAR.",
-                                fontSize = 10.sp,
-                                color = TextSub
+                                text = if (audioExpanded) "FECHAR ▲" else "TROCAR ▼",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = AccentCyan
                             )
-                        } else {
-                            audioDevices.forEach { dev ->
-                                val active = dev.id == selectedAudioId
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (active) PanelActive else PanelWell)
-                                        .border(
-                                            width = if (active) 1.3.dp else 1.dp,
-                                            color = if (active) AccentGreen else PanelBorder,
-                                            shape = RoundedCornerShape(6.dp)
-                                        )
-                                        .clickable { onSelectAudio(dev.id) }
-                                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                        }
+
+                        AnimatedVisibility(visible = audioExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (filteredAudio.isEmpty()) {
                                     Text(
-                                        text = if (dev.isUsbPlate) "USB: ${dev.label}" else dev.label,
+                                        text = "Nenhuma saída principal encontrada. Toque em ATUALIZAR.",
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (active) AccentGreen else TextMain,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        color = TextSub
                                     )
-                                    Text(
-                                        text = if (active) "SELECIONADA" else "ESCOLHER",
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = if (active) AccentGreen else TextSub
-                                    )
+                                } else {
+                                    filteredAudio.forEach { dev ->
+                                        val active = dev.id == preferredAudioId
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (active) PanelActive else PanelWell)
+                                                .border(
+                                                    width = if (active) 1.2.dp else 1.dp,
+                                                    color = if (active) AccentGreen else PanelBorder,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                )
+                                                .clickable {
+                                                    prefs.edit().putInt("preferred_audio_id", dev.id).apply()
+                                                    onSelectAudio(dev.id)
+                                                    audioExpanded = false
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (dev.isUsbPlate) "USB: ${dev.label}" else dev.label,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (active) AccentGreen else TextMain,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = if (active) "PADRÃO" else "USAR",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (active) AccentGreen else TextSub
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -191,85 +317,124 @@ fun StartupAudioMidiConfirmDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(PanelCard)
-                            .border(1.dp, PanelBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, if (midiExpanded) AccentAmber else PanelBorder, RoundedCornerShape(8.dp))
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "2. QUAL CONTROLADOR / PORTA MIDI USAR?",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AccentAmber
-                        )
-
-                        val noneActive = selectedMidiId == -1
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (noneActive) PanelActive else PanelWell)
-                                .border(
-                                    width = if (noneActive) 1.2.dp else 1.dp,
-                                    color = if (noneActive) AccentGreen else PanelBorder,
-                                    shape = RoundedCornerShape(6.dp)
-                                )
-                                .clickable { onSelectMidi(-1) }
-                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                .clickable { midiExpanded = !midiExpanded },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "MIDI (PRIORIDADE AUTOMÁTICA)",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AccentAmber
+                                )
+                                Text(
+                                    text = activeMidiLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextMain,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
                             Text(
-                                text = "Sem controlador MIDI (usar teclado na tela)",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (noneActive) AccentGreen else TextMain,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = if (noneActive) "OK" else "USAR",
+                                text = if (midiExpanded) "FECHAR ▲" else "SELECIONAR ▼",
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
-                                color = if (noneActive) AccentGreen else TextSub
+                                color = AccentAmber
                             )
                         }
 
-                        midiPorts.forEach { port ->
-                            val active = port.id == selectedMidiId
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (active) PanelActive else PanelWell)
-                                    .border(
-                                        width = if (active) 1.3.dp else 1.dp,
-                                        color = if (active) AccentGreen else PanelBorder,
-                                        shape = RoundedCornerShape(6.dp)
+                        AnimatedVisibility(visible = midiExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                val noneActive = preferredMidiId == -1
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (noneActive) PanelActive else PanelWell)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (noneActive) AccentGreen else PanelBorder,
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .clickable {
+                                            prefs.edit().remove("preferred_midi_ids").apply()
+                                            onSelectMidi(-1)
+                                            midiExpanded = false
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Sem controlador MIDI (usar teclado na tela)",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (noneActive) AccentGreen else TextMain,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    .clickable { onSelectMidi(port.id) }
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "MIDI: ${port.label}",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (active) AccentGreen else TextMain,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (active) "SELECIONADO" else "ESCOLHER",
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = if (active) AccentGreen else TextSub
-                                )
+                                    Text(
+                                        text = if (noneActive) "ATIVO" else "USAR",
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (noneActive) AccentGreen else TextSub
+                                    )
+                                }
+
+                                midiPorts.forEach { port ->
+                                    val active = port.id == preferredMidiId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (active) PanelActive else PanelWell)
+                                            .border(
+                                                width = if (active) 1.2.dp else 1.dp,
+                                                color = if (active) AccentGreen else PanelBorder,
+                                                shape = RoundedCornerShape(6.dp)
+                                            )
+                                            .clickable {
+                                                val updated = (listOf(port.id) + parseSavedMidiIds(prefs.getString("preferred_midi_ids", null))).distinct()
+                                                prefs.edit().putString("preferred_midi_ids", formatSavedMidiIds(updated)).apply()
+                                                onSelectMidi(port.id)
+                                                midiExpanded = false
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "MIDI: ${port.label}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (active) AccentGreen else TextMain,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = if (active) "PRIORIDADE" else "USAR",
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (active) AccentGreen else TextSub
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -303,12 +468,23 @@ fun StartupAudioMidiConfirmDialog(
                             .weight(1.4f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(AccentGreen)
-                            .clickable(onClick = onConfirm)
+                            .clickable {
+                                if (preferredAudioId > 0) {
+                                    prefs.edit().putInt("preferred_audio_id", preferredAudioId).apply()
+                                    onSelectAudio(preferredAudioId)
+                                }
+                                if (preferredMidiId >= 0) {
+                                    val updated = (listOf(preferredMidiId) + parseSavedMidiIds(prefs.getString("preferred_midi_ids", null))).distinct()
+                                    prefs.edit().putString("preferred_midi_ids", formatSavedMidiIds(updated)).apply()
+                                    onSelectMidi(preferredMidiId)
+                                }
+                                onConfirm()
+                            }
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "CONFIRMAR E ATIVAR",
+                            text = "OK",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
@@ -343,6 +519,59 @@ fun AudioMidiDialog(
     onCancelMidiLearn: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("tm_timbres_audio_midi_pref", 0) }
+    val filteredAudio = remember(audioDevices) { filterPreferredAudioDevices(audioDevices) }
+
+    var audioExpanded by remember { mutableStateOf(false) }
+    var midiExpanded by remember { mutableStateOf(false) }
+
+    val multiMidiIds = remember {
+        mutableStateListOf<Int>().apply {
+            addAll(parseSavedMidiIds(prefs.getString("preferred_midi_ids", null)))
+            if (selectedMidiId >= 0 && !contains(selectedMidiId)) {
+                add(0, selectedMidiId)
+            }
+        }
+    }
+
+    val effectiveAudioId = remember(filteredAudio, selectedAudioId) {
+        val savedAudio = prefs.getInt("preferred_audio_id", -1)
+        when {
+            filteredAudio.any { it.id == selectedAudioId } -> selectedAudioId
+            filteredAudio.any { it.id == savedAudio } -> savedAudio
+            filteredAudio.isNotEmpty() -> filteredAudio.first().id
+            else -> selectedAudioId
+        }
+    }
+
+    val primaryMidiId = remember(midiPorts, selectedMidiId, multiMidiIds.toList()) {
+        when {
+            selectedMidiId >= 0 && midiPorts.any { it.id == selectedMidiId } -> selectedMidiId
+            multiMidiIds.isNotEmpty() && midiPorts.any { it.id == multiMidiIds.first() } -> multiMidiIds.first()
+            midiPorts.size == 1 -> midiPorts.first().id
+            else -> selectedMidiId
+        }
+    }
+
+    val activeAudioName = filteredAudio.find { it.id == effectiveAudioId }?.label
+        ?: audioDevices.find { it.id == effectiveAudioId }?.label
+        ?: "Alto-falante do Celular"
+
+    val selectedMidiPorts = midiPorts.filter { multiMidiIds.contains(it.id) || it.id == primaryMidiId }
+    val activeMidiSummary = when {
+        selectedMidiPorts.size > 1 -> "${selectedMidiPorts.first().label} (+${selectedMidiPorts.size - 1} MIDI)"
+        selectedMidiPorts.size == 1 -> selectedMidiPorts.first().label
+        midiPorts.isEmpty() -> "Sem controlador MIDI"
+        else -> "Selecionar MIDI"
+    }
+
+    val audioModeLabel = when {
+        bufferBursts >= 4 -> "MÁX. QUALIDADE (${bufferBursts}x)"
+        bufferBursts <= 2 -> "MENOR LATÊNCIA (${bufferBursts}x)"
+        else -> "EQUILIBRADO (${bufferBursts}x)"
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -371,7 +600,7 @@ fun AudioMidiDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
@@ -400,7 +629,7 @@ fun AudioMidiDialog(
                         )
 
                         Text(
-                            text = if (isConfirmedReady) "ÁUDIO & MIDI · PRONTO" else "CONFIGURAÇÃO DE ÁUDIO & MIDI",
+                            text = if (isConfirmedReady) "ÁUDIO & MIDI · OK" else "ÁUDIO & MIDI",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
@@ -414,17 +643,27 @@ fun AudioMidiDialog(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (isConfirmedReady) AccentGreen else PanelWell)
-                                .border(1.dp, AccentGreen, RoundedCornerShape(6.dp))
-                                .clickable(onClick = onConfirmSetup)
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .background(AccentGreen)
+                                .clickable {
+                                    if (effectiveAudioId > 0) {
+                                        prefs.edit().putInt("preferred_audio_id", effectiveAudioId).apply()
+                                        onSelectAudioDevice(effectiveAudioId, bufferBursts)
+                                    }
+                                    prefs.edit().putString("preferred_midi_ids", formatSavedMidiIds(multiMidiIds)).apply()
+                                    if (primaryMidiId >= 0) {
+                                        onSelectMidiPort(primaryMidiId)
+                                    }
+                                    onConfirmSetup()
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = if (isConfirmedReady) "CONFIRMADO" else "CONFIRMAR",
+                                text = "OK",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
-                                color = if (isConfirmedReady) InkDark else AccentGreen
+                                color = InkDark
                             )
                         }
 
@@ -459,58 +698,93 @@ fun AudioMidiDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(PanelCard)
-                            .border(1.dp, PanelBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, if (audioExpanded) AccentCyan else PanelBorder, RoundedCornerShape(8.dp))
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "SAÍDA DE ÁUDIO / PLACA USB",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AccentCyan
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { audioExpanded = !audioExpanded },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "ÁUDIO · $activeAudioName",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AccentCyan,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Perfil: $audioModeLabel · ${String.format("%.1f", latencyMs)} ms",
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AccentGreen,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
-                        if (audioDevices.isEmpty()) {
                             Text(
-                                text = "Nenhuma saída encontrada. Ligue a placa ou toque em ATUALIZAR.",
-                                fontSize = 10.sp,
-                                color = TextSub
+                                text = if (audioExpanded) "RECOLHER ▲" else "EXPANDIR ▼",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = AccentCyan
                             )
-                        } else {
-                            audioDevices.forEach { dev ->
-                                val isSelected = dev.id == selectedAudioId
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isSelected) PanelActive else PanelWell)
-                                        .border(
-                                            width = if (isSelected) 1.2.dp else 1.dp,
-                                            color = if (isSelected) AccentGreen else PanelBorder,
-                                            shape = RoundedCornerShape(6.dp)
-                                        )
-                                        .clickable { onSelectAudioDevice(dev.id, bufferBursts) }
-                                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                        }
+
+                        AnimatedVisibility(visible = audioExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (filteredAudio.isEmpty()) {
                                     Text(
-                                        text = if (dev.isUsbPlate) "USB: ${dev.label}" else dev.label,
+                                        text = "Nenhuma saída encontrada. Ligue a placa ou toque em ATUALIZAR.",
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) AccentGreen else TextMain,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        color = TextSub
                                     )
-                                    Text(
-                                        text = if (isSelected) "ATIVO" else "USAR",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = if (isSelected) AccentGreen else TextSub
-                                    )
+                                } else {
+                                    filteredAudio.forEach { dev ->
+                                        val isSelected = dev.id == effectiveAudioId
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (isSelected) PanelActive else PanelWell)
+                                                .border(
+                                                    width = if (isSelected) 1.2.dp else 1.dp,
+                                                    color = if (isSelected) AccentGreen else PanelBorder,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                )
+                                                .clickable {
+                                                    prefs.edit().putInt("preferred_audio_id", dev.id).apply()
+                                                    onSelectAudioDevice(dev.id, bufferBursts)
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (dev.isUsbPlate) "USB: ${dev.label}" else dev.label,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) AccentGreen else TextMain,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = if (isSelected) "PREFERIDO" else "USAR",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (isSelected) AccentGreen else TextSub
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -521,105 +795,157 @@ fun AudioMidiDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(PanelCard)
-                            .border(1.dp, PanelBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, if (midiExpanded) AccentAmber else PanelBorder, RoundedCornerShape(8.dp))
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "PORTAS / CONTROLADORES MIDI",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AccentAmber
-                        )
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (selectedMidiId == -1) PanelActive else PanelWell)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selectedMidiId == -1) AccentGreen else PanelBorder,
-                                    shape = RoundedCornerShape(6.dp)
-                                )
-                                .clickable { onSelectMidiPort(-1) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .clickable { midiExpanded = !midiExpanded },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "MIDI · $activeMidiSummary",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AccentAmber,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = midiStatusText,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = TextSub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
                             Text(
-                                text = "Sem controlador MIDI",
-                                fontSize = 10.sp,
-                                color = if (selectedMidiId == -1) AccentGreen else TextMain
-                            )
-                            Text(
-                                text = if (selectedMidiId == -1) "ATIVO" else "USAR",
+                                text = if (midiExpanded) "RECOLHER ▲" else "EXPANDIR ▼",
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
-                                color = if (selectedMidiId == -1) AccentGreen else TextSub
+                                color = AccentAmber
                             )
                         }
 
-                        midiPorts.forEach { port ->
-                            val isSelected = port.id == selectedMidiId
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isSelected) PanelActive else PanelWell)
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isSelected) AccentGreen else PanelBorder,
-                                        shape = RoundedCornerShape(6.dp)
+                        AnimatedVisibility(visible = midiExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val noneActive = primaryMidiId == -1 && multiMidiIds.isEmpty()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (noneActive) PanelActive else PanelWell)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (noneActive) AccentGreen else PanelBorder,
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .clickable {
+                                            multiMidiIds.clear()
+                                            prefs.edit().remove("preferred_midi_ids").apply()
+                                            onSelectMidiPort(-1)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Sem controlador MIDI",
+                                        fontSize = 10.sp,
+                                        color = if (noneActive) AccentGreen else TextMain
                                     )
-                                    .clickable { onSelectMidiPort(port.id) }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = port.label,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) AccentGreen else TextMain,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (isSelected) "ATIVO" else "USAR",
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = if (isSelected) AccentGreen else TextSub
-                                )
-                            }
-                        }
+                                    Text(
+                                        text = if (noneActive) "ATIVO" else "USAR",
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (noneActive) AccentGreen else TextSub
+                                    )
+                                }
 
-                        Text(
-                            text = midiStatusText,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = TextMain
-                        )
+                                midiPorts.forEach { port ->
+                                    val isInMulti = multiMidiIds.contains(port.id)
+                                    val isPrimary = port.id == primaryMidiId
+                                    val isActive = isInMulti || isPrimary
 
-                        if (isListeningMidi) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(AccentAmber)
-                                    .clickable(onClick = onCancelMidiLearn)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = "CANCELAR MIDI LEARN",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = InkDark
-                                )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isActive) PanelActive else PanelWell)
+                                            .border(
+                                                width = if (isPrimary) 1.3.dp else 1.dp,
+                                                color = if (isPrimary) AccentGreen else if (isInMulti) AccentAmber else PanelBorder,
+                                                shape = RoundedCornerShape(6.dp)
+                                            )
+                                            .clickable {
+                                                if (multiMidiIds.contains(port.id)) {
+                                                    multiMidiIds.remove(port.id)
+                                                } else {
+                                                    multiMidiIds.add(0, port.id)
+                                                }
+                                                prefs.edit()
+                                                    .putString("preferred_midi_ids", formatSavedMidiIds(multiMidiIds))
+                                                    .apply()
+                                                val nextPrimary = multiMidiIds.firstOrNull() ?: -1
+                                                onSelectMidiPort(nextPrimary)
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = port.label,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isPrimary) AccentGreen else if (isInMulti) AccentAmber else TextMain,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = when {
+                                                isPrimary -> "PRIORIDADE"
+                                                isInMulti -> "MARCADO"
+                                                else -> "MARCAR"
+                                            },
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = when {
+                                                isPrimary -> AccentGreen
+                                                isInMulti -> AccentAmber
+                                                else -> TextSub
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (isListeningMidi) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(AccentAmber)
+                                            .clickable(onClick = onCancelMidiLearn)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "CANCELAR MIDI LEARN",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = InkDark
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -638,11 +964,11 @@ fun AudioMidiDialog(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "BUFFER (${bufferBursts}x)",
+                                text = "QUALIDADE & LATÊNCIA (${bufferBursts}x)",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
-                                color = TextSub
+                                color = AccentCyan
                             )
                             Text(
                                 text = "LATÊNCIA: ${String.format("%.1f", latencyMs)} ms",
@@ -651,6 +977,71 @@ fun AudioMidiDialog(
                                 fontFamily = FontFamily.Monospace,
                                 color = AccentGreen
                             )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (bufferBursts >= 4) PanelActive else PanelWell)
+                                    .border(1.dp, if (bufferBursts >= 4) AccentGreen else PanelBorder, RoundedCornerShape(6.dp))
+                                    .clickable { onSelectAudioDevice(effectiveAudioId, 5) }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "MÁX. QUALIDADE",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (bufferBursts >= 4) AccentGreen else TextMain,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (bufferBursts == 3) PanelActive else PanelWell)
+                                    .border(1.dp, if (bufferBursts == 3) AccentCyan else PanelBorder, RoundedCornerShape(6.dp))
+                                    .clickable { onSelectAudioDevice(effectiveAudioId, 3) }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "EQUILIBRADO",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (bufferBursts == 3) AccentCyan else TextMain,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (bufferBursts <= 2) PanelActive else PanelWell)
+                                    .border(1.dp, if (bufferBursts <= 2) AccentAmber else PanelBorder, RoundedCornerShape(6.dp))
+                                    .clickable { onSelectAudioDevice(effectiveAudioId, 2) }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "MENOR LATÊNCIA",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (bufferBursts <= 2) AccentAmber else TextMain,
+                                    maxLines = 1
+                                )
+                            }
                         }
 
                         Row(
@@ -665,7 +1056,7 @@ fun AudioMidiDialog(
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(if (active) AccentCyan else PanelWell)
                                         .border(1.dp, if (active) AccentCyan else PanelBorder, RoundedCornerShape(6.dp))
-                                        .clickable { onSelectAudioDevice(selectedAudioId, b) }
+                                        .clickable { onSelectAudioDevice(effectiveAudioId, b) }
                                         .padding(vertical = 6.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
