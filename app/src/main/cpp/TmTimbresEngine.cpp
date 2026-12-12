@@ -8,7 +8,7 @@
 namespace {
 constexpr int kMaxMidiNotes = 128;
 constexpr int kMaxLayersCount = TmTimbresEngine::kMaxLayers;
-constexpr float kSmoothTransitionSeconds = 0.140f; // 140 ms para troca de timbre mais musical
+constexpr float kSmoothTransitionSeconds = 0.045f; // 45 ms: transição rápida e limpa sem arrastar o som
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine() {
@@ -37,13 +37,11 @@ TmTimbresEngine::TmTimbresEngine() {
 TmTimbresEngine::~TmTimbresEngine() {
     stopAudio();
 
+    flushPendingSoundFontsOnAudioThread();
+
     if (audioThreadSf_) {
         tsf_close(audioThreadSf_);
         audioThreadSf_ = nullptr;
-    }
-    if (pendingDeleteSf_) {
-        tsf_close(pendingDeleteSf_);
-        pendingDeleteSf_ = nullptr;
     }
 
     for (int ch = 0; ch < kMaxLayersCount; ++ch) {
@@ -52,12 +50,6 @@ TmTimbresEngine::~TmTimbresEngine() {
             layers_[ch].sf = nullptr;
         }
     }
-    for (tsf* sf : pendingDeleteLayerSfs_) {
-        if (sf) {
-            tsf_close(sf);
-        }
-    }
-    pendingDeleteLayerSfs_.clear();
 }
 
 bool TmTimbresEngine::startAudio() {
@@ -274,7 +266,7 @@ void TmTimbresEngine::allNotesOff() {
 void TmTimbresEngine::triggerLayerSmoothTransitionOnAudioThread(int ch) {
     if (ch < 0 || ch >= kMaxLayersCount) return;
     const int sr = sampleRate_ > 0 ? sampleRate_ : 48000;
-    const int frames = std::max(128, static_cast<int>(std::round(sr * kSmoothTransitionSeconds)));
+    const int frames = std::max(64, static_cast<int>(std::round(sr * kSmoothTransitionSeconds)));
     layerCrossfadeTotal_[ch] = frames;
     layerCrossfadeRemaining_[ch] = frames;
 }
@@ -351,10 +343,13 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
         tsf_set_volume(cfg.sf, cfg.volume01);
 
         if (oldPreset != cfg.presetIndex) {
+            // Desliga notas ativas ou sustentadas do preset anterior antes de trocar o timbre
             for (int k = 0; k < kMaxMidiNotes; ++k) {
-                if (!activeLayerNotes_[ch][k] && !sustainedLayerNotes_[ch][k]) {
+                if (activeLayerNotes_[ch][k] || sustainedLayerNotes_[ch][k]) {
                     const int oldTransposed = std::clamp(k + oldOctave * 12, 0, 127);
                     tsf_note_off(cfg.sf, oldPreset, oldTransposed);
+                    activeLayerNotes_[ch][k] = false;
+                    sustainedLayerNotes_[ch][k] = false;
                 }
             }
             triggerLayerSmoothTransitionOnAudioThread(ch);
@@ -370,16 +365,8 @@ void TmTimbresEngine::applyLayerConfigOnAudioThread(const LayerParams& params) {
 }
 
 void TmTimbresEngine::flushPendingSoundFontsOnAudioThread() {
-    if (pendingDeleteSf_) {
-        tsf_close(pendingDeleteSf_);
-        pendingDeleteSf_ = nullptr;
-    }
-    for (tsf* sf : pendingDeleteLayerSfs_) {
-        if (sf) {
-            tsf_close(sf);
-        }
-    }
-    pendingDeleteLayerSfs_.clear();
+    // Nunca fecha tsf_close dentro do callback de áudio em tempo real para evitar travadas/estalos.
+    // A liberação definitiva ocorre na destruição do motor ou fora da callback de áudio.
 }
 
 void TmTimbresEngine::processCommandsOnAudioThread() {
@@ -518,9 +505,6 @@ void TmTimbresEngine::processCommandsOnAudioThread() {
             case AudioCommandType::SwapSoundFont: {
                 if (audioThreadSf_) {
                     tsf_note_off_all(audioThreadSf_);
-                    if (pendingDeleteSf_) {
-                        tsf_close(pendingDeleteSf_);
-                    }
                     pendingDeleteSf_ = audioThreadSf_;
                 }
                 audioThreadSf_ = cmd.newSf;
