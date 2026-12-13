@@ -13,7 +13,7 @@ class PrefsRepository(context: Context) {
 
     private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun getChordsText(): String =
         prefs.getString(KEY_CHORDS, "C - G/B - Am7 - F9\nDm7 - G7 - Cmaj7") ?: ""
@@ -129,13 +129,15 @@ class PrefsRepository(context: Context) {
     fun getSoundFontsWithFactory(
         extractPresetsFromFile: (File) -> List<String> = { emptyList() }
     ): List<SavedSfItem> {
-        val factoryCatalog = FactorySoundFonts.installAndLoadCatalog(
-            context = appContext,
-            extractPresetsFromFile = extractPresetsFromFile
-        )
+        val factoryCatalog = runCatching {
+            FactorySoundFonts.installAndLoadCatalog(
+                context = appContext,
+                extractPresetsFromFile = extractPresetsFromFile
+            )
+        }.getOrNull()
         val existing = getSavedSoundFonts()
         val merged = LinkedHashMap<String, SavedSfItem>()
-        factoryCatalog.items.forEach { merged[it.path] = it }
+        factoryCatalog?.items?.forEach { merged[it.path] = it }
         existing.forEach { merged[it.path] = it }
         return merged.values.toList()
     }
@@ -143,11 +145,13 @@ class PrefsRepository(context: Context) {
     fun getPresetCacheWithFactory(
         extractPresetsFromFile: (File) -> List<String> = { emptyList() }
     ): Map<String, List<String>> {
-        val factoryCatalog = FactorySoundFonts.installAndLoadCatalog(
-            context = appContext,
-            extractPresetsFromFile = extractPresetsFromFile
-        )
-        return factoryCatalog.presetsByPath + getPresetCache()
+        val factoryCatalog = runCatching {
+            FactorySoundFonts.installAndLoadCatalog(
+                context = appContext,
+                extractPresetsFromFile = extractPresetsFromFile
+            )
+        }.getOrNull()
+        return (factoryCatalog?.presetsByPath ?: emptyMap()) + getPresetCache()
     }
 
     fun getLegacyMidiMap(): MutableMap<String, String> =
@@ -190,7 +194,8 @@ class PrefsRepository(context: Context) {
         prefs.getString(KEY_ACTIVE_SCENE, "Cena Padrão") ?: "Cena Padrão"
 
     fun getLayers(): List<LayerUiState> =
-        deserializeLayers(prefs.getString(KEY_LAYERS, null))
+        runCatching { deserializeLayers(prefs.getString(KEY_LAYERS, null)) }
+            .getOrElse { List(12) { LayerUiState(it, enabled = false, presetIndex = -1) } }
 
     fun saveAll(
         layers: List<LayerUiState>,
