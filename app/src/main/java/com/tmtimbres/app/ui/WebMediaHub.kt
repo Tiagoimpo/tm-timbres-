@@ -1,7 +1,6 @@
 package com.tmtimbres.app.ui
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
 import android.view.ViewGroup
@@ -36,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,29 +65,8 @@ private fun isAdRequest(url: String): Boolean {
     return AD_HOST_KEYWORDS.any { lower.contains(it) }
 }
 
-class PersistentWebHubController(context: Context) {
-    val webView: WebView = WebView(context.applicationContext).apply {
-        layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        setBackgroundColor(android.graphics.Color.parseColor("#050811"))
-        settings.apply {
-            @SuppressLint("SetJavaScriptEnabled")
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            loadWithOverviewMode = true
-            useWideViewPort = true
-            builtInZoomControls = true
-            displayZoomControls = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            userAgentString = MOBILE_UA
-        }
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-    }
+class PersistentWebHubController {
+    private var attachedWebView: WebView? = null
 
     var currentUrl by mutableStateOf("https://m.youtube.com")
         private set
@@ -103,95 +80,125 @@ class PersistentWebHubController(context: Context) {
     var isLoading by mutableStateOf(false)
         private set
 
-    init {
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                if (!title.isNullOrBlank()) {
-                    pageTitle = title.trim()
+    @SuppressLint("SetJavaScriptEnabled")
+    fun getOrCreateWebView(ctx: android.content.Context): WebView {
+        attachedWebView?.let { return it }
+
+        return WebView(ctx).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(android.graphics.Color.parseColor("#0B1120"))
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                builtInZoomControls = true
+                displayZoomControls = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                userAgentString = if (isDesktopMode) DESKTOP_UA else MOBILE_UA
+            }
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    if (!title.isNullOrBlank()) {
+                        pageTitle = title.trim()
+                    }
                 }
             }
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    val url = request?.url?.toString().orEmpty()
+                    if (url.isNotBlank() && isAdRequest(url)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val targetUrl = request?.url?.toString().orEmpty()
+                    if (targetUrl.isBlank()) return false
+                    return isAdRequest(targetUrl)
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    isLoading = true
+                    if (!url.isNullOrBlank()) {
+                        currentUrl = url
+                    }
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    isLoading = false
+                    if (!url.isNullOrBlank()) {
+                        currentUrl = url
+                    }
+                    val cleanupJs = """
+                        (function() {
+                            const selectors = [
+                                'ytd-ad-slot-renderer',
+                                'ytm-promoted-sparkles-web-renderer',
+                                '.video-ads',
+                                '.ytp-ad-module',
+                                '[id*="ad-container"]'
+                            ];
+                            for (const sel of selectors) {
+                                document.querySelectorAll(sel).forEach(el => el.remove());
+                            }
+                        })();
+                    """.trimIndent()
+                    view?.evaluateJavascript(cleanupJs, null)
+                }
+            }
+
+            loadUrl(currentUrl)
+            attachedWebView = this
         }
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                val url = request?.url?.toString().orEmpty()
-                if (url.isNotBlank() && isAdRequest(url)) {
-                    return WebResourceResponse(
-                        "text/plain",
-                        "utf-8",
-                        ByteArrayInputStream(ByteArray(0))
-                    )
-                }
-                return super.shouldInterceptRequest(view, request)
-            }
-
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val targetUrl = request?.url?.toString().orEmpty()
-                if (targetUrl.isBlank()) return false
-                if (isAdRequest(targetUrl)) return true
-                return false
-            }
-
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                isLoading = true
-                if (!url.isNullOrBlank()) {
-                    currentUrl = url
-                }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                isLoading = false
-                if (!url.isNullOrBlank()) {
-                    currentUrl = url
-                }
-                val cleanupJs = """
-                    (function() {
-                        const selectors = [
-                            'ytd-ad-slot-renderer',
-                            'ytm-promoted-sparkles-web-renderer',
-                            '.video-ads',
-                            '.ytp-ad-module',
-                            '[id*="ad-container"]'
-                        ];
-                        for (const sel of selectors) {
-                            document.querySelectorAll(sel).forEach(el => el.remove());
-                        }
-                    })();
-                """.trimIndent()
-                view?.evaluateJavascript(cleanupJs, null)
-            }
-        }
-        webView.loadUrl(currentUrl)
     }
 
     fun openYouTube() {
         val target = if (isDesktopMode) "https://www.youtube.com" else "https://m.youtube.com"
         currentUrl = target
-        webView.loadUrl(target)
+        attachedWebView?.loadUrl(target)
     }
 
     fun openGoogle() {
         val target = "https://www.google.com"
         currentUrl = target
-        webView.loadUrl(target)
+        attachedWebView?.loadUrl(target)
     }
 
     fun setDesktopUserAgent(desktop: Boolean) {
         isDesktopMode = desktop
-        webView.settings.userAgentString = if (desktop) DESKTOP_UA else MOBILE_UA
-        webView.settings.useWideViewPort = true
-        webView.settings.loadWithOverviewMode = true
-        webView.reload()
+        attachedWebView?.settings?.apply {
+            userAgentString = if (desktop) DESKTOP_UA else MOBILE_UA
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        attachedWebView?.reload()
     }
 
     fun goBack(): Boolean {
-        return if (webView.canGoBack()) {
-            webView.goBack()
+        val wv = attachedWebView ?: return false
+        return if (wv.canGoBack()) {
+            wv.goBack()
             true
         } else {
             false
@@ -199,13 +206,15 @@ class PersistentWebHubController(context: Context) {
     }
 
     fun reload() {
-        webView.reload()
+        attachedWebView?.reload()
     }
 
     fun destroy() {
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        webView.stopLoading()
-        webView.destroy()
+        val wv = attachedWebView ?: return
+        (wv.parent as? ViewGroup)?.removeView(wv)
+        wv.stopLoading()
+        wv.destroy()
+        attachedWebView = null
     }
 }
 
@@ -335,22 +344,26 @@ fun WebMediaHubScreen(
             )
         }
 
-        AndroidView(
-            factory = { controller.webView },
-            update = { view ->
-                view.visibility = if (isVisible) View.VISIBLE else View.GONE
-            },
+        Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .weight(1f)
-        )
+                .background(barBg)
+        ) {
+            AndroidView(
+                factory = { ctx -> controller.getOrCreateWebView(ctx) },
+                update = { view ->
+                    view.visibility = if (isVisible) View.VISIBLE else View.GONE
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
 @Composable
 fun rememberPersistentWebHubController(): PersistentWebHubController {
-    val context = LocalContext.current
-    val ctrl = remember(context) { PersistentWebHubController(context) }
+    val ctrl = remember { PersistentWebHubController() }
     DisposableEffect(ctrl) {
         onDispose { ctrl.destroy() }
     }
