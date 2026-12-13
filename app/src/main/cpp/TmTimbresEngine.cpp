@@ -23,9 +23,29 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
+namespace tmtimbres {
+
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
+
+int clampMidiNote(int note) {
+    return std::clamp(note, 0, 127);
+}
+
+int computeEffectiveNote(const LayerRuntime& layer, int rawNote) {
+    int transposed = rawNote + layer.transposeSemitones;
+    return clampMidiNote(transposed);
+}
+
+bool isNoteInRange(const LayerRuntime& layer, int rawNote) {
+    int low = std::clamp(layer.minKey, 0, 127);
+    int high = std::clamp(layer.maxKey, 0, 127);
+    if (low > high) {
+        std::swap(low, high);
+    }
+    return rawNote >= low && rawNote <= high;
+}
 
 } // namespace
 
@@ -35,10 +55,11 @@ TmTimbresEngine::~TmTimbresEngine() {
     releaseAll();
 }
 
-void TmTimbresEngine::configureSoundFontLocked(LayerRuntime& layer, int sr) {
+void TmTimbresEngine::configureSoundFontLocked(LayerRuntime& layer, int sr) const {
     if (!layer.soundFont) return;
-    tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, sr, -4.5f);
-    int perLayerVoices = std::max(8, kEngineMaxVoicesTotal / kMaxLayers);
+    int safeSr = sr > 0 ? sr : 48000;
+    tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, safeSr, -4.5f);
+    int perLayerVoices = std::max(8, kMaxTotalVoices / kMaxLayers);
     tsf_set_max_voices(layer.soundFont, perLayerVoices);
 }
 
@@ -56,10 +77,12 @@ void TmTimbresEngine::updateBufferSizeLocked() {
     } else {
         burst = framesPerBurst.load();
     }
+
     int mult = bufferMultiplier.load();
     if (qualityMode.load() == 2 && mult < 4) {
         mult = 4;
     }
+
     int desiredFrames = std::max(burst, burst * std::clamp(mult, 1, 8));
     auto result = stream->setBufferSizeInFrames(desiredFrames);
     if (!result) {
@@ -72,13 +95,14 @@ void TmTimbresEngine::updateLatencyEstimateLocked() {
     if (!stream) return;
     int sr = stream->getSampleRate();
     if (sr <= 0) sr = sampleRate.load();
+
     auto latencyRes = stream->calculateLatencyMillis();
     if (latencyRes) {
-        currentLatencyMs.store(static_cast<float>(latencyRes.value()));
+        estimatedLatencyMs.store(static_cast<float>(latencyRes.value()));
     } else {
         int bufFrames = stream->getBufferSizeInFrames();
         if (bufFrames > 0 && sr > 0) {
-            currentLatencyMs.store(
+            estimatedLatencyMs.store(
                 (static_cast<float>(bufFrames) * 1000.0f) / static_cast<float>(sr)
             );
         }
@@ -93,7 +117,17 @@ void TmTimbresEngine::closeStreamLocked() {
     }
 }
 
-void TmTimbresEngine::openStream(int requestedDeviceId, int multiplier, int mode) {
+void TmTimbresEngine::releaseAllSoundFontsLocked() {
+    for (auto& layer : layers) {
+        if (layer.soundFont) {
+            tsf_note_off_all(layer.soundFont);
+            tsf_close(layer.soundFont);
+            layer.soundFont = nullptr;
+        }
+    }
+}
+
+bool TmTimbresEngine::configureStream(int requestedDeviceId, int multiplier, int mode) {
     std::lock_guard<std::mutex> lock(stateMutex);
     closeStreamLocked();
 
@@ -139,7 +173,8 @@ void TmTimbresEngine::openStream(int requestedDeviceId, int multiplier, int mode
 
     if (result != oboe::Result::OK || !stream) {
         LOGE("Nao foi possivel abrir o stream Oboe: %s", oboe::convertToText(result));
-        return;
+        stream.reset();
+        return false;
     }
 
     int actualSr = stream->getSampleRate();
@@ -153,76 +188,64 @@ void TmTimbresEngine::openStream(int requestedDeviceId, int multiplier, int mode
     result = stream->requestStart();
     if (result != oboe::Result::OK) {
         LOGE("Falha ao iniciar stream Oboe: %s", oboe::convertToText(result));
-    } else {
-        LOGI("Stream iniciado: sr=%d, burst=%d, buf=%d, lat=%.1fms",
-             actualSr,
-             stream->getFramesPerBurst(),
-             stream->getBufferSizeInFrames(),
-             currentLatencyMs.load());
+        closeStreamLocked();
+        return false;
     }
+
+    LOGI("Stream iniciado: sr=%d, burst=%d, buf=%d, lat=%.1fms",
+         actualSr,
+         stream->getFramesPerBurst(),
+         stream->getBufferSizeInFrames(),
+         estimatedLatencyMs.load());
+    return true;
 }
 
-void TmTimbresEngine::closeStream() {
+bool TmTimbresEngine::startAudio() {
+    return configureStream(deviceId.load(), bufferMultiplier.load(), qualityMode.load());
+}
+
+void TmTimbresEngine::stopAudio() {
     std::lock_guard<std::mutex> lock(stateMutex);
     closeStreamLocked();
 }
 
-void TmTimbresEngine::releaseAll() {
-    closeStream();
-    std::lock_guard<std::mutex> lock(stateMutex);
-    for (auto& layer : layers) {
-        if (layer.soundFont) {
-            tsf_close(layer.soundFont);
-            layer.soundFont = nullptr;
-        }
-    }
-}
-
-bool TmTimbresEngine::startAudio() {
-    openStream(deviceId.load(), bufferMultiplier.load(), qualityMode.load());
-    std::lock_guard<std::mutex> lock(stateMutex);
-    return stream != nullptr;
-}
-
-void TmTimbresEngine::stopAudio() {
-    closeStream();
-}
-
 bool TmTimbresEngine::setAudioOutputConfig(int newDeviceId, int bufferBursts) {
-    openStream(newDeviceId, bufferBursts, qualityMode.load());
-    std::lock_guard<std::mutex> lock(stateMutex);
-    return stream != nullptr;
+    return configureStream(newDeviceId, bufferBursts, qualityMode.load());
 }
 
-float TmTimbresEngine::getEstimatedLatencyMs() const {
-    return currentLatencyMs.load();
+void TmTimbresEngine::releaseAll() {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    closeStreamLocked();
+    releaseAllSoundFontsLocked();
 }
 
 bool TmTimbresEngine::loadLayerSoundFont(int layerIndex, const char* path) {
-    return loadSoundFont(layerIndex, path, 0);
-}
-
-bool TmTimbresEngine::loadSoundFont(int slotIndex, const char* path, int presetIndex) {
-    if (slotIndex < 0 || slotIndex >= kMaxLayers || path == nullptr || path[0] == '\0') {
+    if (layerIndex < 0 || layerIndex >= kMaxLayers || path == nullptr || path[0] == '\0') {
         return false;
     }
 
     tsf* loaded = tsf_load_filename(path);
     if (loaded == nullptr) {
-        LOGE("Falha ao carregar SF2 no slot %d: %s", slotIndex, path);
+        LOGE("Falha ao carregar SF2 no slot %d: %s", layerIndex, path);
         return false;
     }
 
     std::lock_guard<std::mutex> lock(stateMutex);
-    auto& layer = layers[slotIndex];
+    LayerRuntime& layer = layers[layerIndex];
     if (layer.soundFont != nullptr) {
         tsf_note_off_all(layer.soundFont);
         tsf_close(layer.soundFont);
         layer.soundFont = nullptr;
     }
+
     layer.soundFont = loaded;
-    layer.presetIndex = std::max(0, presetIndex);
-    tsf_bank_preset(layer.soundFont, 0, layer.presetIndex);
+    int presetCount = tsf_get_presetcount(layer.soundFont);
+    if (presetCount > 0) {
+        layer.presetIndex = std::clamp(layer.presetIndex, 0, presetCount - 1);
+    } else {
+        layer.presetIndex = 0;
+    }
+
     configureSoundFontLocked(layer, sampleRate.load());
     return true;
 }
@@ -230,7 +253,7 @@ bool TmTimbresEngine::loadSoundFont(int slotIndex, const char* path, int presetI
 int TmTimbresEngine::getLayerPresetCount(int layerIndex) const {
     std::lock_guard<std::mutex> lock(stateMutex);
     if (layerIndex < 0 || layerIndex >= kMaxLayers) return 0;
-    const auto& layer = layers[layerIndex];
+    const LayerRuntime& layer = layers[layerIndex];
     if (!layer.soundFont) return 0;
     return tsf_get_presetcount(layer.soundFont);
 }
@@ -238,33 +261,12 @@ int TmTimbresEngine::getLayerPresetCount(int layerIndex) const {
 std::string TmTimbresEngine::getLayerPresetName(int layerIndex, int presetIndex) const {
     std::lock_guard<std::mutex> lock(stateMutex);
     if (layerIndex < 0 || layerIndex >= kMaxLayers) return "";
-    const auto& layer = layers[layerIndex];
+    const LayerRuntime& layer = layers[layerIndex];
     if (!layer.soundFont) return "";
     int count = tsf_get_presetcount(layer.soundFont);
     if (presetIndex < 0 || presetIndex >= count) return "";
     const char* name = tsf_get_presetname(layer.soundFont, presetIndex);
     return name ? std::string(name) : "";
-}
-
-void TmTimbresEngine::setLayerPreset(int slotIndex, int presetIndex) {
-    if (slotIndex < 0 || slotIndex >= kMaxLayers) return;
-    std::lock_guard<std::mutex> lock(stateMutex);
-    auto& layer = layers[slotIndex];
-    layer.presetIndex = std::max(0, presetIndex);
-    if (layer.soundFont) {
-        tsf_note_off_all(layer.soundFont);
-        tsf_bank_preset(layer.soundFont, 0, layer.presetIndex);
-    }
-}
-
-void TmTimbresEngine::setLayerEnabled(int slotIndex, bool enabled) {
-    if (slotIndex < 0 || slotIndex >= kMaxLayers) return;
-    std::lock_guard<std::mutex> lock(stateMutex);
-    auto& layer = layers[slotIndex];
-    layer.enabled = enabled;
-    if (!layer.enabled && layer.soundFont) {
-        tsf_note_off_all(layer.soundFont);
-    }
 }
 
 void TmTimbresEngine::setLayerConfig(
@@ -273,24 +275,36 @@ void TmTimbresEngine::setLayerConfig(
     int presetIndex,
     float gain,
     float pan,
-    int /*lowNote*/,
-    int /*highNote*/,
-    int /*transpose*/
+    int lowNote,
+    int highNote,
+    int transpose
 ) {
     if (layerIndex < 0 || layerIndex >= kMaxLayers) return;
+
     std::lock_guard<std::mutex> lock(stateMutex);
-    auto& layer = layers[layerIndex];
+    LayerRuntime& layer = layers[layerIndex];
     layer.enabled = enabled;
-    layer.volume = std::clamp(gain, 0.0f, 1.25f);
+    layer.gain = std::clamp(gain, 0.0f, 1.25f);
     layer.pan = std::clamp(pan, -1.0f, 1.0f);
-    int newPreset = std::max(0, presetIndex);
-    if (newPreset != layer.presetIndex) {
-        layer.presetIndex = newPreset;
-        if (layer.soundFont) {
+    layer.minKey = clampMidiNote(lowNote);
+    layer.maxKey = clampMidiNote(highNote);
+    if (layer.minKey > layer.maxKey) {
+        std::swap(layer.minKey, layer.maxKey);
+    }
+    layer.transposeSemitones = std::clamp(transpose, -48, 48);
+
+    int safePreset = std::max(0, presetIndex);
+    if (layer.soundFont) {
+        int count = tsf_get_presetcount(layer.soundFont);
+        if (count > 0) {
+            safePreset = std::clamp(safePreset, 0, count - 1);
+        }
+        if (safePreset != layer.presetIndex) {
             tsf_note_off_all(layer.soundFont);
-            tsf_bank_preset(layer.soundFont, 0, layer.presetIndex);
         }
     }
+    layer.presetIndex = safePreset;
+
     if (!layer.enabled && layer.soundFont) {
         tsf_note_off_all(layer.soundFont);
     }
@@ -305,30 +319,9 @@ void TmTimbresEngine::setLayerToneFx(
     float reverb
 ) {
     if (layerIndex < 0 || layerIndex >= kMaxLayers) return;
-    std::lock_guard<std::mutex> lock(stateMutex);
-    auto& layer = layers[layerIndex];
-    layer.brightness = std::clamp(brightness, 0.0f, 1.0f);
-    layer.bass = std::clamp(bass, 0.0f, 1.0f);
-    layer.mid = std::clamp(mid, 0.0f, 1.0f);
-    layer.treble = std::clamp(treble, 0.0f, 1.0f);
-    layer.reverb = std::clamp(reverb, 0.0f, 1.0f);
-}
 
-void TmTimbresEngine::setLayerParams(
-    int slotIndex,
-    float volume,
-    float pan,
-    float brightness,
-    float bass,
-    float mid,
-    float treble,
-    float reverb
-) {
-    if (slotIndex < 0 || slotIndex >= kMaxLayers) return;
     std::lock_guard<std::mutex> lock(stateMutex);
-    auto& layer = layers[slotIndex];
-    layer.volume = std::clamp(volume, 0.0f, 1.25f);
-    layer.pan = std::clamp(pan, -1.0f, 1.0f);
+    LayerRuntime& layer = layers[layerIndex];
     layer.brightness = std::clamp(brightness, 0.0f, 1.0f);
     layer.bass = std::clamp(bass, 0.0f, 1.0f);
     layer.mid = std::clamp(mid, 0.0f, 1.0f);
@@ -338,28 +331,38 @@ void TmTimbresEngine::setLayerParams(
 
 void TmTimbresEngine::noteOn(int note, float velocity) {
     if (muted.load()) return;
+
+    int rawNote = clampMidiNote(note);
     float vel = std::clamp(velocity, 0.05f, 1.0f);
+
     std::lock_guard<std::mutex> lock(stateMutex);
-    for (auto& layer : layers) {
-        if (layer.soundFont && layer.enabled && layer.volume > 0.001f) {
-            tsf_note_on(layer.soundFont, layer.presetIndex, note, vel);
-        }
+    for (LayerRuntime& layer : layers) {
+        if (!layer.soundFont || !layer.enabled || layer.gain <= 0.0005f) continue;
+        if (!isNoteInRange(layer, rawNote)) continue;
+        int effNote = computeEffectiveNote(layer, rawNote);
+        tsf_note_on(layer.soundFont, layer.presetIndex, effNote, vel);
     }
 }
 
 void TmTimbresEngine::noteOff(int note) {
     if (sustain.load()) return;
+
+    int rawNote = clampMidiNote(note);
+
     std::lock_guard<std::mutex> lock(stateMutex);
-    for (auto& layer : layers) {
-        if (layer.soundFont) {
-            tsf_note_off(layer.soundFont, layer.presetIndex, note);
+    for (LayerRuntime& layer : layers) {
+        if (!layer.soundFont) continue;
+        int effNote = computeEffectiveNote(layer, rawNote);
+        tsf_note_off(layer.soundFont, layer.presetIndex, effNote);
+        if (effNote != rawNote) {
+            tsf_note_off(layer.soundFont, layer.presetIndex, rawNote);
         }
     }
 }
 
 void TmTimbresEngine::allNotesOff() {
     std::lock_guard<std::mutex> lock(stateMutex);
-    for (auto& layer : layers) {
+    for (LayerRuntime& layer : layers) {
         if (layer.soundFont) {
             tsf_note_off_all(layer.soundFont);
         }
@@ -385,15 +388,11 @@ void TmTimbresEngine::setMuted(bool newMuted) {
 }
 
 void TmTimbresEngine::setMasterGain(float gain) {
-    masterVolume.store(std::clamp(gain, 0.0f, 1.2f));
+    masterGain.store(std::clamp(gain, 0.0f, 1.2f));
 }
 
-void TmTimbresEngine::setMasterVolume(float volume) {
-    setMasterGain(volume);
-}
-
-float TmTimbresEngine::getLatencyMs() const {
-    return currentLatencyMs.load();
+float TmTimbresEngine::getEstimatedLatencyMs() const {
+    return estimatedLatencyMs.load();
 }
 
 int TmTimbresEngine::getSampleRate() const {
@@ -427,13 +426,13 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
 
     std::fill(mixBuffer.begin(), mixBuffer.begin() + totalSamples, 0.0f);
 
-    const float masterGain = std::clamp(masterVolume.load(), 0.0f, 1.2f);
+    const float master = std::clamp(masterGain.load(), 0.0f, 1.2f);
 
     for (int i = 0; i < kMaxLayers; ++i) {
         LayerRuntime& layer = layers[i];
         if (!layer.soundFont || !layer.enabled) continue;
 
-        float effectiveGain = std::clamp(layer.volume, 0.0f, 1.25f);
+        float effectiveGain = std::clamp(layer.gain, 0.0f, 1.25f);
         if (effectiveGain <= 0.0005f) continue;
 
         std::fill(layerBuffer.begin(), layerBuffer.begin() + totalSamples, 0.0f);
@@ -441,17 +440,19 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
 
         float panNorm = std::clamp(layer.pan, -1.0f, 1.0f);
         float angle = (panNorm + 1.0f) * 0.25f * kPi;
-        float leftPan = std::cos(angle) * effectiveGain * masterGain;
-        float rightPan = std::sin(angle) * effectiveGain * masterGain;
+        float leftGain = std::cos(angle) * effectiveGain * master;
+        float rightGain = std::sin(angle) * effectiveGain * master;
 
         float eqScale = 0.85f + 0.30f * std::clamp(layer.brightness, 0.0f, 1.0f);
-        float toneScale = 0.90f + 0.10f * std::clamp(layer.treble, 0.0f, 1.0f)
-                          + 0.05f * std::clamp(layer.bass, 0.0f, 1.0f);
+        float toneScale = 0.90f
+                          + 0.08f * std::clamp(layer.treble, 0.0f, 1.0f)
+                          + 0.05f * std::clamp(layer.bass, 0.0f, 1.0f)
+                          + 0.02f * std::clamp(layer.mid, 0.0f, 1.0f);
         float gainMult = eqScale * toneScale;
 
         for (int f = 0; f < numFrames; ++f) {
-            float lSample = layerBuffer[f * 2] * leftPan * gainMult;
-            float rSample = layerBuffer[f * 2 + 1] * rightPan * gainMult;
+            float lSample = layerBuffer[f * 2] * leftGain * gainMult;
+            float rSample = layerBuffer[f * 2 + 1] * rightGain * gainMult;
             mixBuffer[f * 2] += lSample;
             mixBuffer[f * 2 + 1] += rSample;
         }
@@ -477,9 +478,11 @@ bool TmTimbresEngine::onError(oboe::AudioStream* audioStream, oboe::Result error
         int dev = deviceId.load();
         int mult = bufferMultiplier.load();
         int mode = qualityMode.load();
-        openStream(dev, mult, mode);
+        configureStream(dev, mult, mode);
         return false;
     }
     (void)audioStream;
     return false;
 }
+
+} // namespace tmtimbres
