@@ -287,7 +287,6 @@ class MainActivity : ComponentActivity() {
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-        val volInit = runCatching { prefsRepo.getMasterVolume() }.getOrDefault(0.85f).coerceIn(0f, 1f)
         val layersInit = runCatching { prefsRepo.getLayers() }.getOrElse {
             List(12) { idx -> LayerUiState(index = idx) }
         }
@@ -304,16 +303,16 @@ class MainActivity : ComponentActivity() {
                 AudioEngineBridge(
                     onStartAudioNative = { false },
                     onStopAudioNative = {},
-                    onSetAudioOutputConfigNative = { _, _ -> false },
+                    onSetAudioOutputConfigNative = { _: Int, _: Int -> false },
                     onGetEstimatedLatencyMsNative = { 0f },
-                    onLoadLayerSoundFontNative = { _, _ -> false },
-                    onSetLayerConfigNative = { _, _, _, _, _, _, _ -> },
-                    onSetLayerToneFxNative = { _, _, _, _, _, _, _ -> },
-                    onNoteOnNative = { _, _ -> },
-                    onNoteOffNative = { _ -> },
-                    onSetMasterGainNative = { _ -> },
-                    onSetSustainNative = { _ -> },
-                    onSetPitchBendNative = { _ -> },
+                    onLoadLayerSoundFontNative = { _: Int, _: String -> false },
+                    onSetLayerConfigNative = { _: Int, _: Boolean, _: Int, _: Int, _: Int, _: Int, _: Float -> },
+                    onSetLayerToneFxNative = { _: Int, _: Float, _: Float, _: Float, _: Float, _: Float, _: Float -> },
+                    onNoteOnNative = { _: Int, _: Float -> },
+                    onNoteOffNative = { _: Int -> },
+                    onSetMasterGainNative = { _: Float -> },
+                    onSetSustainNative = { _: Boolean -> },
+                    onSetPitchBendNative = { _: Int -> },
                     onAllNotesOffNative = { runCatching { infinitePad.stop() } }
                 ).also { engineBridge = it }
             }
@@ -322,9 +321,6 @@ class MainActivity : ComponentActivity() {
 
         scope.launch(Dispatchers.IO) {
             runCatching { CATEGORIES.forEach { File(filesDir, "soundfonts/$it").mkdirs() } }
-            runCatching {
-                engineBridge?.setMasterGain(if (volInit <= 0.01f) 0f else volInit)
-            }
 
             layersInit.forEach { l ->
                 val mutex = layerMutexes.getOrNull(l.index)
