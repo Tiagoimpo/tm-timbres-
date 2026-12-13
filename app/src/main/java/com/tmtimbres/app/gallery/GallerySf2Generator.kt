@@ -4,6 +4,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,8 +32,54 @@ internal fun writeMinimalGallerySf2(targetFile: File, presetName: String): Resul
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
             error("Falha ao criar pasta ${parent.absolutePath}")
         }
-        val pdtaPayload = buildPdtaChunk(presetName)
-        val sdtaPayload = ByteArray(16)
+
+        val sampleRate = 44100
+        val waveSamples = 441 // 100 Hz em 44100 Hz (ciclo fechado exato para loop contínuo)
+        val guardSamples = 48
+        val totalSamples = waveSamples + guardSamples
+        val pcmSamples = ShortArray(totalSamples)
+
+        val lowerName = presetName.lowercase()
+        for (i in 0 until waveSamples) {
+            val phase = (2.0 * PI * i.toDouble()) / waveSamples.toDouble()
+            val sampleFloat = when {
+                lowerName.contains("dx") || lowerName.contains("e.piano") || lowerName.contains("epiano") -> {
+                    0.50 * sin(phase) + 0.28 * sin(2.0 * phase) + 0.16 * sin(3.0 * phase) + 0.06 * sin(7.0 * phase)
+                }
+                lowerName.contains("pad") || lowerName.contains("warm") -> {
+                    0.55 * sin(phase) + 0.22 * sin(2.0 * phase) + 0.12 * sin(3.0 * phase) + 0.05 * sin(4.0 * phase)
+                }
+                lowerName.contains("string") -> {
+                    0.42 * sin(phase) + 0.28 * sin(2.0 * phase) + 0.18 * sin(3.0 * phase) + 0.12 * sin(4.0 * phase)
+                }
+                else -> {
+                    // Worship Grand Piano
+                    0.55 * sin(phase) + 0.25 * sin(2.0 * phase) + 0.12 * sin(3.0 * phase) + 0.05 * sin(4.0 * phase)
+                }
+            }
+            pcmSamples[i] = (sampleFloat.coerceIn(-0.95, 0.95) * Short.MAX_VALUE).toInt().toShort()
+        }
+
+        // Repete o loop na área de guarda para o interpolador do SF2 ler com segurança
+        for (g in 0 until guardSamples) {
+            pcmSamples[waveSamples + g] = pcmSamples[g % waveSamples]
+        }
+
+        val pcmBytes = ByteBuffer.allocate(totalSamples * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
+            for (s in pcmSamples) {
+                putShort(s)
+            }
+        }.array()
+
+        val smplSubChunk = wrapSubChunk("smpl", pcmBytes)
+        val sdtaPayload = smplSubChunk
+        val pdtaPayload = buildPdtaChunk(
+            presetName = presetName,
+            sampleRate = sampleRate,
+            loopStart = 0,
+            loopEnd = waveSamples,
+            sampleEnd = waveSamples
+        )
         val infoPayload = buildInfoChunk(presetName)
 
         val riffSize = 4 + (8 + infoPayload.size) + (8 + sdtaPayload.size) + (8 + pdtaPayload.size)
@@ -55,9 +103,18 @@ internal fun writeMinimalGallerySf2(targetFile: File, presetName: String): Resul
         out.put("pdta".toByteArray(Charsets.US_ASCII))
         out.put(pdtaPayload)
 
-        FileOutputStream(targetFile).use { it.write(out.array()) }
-        if (!targetFile.exists() || targetFile.length() <= 64L) {
+        val tmpFile = File(parent, "${targetFile.name}.tmp")
+        FileOutputStream(tmpFile).use { it.write(out.array()) }
+        if (!tmpFile.exists() || tmpFile.length() <= 128L) {
+            tmpFile.delete()
             error("Arquivo SF2 inválido ou vazio")
+        }
+        if (targetFile.exists()) {
+            targetFile.delete()
+        }
+        if (!tmpFile.renameTo(targetFile)) {
+            FileOutputStream(targetFile).use { it.write(out.array()) }
+            tmpFile.delete()
         }
         targetFile
     }
@@ -83,7 +140,13 @@ private fun buildInfoChunk(presetName: String): ByteArray {
     return wrapSubChunk("ifil", ifil) + wrapSubChunk("isng", isng) + wrapSubChunk("INAM", inam)
 }
 
-private fun buildPdtaChunk(presetName: String): ByteArray {
+private fun buildPdtaChunk(
+    presetName: String,
+    sampleRate: Int,
+    loopStart: Int,
+    loopEnd: Int,
+    sampleEnd: Int
+): ByteArray {
     val phdr = ByteBuffer.allocate(38 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
         put(padAscii20(presetName))
         putShort(0); putShort(0); putShort(0); putInt(0); putInt(0); putInt(0)
@@ -96,6 +159,7 @@ private fun buildPdtaChunk(presetName: String): ByteArray {
 
     val pmod = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN).array()
 
+    // pgen: generator 41 = instrument, amount = 0
     val pgen = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
         .putShort(41).putShort(0).putShort(0).putShort(0).array()
 
@@ -111,16 +175,25 @@ private fun buildPdtaChunk(presetName: String): ByteArray {
 
     val imod = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN).array()
 
+    // igen: generator 53 = sampleID (0), amount = 0
     val igen = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
         .putShort(53).putShort(0).putShort(0).putShort(0).array()
 
+    // Nota base MIDI 36 (C2) para que a amostra de 100 Hz afine bem perto de C2
     val shdr = ByteBuffer.allocate(46 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
-        put(padAscii20("Sil"))
-        putInt(0); putInt(8); putInt(0); putInt(8); putInt(44100)
-        put(60.toByte()); put(0.toByte()); putShort(0); putShort(0); putShort(1)
+        put(padAscii20(presetName))
+        putInt(0)
+        putInt(sampleEnd)
+        putInt(loopStart)
+        putInt(loopEnd)
+        putInt(sampleRate)
+        put(36.toByte()) // original pitch
+        put(0.toByte())  // pitch correction
+        putShort(0)     // sample link
+        putShort(1)     // sampleType = monoSample
         put(padAscii20("EOS"))
-        putInt(0); putInt(0); putInt(0); putInt(0); putInt(44100)
-        put(60.toByte()); put(0.toByte()); putShort(0); putShort(0); putShort(0)
+        putInt(0); putInt(0); putInt(0); putInt(0); putInt(sampleRate)
+        put(36.toByte()); put(0.toByte()); putShort(0); putShort(0); putShort(0)
     }.array()
 
     return wrapSubChunk("phdr", phdr) +
