@@ -104,7 +104,7 @@ private fun Context.findActivity(): Activity? {
 
 @Composable
 fun TmTimbresApp(
-    audioEngine: AudioEngineBridge = remember { AudioEngineBridge() }
+    audioEngine: AudioEngineBridge = AudioEngineBridge
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -690,8 +690,9 @@ fun TmTimbresApp(
                                 val lsb = msg[i + 1].toInt() and 0x7F
                                 val msb = msg[i + 2].toInt() and 0x7F
                                 val bend14 = ((msb shl 7) or lsb).coerceIn(0, 16383)
+                                val bendFloat = ((bend14 - 8192) / 8192f).coerceIn(-1f, 1f)
                                 mainHandler.post {
-                                    runCatching { audioEngine.setPitchBend(bend14) }
+                                    runCatching { audioEngine.setPitchBend(bendFloat) }
                                 }
                                 i += 3
                             } else {
