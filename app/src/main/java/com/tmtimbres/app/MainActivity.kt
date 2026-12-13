@@ -9,7 +9,6 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -158,13 +157,13 @@ class MainActivity : ComponentActivity() {
                     if (chunkSize < 0) break
 
                     val paddedSize = chunkSize.toLong() + (chunkSize % 2)
-                    if (chunkId == "LIST" && chunkSize >= 4) {
+                    if (chunkId.equals("LIST", ignoreCase = true) && chunkSize >= 4) {
                         val listTypeBytes = ByteArray(4)
                         if (input.readNBytesExact(listTypeBytes, 0, 4) < 4) break
                         val listType = String(listTypeBytes, 0, 4, Charsets.US_ASCII)
                         var remainingInList = chunkSize.toLong() - 4L
 
-                        if (listType == "pdta") {
+                        if (listType.equals("pdta", ignoreCase = true)) {
                             while (remainingInList >= 8L) {
                                 val subHeader = ByteArray(8)
                                 if (input.readNBytesExact(subHeader, 0, 8) < 8) {
@@ -180,7 +179,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 val subPadded = subSize.toLong() + (subSize % 2)
 
-                                if (subId == "PHDR" && subSize >= 38) {
+                                if (subId.equals("phdr", ignoreCase = true) && subSize >= 38) {
                                     val phdrBytes = ByteArray(subSize)
                                     val bytesRead = input.readNBytesExact(phdrBytes, 0, subSize)
                                     val recordCount = bytesRead / 38
@@ -188,7 +187,7 @@ class MainActivity : ComponentActivity() {
                                         val start = i * 38
                                         val endIdx = (0 until 20).firstOrNull { phdrBytes[start + it] == 0.toByte() } ?: 20
                                         val name = String(phdrBytes, start, endIdx, Charsets.ISO_8859_1).trim()
-                                        if (name.isNotBlank() && name != "EOP") {
+                                        if (name.isNotBlank() && !name.equals("EOP", ignoreCase = true)) {
                                             foundPresets.add(name)
                                         }
                                     }
@@ -256,14 +255,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun applyOrientation(mode: String) {
-        requestedOrientation = when (mode) {
-            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-    }
-
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideBars()
@@ -292,29 +283,13 @@ class MainActivity : ComponentActivity() {
         }
         val burstsInit = runCatching { prefsRepo.getBufferBursts() }.getOrDefault(3).coerceIn(MIN_BURSTS, MAX_BURSTS)
         val autoMidiInit = runCatching { prefsRepo.isAutoConnectMidi() }.getOrDefault(true)
-        val orientInit = runCatching { prefsRepo.getOrientation() }.getOrDefault("auto")
 
         currentBufferBursts = burstsInit
         autoConnectMidiEnabled = autoMidiInit
-        applyOrientation(orientInit)
 
         setContent {
             val bridge = remember {
-                AudioEngineBridge(
-                    onStartAudioNative = { false },
-                    onStopAudioNative = {},
-                    onSetAudioOutputConfigNative = { _: Int, _: Int -> false },
-                    onGetEstimatedLatencyMsNative = { 0f },
-                    onLoadLayerSoundFontNative = { _: Int, _: String -> false },
-                    onSetLayerConfigNative = { _: Int, _: Boolean, _: Int, _: Int, _: Int, _: Int, _: Float -> },
-                    onSetLayerToneFxNative = { _: Int, _: Float, _: Float, _: Float, _: Float, _: Float, _: Float -> },
-                    onNoteOnNative = { _: Int, _: Float -> },
-                    onNoteOffNative = { _: Int -> },
-                    onSetMasterGainNative = { _: Float -> },
-                    onSetSustainNative = { _: Boolean -> },
-                    onSetPitchBendNative = { _: Int -> },
-                    onAllNotesOffNative = { runCatching { infinitePad.stop() } }
-                ).also { engineBridge = it }
+                AudioEngineBridge().also { engineBridge = it }
             }
             TmTimbresApp(audioEngine = bridge)
         }
