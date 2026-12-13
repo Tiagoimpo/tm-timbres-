@@ -29,8 +29,8 @@ struct BridgeLayerState {
 };
 
 std::mutex g_bridgeMutex;
-std::unique_ptr<TmTimbresEngine> g_engine;
-std::array<BridgeLayerState, TmTimbresEngine::kMaxLayers> g_layerStates{};
+std::unique_ptr<tmtimbres::TmTimbresEngine> g_engine;
+std::array<BridgeLayerState, tmtimbres::TmTimbresEngine::kMaxLayers> g_layerStates{};
 
 std::string jstringToStdString(JNIEnv* env, jstring jstr) {
     if (env == nullptr || jstr == nullptr) return "";
@@ -41,16 +41,16 @@ std::string jstringToStdString(JNIEnv* env, jstring jstr) {
     return out;
 }
 
-TmTimbresEngine& engine() {
+tmtimbres::TmTimbresEngine& engine() {
     std::lock_guard<std::mutex> lock(g_bridgeMutex);
     if (!g_engine) {
-        g_engine = std::make_unique<TmTimbresEngine>();
+        g_engine = std::make_unique<tmtimbres::TmTimbresEngine>();
     }
     return *g_engine;
 }
 
-void pushLayerToEngineLocked(TmTimbresEngine& eng, int layerIndex) {
-    if (layerIndex < 0 || layerIndex >= TmTimbresEngine::kMaxLayers) return;
+void pushLayerToEngineLocked(tmtimbres::TmTimbresEngine& eng, int layerIndex) {
+    if (layerIndex < 0 || layerIndex >= tmtimbres::TmTimbresEngine::kMaxLayers) return;
     const BridgeLayerState& st = g_layerStates[layerIndex];
 
     int transposeSemitones = st.octaveOffset * 12;
@@ -87,11 +87,11 @@ extern "C" {
 
 JNIEXPORT jboolean JNICALL
 Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeStartAudio(JNIEnv*, jobject) {
-    TmTimbresEngine& eng = engine();
+    tmtimbres::TmTimbresEngine& eng = engine();
     bool ok = eng.startAudio();
     if (ok) {
         std::lock_guard<std::mutex> lock(g_bridgeMutex);
-        for (int i = 0; i < TmTimbresEngine::kMaxLayers; ++i) {
+        for (int i = 0; i < tmtimbres::TmTimbresEngine::kMaxLayers; ++i) {
             pushLayerToEngineLocked(eng, i);
         }
     }
@@ -107,11 +107,14 @@ JNIEXPORT jboolean JNICALL
 Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetAudioOutputConfig(
     JNIEnv*, jobject, jint deviceId, jint bufferBursts
 ) {
-    TmTimbresEngine& eng = engine();
-    bool ok = eng.setAudioOutputConfig(static_cast<int>(deviceId), static_cast<int>(bufferBursts));
+    tmtimbres::TmTimbresEngine& eng = engine();
+    bool ok = eng.setAudioOutputConfig(
+        static_cast<int>(deviceId),
+        static_cast<int>(bufferBursts)
+    );
     if (ok) {
         std::lock_guard<std::mutex> lock(g_bridgeMutex);
-        for (int i = 0; i < TmTimbresEngine::kMaxLayers; ++i) {
+        for (int i = 0; i < tmtimbres::TmTimbresEngine::kMaxLayers; ++i) {
             pushLayerToEngineLocked(eng, i);
         }
     }
@@ -133,11 +136,11 @@ Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeLoadLayerSoundFont(
     JNIEnv* env, jobject, jint layerIndex, jstring pathJstr
 ) {
     int idx = static_cast<int>(layerIndex);
-    if (idx < 0 || idx >= TmTimbresEngine::kMaxLayers) return JNI_FALSE;
+    if (idx < 0 || idx >= tmtimbres::TmTimbresEngine::kMaxLayers) return JNI_FALSE;
     std::string path = jstringToStdString(env, pathJstr);
     if (path.empty()) return JNI_FALSE;
 
-    TmTimbresEngine& eng = engine();
+    tmtimbres::TmTimbresEngine& eng = engine();
     bool ok = eng.loadLayerSoundFont(idx, path.c_str());
     if (ok) {
         std::lock_guard<std::mutex> lock(g_bridgeMutex);
@@ -159,9 +162,9 @@ Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerConfig(
     jfloat volume01
 ) {
     int idx = static_cast<int>(layerIndex);
-    if (idx < 0 || idx >= TmTimbresEngine::kMaxLayers) return;
+    if (idx < 0 || idx >= tmtimbres::TmTimbresEngine::kMaxLayers) return;
 
-    TmTimbresEngine& eng = engine();
+    tmtimbres::TmTimbresEngine& eng = engine();
     {
         std::lock_guard<std::mutex> lock(g_bridgeMutex);
         BridgeLayerState& st = g_layerStates[idx];
@@ -188,9 +191,9 @@ Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerToneFx(
     jfloat reverb01
 ) {
     int idx = static_cast<int>(layerIndex);
-    if (idx < 0 || idx >= TmTimbresEngine::kMaxLayers) return;
+    if (idx < 0 || idx >= tmtimbres::TmTimbresEngine::kMaxLayers) return;
 
-    TmTimbresEngine& eng = engine();
+    tmtimbres::TmTimbresEngine& eng = engine();
     {
         std::lock_guard<std::mutex> lock(g_bridgeMutex);
         BridgeLayerState& st = g_layerStates[idx];
