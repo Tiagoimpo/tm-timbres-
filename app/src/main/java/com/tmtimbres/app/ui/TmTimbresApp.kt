@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -64,25 +62,23 @@ import com.tmtimbres.app.audio.SavedScenePreset
 import com.tmtimbres.app.audio.ScenesLibraryManager
 import com.tmtimbres.app.audio.Sf2LibraryManager
 import com.tmtimbres.app.audio.TmPlaybackController
+import com.tmtimbres.app.gallery.BackgroundDownloadScope
+import com.tmtimbres.app.gallery.GalleryDownloadPreset
+import com.tmtimbres.app.gallery.writeMinimalGallerySf2
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.tabs.FadersTab
+import com.tmtimbres.app.ui.tabs.SetupsTab
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val AppBg = Color(0xFF050811)
 private val AppTopBar = Color(0xFF0B1120)
-private val AppCard = Color(0xFF0D1424)
 private val AppScanBanner = Color(0xFF142238)
 private val AppWell = Color(0xFF070B14)
 private val AppBorder = Color(0xFF1E2B42)
@@ -93,140 +89,6 @@ private val AppRedSoft = Color(0xFFFF6B6B)
 private val AppText = Color(0xFFF1F5F9)
 private val AppMuted = Color(0xFF64748B)
 private val AppInk = Color(0xFF050811)
-
-private val BackgroundDownloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-private data class GalleryDownloadPreset(
-    val id: String,
-    val fileName: String,
-    val presetName: String,
-    val category: String
-)
-
-private val GalleryCatalogPresets = listOf(
-    GalleryDownloadPreset("piano_worship", "tm_worship_piano.sf2", "Worship Grand Piano", "PIANOS"),
-    GalleryDownloadPreset("epiano_dx", "tm_dx_epiano.sf2", "DX7 Classic E.Piano", "PIANOS"),
-    GalleryDownloadPreset("warm_pad", "tm_warm_pad.sf2", "Warm Pad Lush", "PADS"),
-    GalleryDownloadPreset("synth_strings", "tm_synth_strings.sf2", "Stage Strings", "STRINGS")
-)
-
-private fun writeMinimalGallerySf2(targetFile: File, presetName: String): Result<File> {
-    return runCatching {
-        val parent = targetFile.parentFile
-        if (parent != null && !parent.exists() && !parent.mkdirs()) {
-            error("Falha ao criar pasta ${parent.absolutePath}")
-        }
-        val pdtaPayload = buildPdtaChunk(presetName)
-        val sdtaPayload = ByteArray(16)
-        val infoPayload = buildInfoChunk(presetName)
-
-        val riffSize = 4 + (8 + infoPayload.size) + (8 + sdtaPayload.size) + (8 + pdtaPayload.size)
-        val out = ByteBuffer.allocate(8 + riffSize).order(ByteOrder.LITTLE_ENDIAN)
-        out.put("RIFF".toByteArray(Charsets.US_ASCII))
-        out.putInt(riffSize)
-        out.put("sfbk".toByteArray(Charsets.US_ASCII))
-
-        out.put("LIST".toByteArray(Charsets.US_ASCII))
-        out.putInt(4 + infoPayload.size)
-        out.put("INFO".toByteArray(Charsets.US_ASCII))
-        out.put(infoPayload)
-
-        out.put("LIST".toByteArray(Charsets.US_ASCII))
-        out.putInt(4 + sdtaPayload.size)
-        out.put("sdta".toByteArray(Charsets.US_ASCII))
-        out.put(sdtaPayload)
-
-        out.put("LIST".toByteArray(Charsets.US_ASCII))
-        out.putInt(4 + pdtaPayload.size)
-        out.put("pdta".toByteArray(Charsets.US_ASCII))
-        out.put(pdtaPayload)
-
-        FileOutputStream(targetFile).use { it.write(out.array()) }
-        if (!targetFile.exists() || targetFile.length() <= 64L) {
-            error("Arquivo SF2 inválido ou vazio")
-        }
-        targetFile
-    }
-}
-
-private fun padAscii20(text: String): ByteArray {
-    val bytes = ByteArray(20)
-    val raw = text.filter { it.code in 32..126 }.take(19).toByteArray(Charsets.US_ASCII)
-    raw.copyInto(bytes, 0, 0, raw.size)
-    return bytes
-}
-
-private fun evenNullTerminatedAscii(text: String, maxChars: Int): ByteArray {
-    val clean = text.filter { it.code in 32..126 }.take(maxChars)
-    val raw = (clean + "\u0000").toByteArray(Charsets.US_ASCII)
-    return if (raw.size % 2 == 0) raw else raw + byteArrayOf(0)
-}
-
-private fun buildInfoChunk(presetName: String): ByteArray {
-    val ifil = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putShort(2).putShort(1).array()
-    val isng = evenNullTerminatedAscii("EMU8000", 16)
-    val inam = evenNullTerminatedAscii(presetName, 24)
-    return wrapSubChunk("ifil", ifil) + wrapSubChunk("isng", isng) + wrapSubChunk("INAM", inam)
-}
-
-private fun buildPdtaChunk(presetName: String): ByteArray {
-    val phdr = ByteBuffer.allocate(38 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
-        put(padAscii20(presetName))
-        putShort(0); putShort(0); putShort(0); putInt(0); putInt(0); putInt(0)
-        put(padAscii20("EOP"))
-        putShort(255); putShort(255); putShort(1); putInt(0); putInt(0); putInt(0)
-    }.array()
-
-    val pbag = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
-        .putShort(0).putShort(0).putShort(1).putShort(1).array()
-
-    val pmod = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN).array()
-
-    val pgen = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
-        .putShort(41).putShort(0).putShort(0).putShort(0).array()
-
-    val inst = ByteBuffer.allocate(22 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
-        put(padAscii20(presetName))
-        putShort(0)
-        put(padAscii20("EOI"))
-        putShort(1)
-    }.array()
-
-    val ibag = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
-        .putShort(0).putShort(0).putShort(1).putShort(1).array()
-
-    val imod = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN).array()
-
-    val igen = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
-        .putShort(53).putShort(0).putShort(0).putShort(0).array()
-
-    val shdr = ByteBuffer.allocate(46 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
-        put(padAscii20("Sil"))
-        putInt(0); putInt(8); putInt(0); putInt(8); putInt(44100)
-        put(60.toByte()); put(0.toByte()); putShort(0); putShort(0); putShort(1)
-        put(padAscii20("EOS"))
-        putInt(0); putInt(0); putInt(0); putInt(0); putInt(44100)
-        put(60.toByte()); put(0.toByte()); putShort(0); putShort(0); putShort(0)
-    }.array()
-
-    return wrapSubChunk("phdr", phdr) +
-        wrapSubChunk("pbag", pbag) +
-        wrapSubChunk("pmod", pmod) +
-        wrapSubChunk("pgen", pgen) +
-        wrapSubChunk("inst", inst) +
-        wrapSubChunk("ibag", ibag) +
-        wrapSubChunk("imod", imod) +
-        wrapSubChunk("igen", igen) +
-        wrapSubChunk("shdr", shdr)
-}
-
-private fun wrapSubChunk(tag: String, payload: ByteArray): ByteArray {
-    val buf = ByteBuffer.allocate(8 + payload.size).order(ByteOrder.LITTLE_ENDIAN)
-    buf.put(tag.toByteArray(Charsets.US_ASCII))
-    buf.putInt(payload.size)
-    buf.put(payload)
-    return buf.array()
-}
 
 @Composable
 fun TmTimbresApp(
@@ -893,7 +755,7 @@ fun TmTimbresApp(
                     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
                     AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
                     AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
-                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Celular"
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Telemóvel"
                     else -> "Saída (${dev.type})"
                 }
                 val label = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: typeName
@@ -1008,10 +870,10 @@ fun TmTimbresApp(
             persistLibrary()
             isScanningFolder = false
             scanCurrentFileName = ""
-            lastMidiStatus = "Salvos no app: $copiedCount SF2 · ${timbreOptions.size} timbres"
+            lastMidiStatus = "Guardados na app: $copiedCount SF2 · ${timbreOptions.size} timbres"
             Toast.makeText(
                 context,
-                "Salvos no app: $copiedCount arquivos (${timbreOptions.size} timbres)",
+                "Guardados na app: $copiedCount ficheiros (${timbreOptions.size} timbres)",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -1086,7 +948,7 @@ fun TmTimbresApp(
                     }
                     Toast.makeText(
                         context,
-                        "Salvo no app: $docName (${parsed.size} timbre(s))",
+                        "Guardado na app: $docName (${parsed.size} timbre(s))",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -1122,7 +984,7 @@ fun TmTimbresApp(
         }
         if (savedItems.isNotEmpty() && timbreOptions.isEmpty()) {
             timbreOptions.addAll(savedItems)
-            lastMidiStatus = "Salvos no app: ${timbreOptions.size} timbres ($localCount SF2)"
+            lastMidiStatus = "Guardados na app: ${timbreOptions.size} timbres ($localCount SF2)"
         }
 
         refreshAudioDevicesList()
@@ -1137,7 +999,7 @@ fun TmTimbresApp(
                 ?: loadedScenes.first()
             runCatching { applySceneByName(initialScene.name, showToast = false, loadInactiveLayers = false) }
         } else if (savedItems.isEmpty()) {
-            lastMidiStatus = if (started) "Áudio pronto · Baixe na galeria ou use +SF2" else "Áudio inativo · Abra ÁUDIO & MIDI"
+            lastMidiStatus = if (started) "Áudio pronto · Baixa na galeria ou usa +SF2" else "Áudio inativo · Abre ÁUDIO & MIDI"
         }
     }
 
@@ -1307,7 +1169,7 @@ fun TmTimbresApp(
                             .background(AppGreen)
                     )
                     Text(
-                        text = "MIDI: ${midiLearnLabel ?: ""} (TOQUE NO CONTROLADOR)",
+                        text = "MIDI: ${midiLearnLabel ?: ""} (TOCA NO CONTROLADOR)",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
@@ -1433,7 +1295,7 @@ fun TmTimbresApp(
                             prefs.edit().putFloat("master_vol", masterVol).apply()
                             saveMidiMapToPrefs()
                             saveCurrentSceneSnapshot(activeSceneName)
-                            Toast.makeText(context, "Configuração e cena salvas!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Configuração e cena guardadas!", Toast.LENGTH_SHORT).show()
                         },
                         onRequestMapTarget = { target ->
                             startMidiLearnFlow(target.key, target.title)
@@ -1444,180 +1306,26 @@ fun TmTimbresApp(
                 }
 
                 else -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(AppBg, Color(0xFF080E1C))
-                                )
-                            )
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(AppCard)
-                                .border(1.dp, AppCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "BIBLIOTECA DE TIMBRES (.SF2) · ${timbreOptions.size} SALVOS",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppCyan
-                            )
-
-                            Text(
-                                text = "Cena ativa: $activeSceneName · Cenas salvas no disco: ${savedScenes.size}",
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppAmber
-                            )
-
-                            Text(
-                                text = "Armazenamento interno: ${File(context.filesDir, "soundfonts").absolutePath}",
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppGreen,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(AppGreen)
-                                        .clickable {
-                                            importTargetSlot = null
-                                            singleSfPickerLauncher.launch(arrayOf("*/*"))
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = "+SF2 (IMPORTAR)",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = AppInk
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(AppWell)
-                                        .border(1.dp, AppCyan, RoundedCornerShape(7.dp))
-                                        .clickable {
-                                            folderPickerLauncher.launch(null)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = "PASTA .SF2",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = AppCyan
-                                    )
-                                }
-                            }
+                    SetupsTab(
+                        timbreCount = timbreOptions.size,
+                        activeSceneName = activeSceneName,
+                        savedScenesCount = savedScenes.size,
+                        soundFontsDirPath = File(context.filesDir, "soundfonts").absolutePath,
+                        activeDownloadIds = activeDownloads.toList(),
+                        isPresetInGallery = { presetName ->
+                            timbreOptions.any { it.presetName.equals(presetName, ignoreCase = true) }
+                        },
+                        onImportSingleSf2 = {
+                            importTargetSlot = null
+                            singleSfPickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onPickSf2Folder = {
+                            folderPickerLauncher.launch(null)
+                        },
+                        onDownloadPreset = { preset ->
+                            downloadPresetToGallery(preset)
                         }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(AppCard)
-                                .border(1.dp, AppAmber.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "BAIXAR TIMBRES PARA A GALERIA",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppAmber
-                            )
-
-                            GalleryCatalogPresets.forEach { preset ->
-                                val alreadyInGallery = timbreOptions.any {
-                                    it.presetName.equals(preset.presetName, ignoreCase = true)
-                                }
-                                val isDownloading = activeDownloads.contains(preset.id)
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(AppWell)
-                                        .border(0.8.dp, AppBorder, RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = preset.presetName,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = AppText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${preset.category} · ${preset.fileName}",
-                                            fontSize = 9.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = AppMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (alreadyInGallery) AppWell else AppAmber)
-                                            .border(
-                                                0.9.dp,
-                                                if (alreadyInGallery) AppGreen else AppAmber,
-                                                RoundedCornerShape(6.dp)
-                                            )
-                                            .clickable(enabled = !isDownloading) {
-                                                downloadPresetToGallery(preset)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                isDownloading -> "BAIXANDO..."
-                                                alreadyInGallery -> "NA GALERIA"
-                                                else -> "BAIXAR P/ GALERIA"
-                                            },
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = if (alreadyInGallery) AppGreen else AppInk
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    )
                 }
             }
         }
