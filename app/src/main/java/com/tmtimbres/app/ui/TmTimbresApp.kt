@@ -134,6 +134,7 @@ fun TmTimbresApp(
 
     var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceIn(1, 12)) }
     var activeTab by remember { mutableIntStateOf(0) }
+    var showQuickMenu by remember { mutableStateOf(false) }
     var showAudioMidi by remember { mutableStateOf(false) }
     var showStartupConfirm by remember { mutableStateOf(false) }
     var audioMidiConfirmed by remember { mutableStateOf(false) }
@@ -1049,361 +1050,465 @@ fun TmTimbresApp(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppBg)
-    ) {
-        if (isScanningFolder) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(AppBg)
+        ) {
+            if (isScanningFolder) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(AppScanBanner)
+                        .border(0.8.dp, AppAmber.copy(alpha = 0.6f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "A IMPORTAR ($scanCurrentIndex/$scanTotalCount): $scanCurrentFileName",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AppScanBanner)
-                    .border(0.8.dp, AppAmber.copy(alpha = 0.6f))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .background(AppTopBar)
+                    .border(0.8.dp, AppBorder)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "A IMPORTAR ($scanCurrentIndex/$scanTotalCount): $scanCurrentFileName",
-                    fontSize = 10.sp,
+                    text = "TM TIMBRES",
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
-                    color = AppAmber,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    color = AppCyan
                 )
-            }
-        }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppTopBar)
-                .border(0.8.dp, AppBorder)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "TM TIMBRES",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                fontFamily = FontFamily.Monospace,
-                color = AppCyan
-            )
-
-            listOf(
-                0 to "FADERS",
-                2 to "PIANO",
-                1 to "SETUPS",
-                3 to "Apenas YouTube"
-            ).forEach { (tabIdx, tabTitle) ->
-                val active = activeTab == tabIdx
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (active) AppCyan else AppWell)
-                        .border(1.dp, if (active) AppCyan else AppBorder, RoundedCornerShape(6.dp))
-                        .clickable { activeTab = tabIdx }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .background(if (showQuickMenu) AppCyan else AppWell)
+                        .border(1.dp, AppCyan, RoundedCornerShape(6.dp))
+                        .clickable { showQuickMenu = !showQuickMenu }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = tabTitle,
+                        text = if (showQuickMenu) "FECHAR MENU" else "MENUS",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
-                        color = if (active) AppInk else AppText
+                        color = if (showQuickMenu) AppInk else AppCyan
                     )
                 }
-            }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (freeAllSidesMode) AppAmber else AppWell)
-                    .border(
-                        1.dp,
-                        if (freeAllSidesMode) AppAmber else AppCyan,
-                        RoundedCornerShape(6.dp)
-                    )
-                    .clickable { applyScreenOrientation(!freeAllSidesMode) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
                 Text(
-                    text = if (freeAllSidesMode) "GIRAR: 4 LADOS" else "GIRAR: EM PÉ",
+                    text = when (activeTab) {
+                        0 -> "FADERS · $visibleFaders/${layers.size}"
+                        2 -> "PIANO"
+                        3 -> "Apenas YouTube"
+                        else -> "SETUPS"
+                    },
                     fontSize = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
-                    color = if (freeAllSidesMode) AppInk else AppCyan
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (showAudioMidi) AppCyan else AppWell)
-                    .border(
-                        1.dp,
-                        if (audioMidiConfirmed) AppGreen else AppCyan,
-                        RoundedCornerShape(6.dp)
-                    )
-                    .clickable {
-                        refreshAudioDevicesList()
-                        showAudioMidi = true
-                    }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (audioMidiConfirmed) AppGreen else AppAmber)
-                    )
-                    Text(
-                        text = if (audioMidiConfirmed) "ÁUDIO & MIDI OK" else "ÁUDIO & MIDI",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (showAudioMidi) AppInk else if (audioMidiConfirmed) AppGreen else AppCyan
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(AppWell)
-                    .border(1.dp, AppBorder, RoundedCornerShape(6.dp))
-                    .clickable { updateFaderCount(visibleFaders - 1) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "x",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppRedSoft
-                )
-            }
-
-            Text(
-                text = "$visibleFaders/${layers.size}",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.ExtraBold,
-                fontFamily = FontFamily.Monospace,
-                color = AppText
-            )
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(AppWell)
-                    .border(1.dp, AppGreen, RoundedCornerShape(6.dp))
-                    .clickable { updateFaderCount(visibleFaders + 1) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "+",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppGreen
-                )
-            }
-
-            if (isListeningMidi) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(AppWell)
-                        .border(1.dp, AppGreen, RoundedCornerShape(6.dp))
-                        .clickable {
-                            isListeningMidi = false
-                            midiLearnKey = null
-                            midiLearnLabel = null
-                            lastMidiStatus = "Mapeamento cancelado"
-                        }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(AppGreen)
-                    )
-                    Text(
-                        text = "MIDI: ${midiLearnLabel ?: ""} (TOCA NO CONTROLADOR)",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = AppGreen
-                    )
-                }
-            } else {
-                Text(
-                    text = lastMidiStatus,
-                    fontSize = 9.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (audioMidiConfirmed) AppGreen else AppMuted,
+                    color = AppText,
                     maxLines = 1
                 )
+
+                if (isListeningMidi) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(AppWell)
+                            .border(1.dp, AppGreen, RoundedCornerShape(6.dp))
+                            .clickable {
+                                isListeningMidi = false
+                                midiLearnKey = null
+                                midiLearnLabel = null
+                                lastMidiStatus = "Mapeamento cancelado"
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(AppGreen)
+                        )
+                        Text(
+                            text = "MIDI: ${midiLearnLabel ?: ""} (TOCA NO CONTROLADOR)",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppGreen
+                        )
+                    }
+                } else {
+                    Text(
+                        text = lastMidiStatus,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (audioMidiConfirmed) AppGreen else AppMuted,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                when (activeTab) {
+                    0 -> {
+                        val displayScenes = remember(savedScenes.toList()) {
+                            if (savedScenes.isNotEmpty()) {
+                                savedScenes.map { it.name }
+                            } else {
+                                listOf("CENA 1", "CENA 2", "CENA 3")
+                            }
+                        }
+                        FadersTab(
+                            layers = layers,
+                            visibleFaders = visibleFaders,
+                            onUpdateVisibleFaders = { count -> updateFaderCount(count) },
+                            sceneNames = displayScenes,
+                            activeScene = activeSceneName,
+                            onApplyScene = { chosenScene -> applySceneByName(chosenScene) },
+                            masterVol = masterVol,
+                            muted = muted,
+                            sustain = sustain,
+                            onToggleSustain = {
+                                sustain = !sustain
+                                runCatching { audioEngine.setSustain(sustain) }
+                            },
+                            onMasterVolChange = { v ->
+                                masterVol = v.coerceIn(0f, 1f)
+                                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
+                            },
+                            onMasterVolDone = {
+                                prefs.edit().putFloat("master_vol", masterVol).apply()
+                                saveCurrentSceneSnapshot(activeSceneName)
+                            },
+                            onToggleMute = {
+                                muted = !muted
+                                prefs.edit().putBoolean("master_muted", muted).apply()
+                                if (muted) {
+                                    releaseAllPressedNotes()
+                                }
+                                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
+                            },
+                            midiMap = midiMap,
+                            pressedNotes = pressedNotes,
+                            onExecControl = { ctrl -> handleIncomingMidiControl(ctrl, 1f) },
+                            onOpenSlotConfig = { slotIdx -> configSlotIndex = slotIdx },
+                            onOpenSfSelector = { slotIdx -> sfSelectorSlot = slotIdx },
+                            onImportSfForSlot = { slotIdx ->
+                                importTargetSlot = slotIdx
+                                singleSfPickerLauncher.launch(arrayOf("*/*"))
+                            },
+                            onStartMidiLearn = { key, label ->
+                                startMidiLearnFlow(key, label)
+                            },
+                            onLayerChanged = { updated ->
+                                applyLayerToEngine(updated)
+                            },
+                            onSaveAll = {
+                                prefs.edit().putFloat("master_vol", masterVol).apply()
+                                saveMidiMapToPrefs()
+                                saveCurrentSceneSnapshot(activeSceneName)
+                            },
+                            onPressNote = ::pressNote,
+                            onReleaseNote = ::releaseNote,
+                            audioDevices = audioDevices,
+                            selectedAudioId = selectedAudioId,
+                            bufferBursts = bufferBursts,
+                            latencyMs = latencyMs,
+                            onRefreshAudio = ::refreshAudioDevicesList,
+                            onSelectAudioDevice = { devId, bursts ->
+                                selectedAudioId = devId
+                                bufferBursts = bursts
+                                latencyMs = estimateLatencyMs(bursts)
+                                audioMidiConfirmed = false
+                                if (devId > 0) {
+                                    prefStore.edit().putInt("preferred_audio_id", devId).apply()
+                                    runCatching { audioEngine.setAudioOutputConfig(devId, bursts) }
+                                }
+                            }
+                        )
+                    }
+
+                    2 -> {
+                        ColorfulPianoStage(
+                            layers = layers,
+                            visibleFaders = visibleFaders,
+                            midiMap = midiMap,
+                            pressedNotes = pressedNotes,
+                            sustain = sustain,
+                            onToggleSustain = {
+                                sustain = !sustain
+                                runCatching { audioEngine.setSustain(sustain) }
+                            },
+                            onLayerChanged = { updated ->
+                                applyLayerToEngine(updated)
+                            },
+                            onOpenTimbreGallery = { slotIdx ->
+                                sfSelectorSlot = slotIdx
+                            },
+                            onGoToFadersTab = {
+                                activeTab = 0
+                            },
+                            onSaveAll = {
+                                prefs.edit().putFloat("master_vol", masterVol).apply()
+                                saveMidiMapToPrefs()
+                                saveCurrentSceneSnapshot(activeSceneName)
+                                Toast.makeText(context, "Configuração e cena guardadas!", Toast.LENGTH_SHORT).show()
+                            },
+                            onRequestMapTarget = { target ->
+                                startMidiLearnFlow(target.key, target.title)
+                            },
+                            onPressNote = ::pressNote,
+                            onReleaseNote = ::releaseNote
+                        )
+                    }
+
+                    3 -> {
+                        WebMediaHubScreen(
+                            controller = webHubController
+                        )
+                    }
+
+                    else -> {
+                        SetupsTab(
+                            timbreCount = timbreOptions.size,
+                            activeSceneName = activeSceneName,
+                            savedScenesCount = savedScenes.size,
+                            soundFontsDirPath = File(context.filesDir, "soundfonts").absolutePath,
+                            activeDownloadIds = activeDownloads.toList(),
+                            isPresetInGallery = { presetName ->
+                                timbreOptions.any { it.presetName.equals(presetName, ignoreCase = true) }
+                            },
+                            onImportSingleSf2 = {
+                                importTargetSlot = null
+                                singleSfPickerLauncher.launch(arrayOf("*/*"))
+                            },
+                            onPickSf2Folder = {
+                                folderPickerLauncher.launch(null)
+                            },
+                            onDownloadPreset = { preset ->
+                                downloadPresetToGallery(preset)
+                            }
+                        )
+                    }
+                }
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
-            when (activeTab) {
-                0 -> {
-                    val displayScenes = remember(savedScenes.toList()) {
-                        if (savedScenes.isNotEmpty()) {
-                            savedScenes.map { it.name }
-                        } else {
-                            listOf("CENA 1", "CENA 2", "CENA 3")
+        if (showQuickMenu) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xCC050811))
+                    .clickable { showQuickMenu = false }
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AppTopBar)
+                        .border(1.2.dp, AppCyan, RoundedCornerShape(12.dp))
+                        .clickable(enabled = false) {}
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "MENUS DO APP",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppCyan
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(AppWell)
+                                .border(1.dp, AppRedSoft, RoundedCornerShape(6.dp))
+                                .clickable { showQuickMenu = false }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "FECHAR",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppRedSoft
+                            )
                         }
                     }
-                    FadersTab(
-                        layers = layers,
-                        visibleFaders = visibleFaders,
-                        onUpdateVisibleFaders = { count -> updateFaderCount(count) },
-                        sceneNames = displayScenes,
-                        activeScene = activeSceneName,
-                        onApplyScene = { chosenScene -> applySceneByName(chosenScene) },
-                        masterVol = masterVol,
-                        muted = muted,
-                        sustain = sustain,
-                        onToggleSustain = {
-                            sustain = !sustain
-                            runCatching { audioEngine.setSustain(sustain) }
-                        },
-                        onMasterVolChange = { v ->
-                            masterVol = v.coerceIn(0f, 1f)
-                            runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-                        },
-                        onMasterVolDone = {
-                            prefs.edit().putFloat("master_vol", masterVol).apply()
-                            saveCurrentSceneSnapshot(activeSceneName)
-                        },
-                        onToggleMute = {
-                            muted = !muted
-                            prefs.edit().putBoolean("master_muted", muted).apply()
-                            if (muted) {
-                                releaseAllPressedNotes()
-                            }
-                            runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-                        },
-                        midiMap = midiMap,
-                        pressedNotes = pressedNotes,
-                        onExecControl = { ctrl -> handleIncomingMidiControl(ctrl, 1f) },
-                        onOpenSlotConfig = { slotIdx -> configSlotIndex = slotIdx },
-                        onOpenSfSelector = { slotIdx -> sfSelectorSlot = slotIdx },
-                        onImportSfForSlot = { slotIdx ->
-                            importTargetSlot = slotIdx
-                            singleSfPickerLauncher.launch(arrayOf("*/*"))
-                        },
-                        onStartMidiLearn = { key, label ->
-                            startMidiLearnFlow(key, label)
-                        },
-                        onLayerChanged = { updated ->
-                            applyLayerToEngine(updated)
-                        },
-                        onSaveAll = {
-                            prefs.edit().putFloat("master_vol", masterVol).apply()
-                            saveMidiMapToPrefs()
-                            saveCurrentSceneSnapshot(activeSceneName)
-                        },
-                        onPressNote = ::pressNote,
-                        onReleaseNote = ::releaseNote,
-                        audioDevices = audioDevices,
-                        selectedAudioId = selectedAudioId,
-                        bufferBursts = bufferBursts,
-                        latencyMs = latencyMs,
-                        onRefreshAudio = ::refreshAudioDevicesList,
-                        onSelectAudioDevice = { devId, bursts ->
-                            selectedAudioId = devId
-                            bufferBursts = bursts
-                            latencyMs = estimateLatencyMs(bursts)
-                            audioMidiConfirmed = false
-                            if (devId > 0) {
-                                prefStore.edit().putInt("preferred_audio_id", devId).apply()
-                                runCatching { audioEngine.setAudioOutputConfig(devId, bursts) }
+
+                    Text(
+                        text = "TELAS",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppMuted
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            0 to "FADERS",
+                            2 to "PIANO",
+                            1 to "SETUPS",
+                            3 to "Apenas YouTube"
+                        ).forEach { (tabIdx, tabTitle) ->
+                            val selected = activeTab == tabIdx
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) AppCyan else AppWell)
+                                    .border(1.dp, if (selected) AppCyan else AppBorder, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        activeTab = tabIdx
+                                        showQuickMenu = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = tabTitle,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (selected) AppInk else AppText
+                                )
                             }
                         }
-                    )
-                }
+                    }
 
-                2 -> {
-                    ColorfulPianoStage(
-                        layers = layers,
-                        visibleFaders = visibleFaders,
-                        midiMap = midiMap,
-                        pressedNotes = pressedNotes,
-                        sustain = sustain,
-                        onToggleSustain = {
-                            sustain = !sustain
-                            runCatching { audioEngine.setSustain(sustain) }
-                        },
-                        onLayerChanged = { updated ->
-                            applyLayerToEngine(updated)
-                        },
-                        onOpenTimbreGallery = { slotIdx ->
-                            sfSelectorSlot = slotIdx
-                        },
-                        onGoToFadersTab = {
-                            activeTab = 0
-                        },
-                        onSaveAll = {
-                            prefs.edit().putFloat("master_vol", masterVol).apply()
-                            saveMidiMapToPrefs()
-                            saveCurrentSceneSnapshot(activeSceneName)
-                            Toast.makeText(context, "Configuração e cena guardadas!", Toast.LENGTH_SHORT).show()
-                        },
-                        onRequestMapTarget = { target ->
-                            startMidiLearnFlow(target.key, target.title)
-                        },
-                        onPressNote = ::pressNote,
-                        onReleaseNote = ::releaseNote
+                    Text(
+                        text = "CONTROLES RÁPIDOS",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppMuted
                     )
-                }
 
-                3 -> {
-                    WebMediaHubScreen(
-                        controller = webHubController
-                    )
-                }
-
-                else -> {
-                    SetupsTab(
-                        timbreCount = timbreOptions.size,
-                        activeSceneName = activeSceneName,
-                        savedScenesCount = savedScenes.size,
-                        soundFontsDirPath = File(context.filesDir, "soundfonts").absolutePath,
-                        activeDownloadIds = activeDownloads.toList(),
-                        isPresetInGallery = { presetName ->
-                            timbreOptions.any { it.presetName.equals(presetName, ignoreCase = true) }
-                        },
-                        onImportSingleSf2 = {
-                            importTargetSlot = null
-                            singleSfPickerLauncher.launch(arrayOf("*/*"))
-                        },
-                        onPickSf2Folder = {
-                            folderPickerLauncher.launch(null)
-                        },
-                        onDownloadPreset = { preset ->
-                            downloadPresetToGallery(preset)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (freeAllSidesMode) AppAmber else AppWell)
+                                .border(1.dp, if (freeAllSidesMode) AppAmber else AppCyan, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    applyScreenOrientation(!freeAllSidesMode)
+                                    showQuickMenu = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = if (freeAllSidesMode) "GIRAR: 4 LADOS" else "GIRAR: EM PÉ",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (freeAllSidesMode) AppInk else AppCyan
+                            )
                         }
-                    )
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(AppWell)
+                                .border(1.dp, if (audioMidiConfirmed) AppGreen else AppCyan, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    showQuickMenu = false
+                                    refreshAudioDevicesList()
+                                    showAudioMidi = true
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = if (audioMidiConfirmed) "ÁUDIO & MIDI OK" else "ÁUDIO & MIDI",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (audioMidiConfirmed) AppGreen else AppCyan
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(AppWell)
+                                .border(1.dp, AppBorder, RoundedCornerShape(8.dp))
+                                .clickable { updateFaderCount(visibleFaders - 1) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "x",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppRedSoft
+                            )
+                        }
+
+                        Text(
+                            text = "$visibleFaders/${layers.size}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppText
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(AppWell)
+                                .border(1.dp, AppGreen, RoundedCornerShape(8.dp))
+                                .clickable { updateFaderCount(visibleFaders + 1) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "+",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppGreen
+                            )
+                        }
+                    }
                 }
             }
         }
