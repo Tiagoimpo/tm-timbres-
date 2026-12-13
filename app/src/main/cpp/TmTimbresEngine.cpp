@@ -5,8 +5,19 @@
 #include <cmath>
 #include <cstring>
 
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnull-pointer-subtraction"
+#endif
+
+#ifndef TSF_IMPLEMENTATION
 #define TSF_IMPLEMENTATION
+#endif
 #include "tsf.h"
+
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 #define LOG_TAG "TmTimbresEngine"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
