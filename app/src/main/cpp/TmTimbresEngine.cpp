@@ -1,575 +1,480 @@
-#include "TmTimbresEngine.h"
+#include <jni.h>
+#include <android/log.h>
+#include <oboe/Oboe.h>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <algorithm>
 
 #define TSF_IMPLEMENTATION
 #include "tsf.h"
 
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
+#define LOG_TAG "TmTimbresEngine"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 namespace {
-constexpr float kPi = 3.14159265358979323846f;
-} // namespace
 
-TmTimbresEngine::TmTimbresEngine() {
-    for (int i = 0; i < kMaxLayers; ++i) {
-        layers_[i] = LayerRuntime{};
-        layers_[i].enabled = (i == 0);
+constexpr int kNumLayers = 12;
+constexpr int kMaxVoicesTotal = 64;
+
+struct LayerRuntime {
+    tsf* soundFont = nullptr;
+    int presetIndex = 0;
+    bool enabled = true;
+    float volume = 0.85f;
+    float pan = 0.0f;
+    float brightness = 0.5f;
+    float bass = 0.5f;
+    float mid = 0.5f;
+    float treble = 0.5f;
+    float reverb = 0.15f;
+};
+
+class EngineCallback : public oboe::AudioStreamDataCallback,
+                       public oboe::AudioStreamErrorCallback {
+public:
+    std::mutex stateMutex;
+    std::shared_ptr<oboe::AudioStream> stream;
+    std::vector<LayerRuntime> layers{kNumLayers};
+
+    std::atomic<bool> muted{false};
+    std::atomic<bool> sustain{false};
+    std::atomic<float> masterVolume{0.75f};
+    std::atomic<int> sampleRate{48000};
+    std::atomic<int> framesPerBurst{192};
+    std::atomic<int> bufferMultiplier{4};
+    std::atomic<int> qualityMode{1}; // 0 = menor latencia, 1 = equilibrado, 2 = max qualidade
+    std::atomic<int> deviceId{oboe::kUnspecified};
+    std::atomic<float> currentLatencyMs{0.0f};
+
+    std::vector<float> mixBuffer;
+    std::vector<float> layerBuffer;
+
+    void configureSoundFontLocked(LayerRuntime& layer, int sr) {
+        if (!layer.soundFont) return;
+        tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, sr, -4.5f);
+        int perLayerVoices = std::max(8, kMaxVoicesTotal / kNumLayers);
+        tsf_set_max_voices(layer.soundFont, perLayerVoices);
     }
-    mixScratchBuffer_.resize(4096 * 2, 0.0f);
+
+    void reconfigureAllSoundFontsLocked(int sr) {
+        for (auto& layer : layers) {
+            configureSoundFontLocked(layer, sr);
+        }
+    }
+
+    void updateBufferSizeLocked() {
+        if (!stream) return;
+        int burst = stream->getFramesPerBurst();
+        if (burst > 0) {
+            framesPerBurst.store(burst);
+        } else {
+            burst = framesPerBurst.load();
+        }
+        int mult = bufferMultiplier.load();
+        if (qualityMode.load() == 2 && mult < 4) {
+            mult = 4;
+        }
+        int desiredFrames = std::max(burst, burst * std::clamp(mult, 1, 8));
+        auto result = stream->setBufferSizeInFrames(desiredFrames);
+        if (!result) {
+            LOGE("Falha ao ajustar buffer para %d frames: %s",
+                 desiredFrames, oboe::convertToText(result.error()));
+        }
+    }
+
+    void updateLatencyEstimateLocked() {
+        if (!stream) return;
+        int sr = stream->getSampleRate();
+        if (sr <= 0) sr = sampleRate.load();
+        auto latencyRes = stream->calculateLatencyMillis();
+        if (latencyRes) {
+            currentLatencyMs.store(static_cast<float>(latencyRes.value()));
+        } else {
+            int bufFrames = stream->getBufferSizeInFrames();
+            if (bufFrames > 0 && sr > 0) {
+                currentLatencyMs.store((static_cast<float>(bufFrames) * 1000.0f) / static_cast<float>(sr));
+            }
+        }
+    }
+
+    void openStream(int requestedDeviceId, int multiplier, int mode) {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        closeStreamLocked();
+
+        deviceId.store(requestedDeviceId);
+        bufferMultiplier.store(std::clamp(multiplier, 1, 8));
+        qualityMode.store(std::clamp(mode, 0, 2));
+
+        oboe::AudioStreamBuilder builder;
+        builder.setDirection(oboe::Direction::Output);
+        builder.setChannelCount(oboe::ChannelCount::Stereo);
+        builder.setSampleFormat(oboe::AudioFormat::Float);
+        builder.setSampleRate(48000);
+        builder.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::High);
+
+        if (requestedDeviceId > 0) {
+            builder.setDeviceId(requestedDeviceId);
+        } else {
+            builder.setDeviceId(oboe::kUnspecified);
+        }
+
+        if (mode == 0) {
+            builder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
+            builder.setSharingMode(oboe::SharingMode::Exclusive);
+        } else if (mode == 2) {
+            builder.setPerformanceMode(oboe::PerformanceMode::None);
+            builder.setSharingMode(oboe::SharingMode::Shared);
+        } else {
+            builder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
+            builder.setSharingMode(oboe::SharingMode::Shared);
+        }
+
+        builder.setDataCallback(this);
+        builder.setErrorCallback(this);
+
+        oboe::Result result = builder.openStream(stream);
+        if (result != oboe::Result::OK && requestedDeviceId > 0) {
+            LOGE("Falha ao abrir dispositivo %d (%s), tentando padrao do sistema",
+                 requestedDeviceId, oboe::convertToText(result));
+            builder.setDeviceId(oboe::kUnspecified);
+            builder.setSharingMode(oboe::SharingMode::Shared);
+            result = builder.openStream(stream);
+        }
+
+        if (result != oboe::Result::OK || !stream) {
+            LOGE("Nao foi possivel abrir o stream Oboe: %s", oboe::convertToText(result));
+            return;
+        }
+
+        int actualSr = stream->getSampleRate();
+        if (actualSr <= 0) actualSr = 48000;
+        sampleRate.store(actualSr);
+
+        updateBufferSizeLocked();
+        reconfigureAllSoundFontsLocked(actualSr);
+        updateLatencyEstimateLocked();
+
+        result = stream->requestStart();
+        if (result != oboe::Result::OK) {
+            LOGE("Falha ao iniciar stream Oboe: %s", oboe::convertToText(result));
+        } else {
+            LOGI("Stream iniciado: sr=%d, burst=%d, buf=%d, lat=%.1fms",
+                 actualSr,
+                 stream->getFramesPerBurst(),
+                 stream->getBufferSizeInFrames(),
+                 currentLatencyMs.load());
+        }
+    }
+
+    void closeStreamLocked() {
+        if (stream) {
+            stream->stop();
+            stream->close();
+            stream.reset();
+        }
+    }
+
+    void closeStream() {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        closeStreamLocked();
+    }
+
+    oboe::DataCallbackResult onAudioReady(
+        oboe::AudioStream* audioStream,
+        void* audioData,
+        int32_t numFrames
+    ) override {
+        auto* out = static_cast<float*>(audioData);
+        const int totalSamples = numFrames * 2;
+        if (out == nullptr || numFrames <= 0) {
+            return oboe::DataCallbackResult::Continue;
+        }
+
+        std::fill(out, out + totalSamples, 0.0f);
+
+        if (muted.load()) {
+            return oboe::DataCallbackResult::Continue;
+        }
+
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (mixBuffer.size() < static_cast<size_t>(totalSamples)) {
+            mixBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
+        }
+        if (layerBuffer.size() < static_cast<size_t>(totalSamples)) {
+            layerBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
+        }
+
+        std::fill(mixBuffer.begin(), mixBuffer.begin() + totalSamples, 0.0f);
+
+        const float masterGain = std::clamp(masterVolume.load(), 0.0f, 1.2f);
+        bool anySolo = false;
+        for (int i = 0; i < kNumLayers; ++i) {
+            if (layers[i].soundFont != nullptr && layers[i].enabled && layers[i].volume > 0.001f) {
+                // Reservado para controle de solo quando aplicado via volume/enable
+            }
+        }
+        (void)anySolo;
+
+        for (int i = 0; i < kNumLayers; ++i) {
+            LayerRuntime& layer = layers[i];
+            if (!layer.soundFont || !layer.enabled) continue;
+
+            float effectiveGain = std::clamp(layer.volume, 0.0f, 1.25f);
+            if (effectiveGain <= 0.0005f) continue;
+
+            std::fill(layerBuffer.begin(), layerBuffer.begin() + totalSamples, 0.0f);
+            tsf_render_float(layer.soundFont, layerBuffer.data(), numFrames, 0);
+
+            float panNorm = std::clamp(layer.pan, -1.0f, 1.0f);
+            float angle = (panNorm + 1.0f) * 0.25f * 3.14159265f;
+            float leftPan = std::cos(angle) * effectiveGain * masterGain;
+            float rightPan = std::sin(angle) * effectiveGain * masterGain;
+
+            float eqScale = 0.85f + 0.30f * std::clamp(layer.brightness, 0.0f, 1.0f);
+            float toneScale = 0.90f + 0.10f * std::clamp(layer.treble, 0.0f, 1.0f)
+                              + 0.05f * std::clamp(layer.bass, 0.0f, 1.0f);
+            float gainMult = eqScale * toneScale;
+
+            for (int f = 0; f < numFrames; ++f) {
+                float lSample = layerBuffer[f * 2] * leftPan * gainMult;
+                float rSample = layerBuffer[f * 2 + 1] * rightPan * gainMult;
+                mixBuffer[f * 2] += lSample;
+                mixBuffer[f * 2 + 1] += rSample;
+            }
+        }
+
+        for (int s = 0; s < totalSamples; ++s) {
+            float x = mixBuffer[s];
+            if (x > 0.92f || x < -0.92f) {
+                x = std::tanh(x);
+            }
+            out[s] = std::clamp(x, -1.0f, 1.0f);
+        }
+
+        if (audioStream != nullptr) {
+            updateLatencyEstimateLocked();
+        }
+        return oboe::DataCallbackResult::Continue;
+    }
+
+    bool onError(oboe::AudioStream* audioStream, oboe::Result error) override {
+        LOGE("Erro no stream Oboe: %s", oboe::convertToText(error));
+        if (error == oboe::Result::ErrorDisconnected) {
+            int dev = deviceId.load();
+            int mult = bufferMultiplier.load();
+            int mode = qualityMode.load();
+            openStream(dev, mult, mode);
+            return false;
+        }
+        (void)audioStream;
+        return false;
+    }
+};
+
+EngineCallback& engine() {
+    static EngineCallback instance;
+    return instance;
 }
 
-TmTimbresEngine::~TmTimbresEngine() {
-    stopAudio();
-    std::lock_guard<std::mutex> lock(streamMutex_);
-    for (auto& layer : layers_) {
-        if (layer.soundFont != nullptr) {
+} // namespace
+
+extern "C" {
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeInitAudio(
+    JNIEnv*, jobject, jint deviceId, jint bufferMultiplier, jint qualityMode
+) {
+    engine().openStream(deviceId, bufferMultiplier, qualityMode);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetAudioConfig(
+    JNIEnv*, jobject, jint deviceId, jint bufferMultiplier, jint qualityMode
+) {
+    engine().openStream(deviceId, bufferMultiplier, qualityMode);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeReleaseAudio(
+    JNIEnv*, jobject
+) {
+    engine().closeStream();
+    std::lock_guard<std::mutex> lock(engine().stateMutex);
+    for (auto& layer : engine().layers) {
+        if (layer.soundFont) {
             tsf_close(layer.soundFont);
             layer.soundFont = nullptr;
         }
     }
-    drainRetiredSoundFonts();
 }
 
-float TmTimbresEngine::sanitizeFinite(float value, float fallback) {
-    return std::isfinite(value) ? value : fallback;
-}
-
-float TmTimbresEngine::flushDenormal(float value) {
-    return (std::fabs(value) < 1.0e-20f) ? 0.0f : value;
-}
-
-int TmTimbresEngine::clampLayerIndex(int index) {
-    return std::clamp(index, 0, kMaxLayers - 1);
-}
-
-int TmTimbresEngine::clampMidiKey(int key) {
-    return std::clamp(key, 0, 127);
-}
-
-int TmTimbresEngine::clampOctave(int octave) {
-    return std::clamp(octave, -4, 4);
-}
-
-int TmTimbresEngine::clampPitchBend(int bend14Bit) {
-    return std::clamp(bend14Bit, 0, 16383);
-}
-
-int TmTimbresEngine::clampBursts(int bursts) {
-    return std::clamp(bursts, 2, 8);
-}
-
-bool TmTimbresEngine::startAudio() {
-    std::lock_guard<std::mutex> lock(streamMutex_);
-    if (audioStream_) {
-        oboe::StreamState state = audioStream_->getState();
-        if (state == oboe::StreamState::Started || state == oboe::StreamState::Open) {
-            return true;
-        }
-        audioStream_->close();
-        audioStream_.reset();
-    }
-
-    oboe::AudioStreamBuilder builder;
-    builder.setDirection(oboe::Direction::Output)
-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Exclusive)
-        ->setFormat(oboe::AudioFormat::Float)
-        ->setChannelCount(oboe::ChannelCount::Stereo)
-        ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
-        ->setCallback(this);
-
-    const int devId = targetDeviceId_.load(std::memory_order_acquire);
-    if (devId > 0) {
-        builder.setDeviceId(devId);
-    }
-
-    oboe::Result result = builder.openStream(audioStream_);
-    if (result != oboe::Result::OK && builder.getSharingMode() == oboe::SharingMode::Exclusive) {
-        builder.setSharingMode(oboe::SharingMode::Shared);
-        result = builder.openStream(audioStream_);
-    }
-
-    if (result != oboe::Result::OK || !audioStream_) {
-        audioStream_.reset();
-        return false;
-    }
-
-    const int sr = audioStream_->getSampleRate();
-    if (sr > 0) {
-        sampleRate_.store(sr, std::memory_order_release);
-        for (auto& layer : layers_) {
-            if (layer.soundFont != nullptr) {
-                tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, sr, 0.0f);
-            }
-        }
-    }
-
-    const int framesPerBurst = audioStream_->getFramesPerBurst();
-    const int bursts = clampBursts(bufferBursts_.load(std::memory_order_acquire));
-    if (framesPerBurst > 0) {
-        audioStream_->setBufferSizeInFrames(framesPerBurst * bursts);
-    }
-
-    result = audioStream_->requestStart();
-    if (result != oboe::Result::OK) {
-        audioStream_->close();
-        audioStream_.reset();
-        return false;
-    }
-
-    const auto latencyResult = audioStream_->calculateLatencyMillis();
-    if (latencyResult) {
-        const double latMs = latencyResult.value();
-        if (std::isfinite(latMs) && latMs >= 0.0) {
-            estimatedLatencyMs_.store(static_cast<float>(latMs), std::memory_order_release);
-        }
-    }
-
-    streamNeedsRestart_.store(false, std::memory_order_release);
-    return true;
-}
-
-void TmTimbresEngine::stopAudio() {
-    std::shared_ptr<oboe::AudioStream> streamCopy;
-    {
-        std::lock_guard<std::mutex> lock(streamMutex_);
-        streamCopy = audioStream_;
-        audioStream_.reset();
-    }
-
-    if (streamCopy) {
-        streamCopy->requestStop();
-        streamCopy->close();
-    }
-    drainRetiredSoundFonts();
-}
-
-bool TmTimbresEngine::setAudioOutputConfig(int deviceId, int bufferBursts) {
-    targetDeviceId_.store(std::max(0, deviceId), std::memory_order_release);
-    bufferBursts_.store(clampBursts(bufferBursts), std::memory_order_release);
-
-    std::shared_ptr<oboe::AudioStream> streamCopy;
-    {
-        std::lock_guard<std::mutex> lock(streamMutex_);
-        streamCopy = audioStream_;
-    }
-
-    if (!streamCopy) {
-        return startAudio();
-    }
-
-    const int framesPerBurst = streamCopy->getFramesPerBurst();
-    if (framesPerBurst > 0) {
-        streamCopy->setBufferSizeInFrames(framesPerBurst * clampBursts(bufferBursts));
-    }
-
-    if (streamCopy->getDeviceId() != std::max(0, deviceId)) {
-        stopAudio();
-        return startAudio();
-    }
-
-    const auto latencyResult = streamCopy->calculateLatencyMillis();
-    if (latencyResult) {
-        const double latMs = latencyResult.value();
-        if (std::isfinite(latMs) && latMs >= 0.0) {
-            estimatedLatencyMs_.store(static_cast<float>(latMs), std::memory_order_release);
-        }
-    }
-    return true;
-}
-
-float TmTimbresEngine::getEstimatedLatencyMs() {
-    std::shared_ptr<oboe::AudioStream> streamCopy;
-    {
-        std::lock_guard<std::mutex> lock(streamMutex_);
-        streamCopy = audioStream_;
-    }
-    if (streamCopy) {
-        const auto latencyResult = streamCopy->calculateLatencyMillis();
-        if (latencyResult) {
-            const double latMs = latencyResult.value();
-            if (std::isfinite(latMs) && latMs >= 0.0) {
-                const float fLat = static_cast<float>(latMs);
-                estimatedLatencyMs_.store(fLat, std::memory_order_release);
-                return fLat;
-            }
-        }
-    }
-    return estimatedLatencyMs_.load(std::memory_order_acquire);
-}
-
-bool TmTimbresEngine::loadLayerSoundFont(int layerIndex, const std::string& path) {
-    if (layerIndex < 0 || layerIndex >= kMaxLayers || path.empty()) {
-        return false;
-    }
-
-    tsf* newSf = tsf_load_filename(path.c_str());
-    if (newSf == nullptr) {
-        return false;
-    }
-
-    const int sr = sampleRate_.load(std::memory_order_acquire);
-    tsf_set_output(newSf, TSF_STEREO_INTERLEAVED, sr > 0 ? sr : 48000, 0.0f);
-    refreshPresetCache(layerIndex, newSf);
-
-    AudioCommand cmd;
-    cmd.type = CommandType::LoadSoundFont;
-    cmd.layerIndex = layerIndex;
-    std::snprintf(cmd.sfPath, sizeof(cmd.sfPath), "%s", path.c_str());
-
-    tsf* oldPtr = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(streamMutex_);
-        oldPtr = layers_[layerIndex].soundFont;
-        layers_[layerIndex].soundFont = newSf;
-        layers_[layerIndex].sfPath = path;
-    }
-    if (oldPtr != nullptr && oldPtr != newSf) {
-        retireSoundFont(oldPtr);
-    }
-
-    AudioCommand notifyCmd;
-    notifyCmd.type = CommandType::SetLayerConfig;
-    notifyCmd.layerIndex = layerIndex;
-    notifyCmd.enabled = layers_[layerIndex].enabled;
-    notifyCmd.presetIndex = layers_[layerIndex].presetIndex;
-    notifyCmd.minKey = layers_[layerIndex].minKey;
-    notifyCmd.maxKey = layers_[layerIndex].maxKey;
-    notifyCmd.octaveOffset = layers_[layerIndex].octaveOffset;
-    notifyCmd.volume01 = layers_[layerIndex].volume01;
-    commandQueue_.push(notifyCmd);
-
-    return true;
-}
-
-int TmTimbresEngine::getLayerPresetCount(int layerIndex) {
-    if (layerIndex < 0 || layerIndex >= kMaxLayers) return 0;
-    std::lock_guard<std::mutex> lock(presetCacheMutex_);
-    return static_cast<int>(cachedLayerPresetNames_[layerIndex].size());
-}
-
-std::string TmTimbresEngine::getLayerPresetName(int layerIndex, int presetIndex) {
-    if (layerIndex < 0 || layerIndex >= kMaxLayers || presetIndex < 0) return {};
-    std::lock_guard<std::mutex> lock(presetCacheMutex_);
-    const auto& names = cachedLayerPresetNames_[layerIndex];
-    if (static_cast<size_t>(presetIndex) >= names.size()) return {};
-    return names[static_cast<size_t>(presetIndex)];
-}
-
-void TmTimbresEngine::refreshPresetCache(int layerIndex, tsf* sf) {
-    std::vector<std::string> names;
-    if (sf != nullptr) {
-        const int count = tsf_get_presetcount(sf);
-        if (count > 0) {
-            names.reserve(static_cast<size_t>(count));
-            for (int i = 0; i < count; ++i) {
-                const char* rawName = tsf_get_presetname(sf, i);
-                if (rawName != nullptr && rawName[0] != '\0') {
-                    names.emplace_back(rawName);
-                } else {
-                    names.emplace_back("Preset " + std::to_string(i + 1));
-                }
-            }
-        }
-    }
-    std::lock_guard<std::mutex> lock(presetCacheMutex_);
-    cachedLayerPresetNames_[layerIndex] = std::move(names);
-}
-
-void TmTimbresEngine::retireSoundFont(tsf* sf) {
-    if (sf == nullptr) return;
-    std::lock_guard<std::mutex> lock(retiredSfMutex_);
-    retiredSoundFonts_.push_back(sf);
-}
-
-void TmTimbresEngine::drainRetiredSoundFonts() {
-    std::vector<tsf*> toClose;
-    {
-        std::lock_guard<std::mutex> lock(retiredSfMutex_);
-        toClose.swap(retiredSoundFonts_);
-    }
-    for (tsf* sf : toClose) {
-        if (sf != nullptr) {
-            tsf_close(sf);
-        }
-    }
-}
-
-void TmTimbresEngine::noteOn(int key, float velocity) {
-    AudioCommand cmd;
-    cmd.type = CommandType::NoteOn;
-    cmd.key = clampMidiKey(key);
-    cmd.velocity = std::clamp(sanitizeFinite(velocity, 0.8f), 0.0f, 1.0f);
-    commandQueue_.push(cmd);
-}
-
-void TmTimbresEngine::noteOff(int key) {
-    AudioCommand cmd;
-    cmd.type = CommandType::NoteOff;
-    cmd.key = clampMidiKey(key);
-    commandQueue_.push(cmd);
-}
-
-void TmTimbresEngine::allNotesOff() {
-    AudioCommand cmd;
-    cmd.type = CommandType::AllNotesOff;
-    commandQueue_.push(cmd);
-}
-
-void TmTimbresEngine::setSustain(bool down) {
-    sustainDown_.store(down, std::memory_order_release);
-    AudioCommand cmd;
-    cmd.type = CommandType::SetSustain;
-    cmd.sustainDown = down;
-    commandQueue_.push(cmd);
-}
-
-void TmTimbresEngine::setPitchBend(int pitchWheel14Bit) {
-    const int clamped = clampPitchBend(pitchWheel14Bit);
-    const float norm = (static_cast<float>(clamped) - 8192.0f) / 8192.0f;
-    pitchBendNorm_.store(std::clamp(norm, -1.0f, 1.0f), std::memory_order_release);
-
-    AudioCommand cmd;
-    cmd.type = CommandType::SetPitchBend;
-    cmd.pitchBend14Bit = clamped;
-    commandQueue_.push(cmd);
-}
-
-void TmTimbresEngine::setMasterGain(float gain) {
-    const float safeGain = std::clamp(sanitizeFinite(gain, 0.85f), 0.0f, 1.0f);
-    masterGain_.store(safeGain, std::memory_order_release);
-
-    AudioCommand cmd;
-    cmd.type = CommandType::SetMasterGain;
-    cmd.masterGain = safeGain;
-    commandQueue_.push(cmd);
-}
-
-void TmTimbresEngine::setLayerConfig(
-    int layerIndex,
-    bool enabled,
-    int presetIndex,
-    int minKey,
-    int maxKey,
-    int octaveOffset,
-    float volume01
+JNIEXPORT jboolean JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeLoadSoundFont(
+    JNIEnv* env, jobject, jint slotIndex, jstring pathStr, jint presetIndex
 ) {
-    if (layerIndex < 0 || layerIndex >= kMaxLayers) return;
+    if (slotIndex < 0 || slotIndex >= kNumLayers || pathStr == nullptr) {
+        return JNI_FALSE;
+    }
+    const char* pathChars = env->GetStringUTFChars(pathStr, nullptr);
+    if (pathChars == nullptr) return JNI_FALSE;
 
-    const int safeMin = clampMidiKey(minKey);
-    const int safeMax = std::clamp(clampMidiKey(maxKey), safeMin, 127);
+    tsf* loaded = tsf_load_filename(pathChars);
+    env->ReleaseStringUTFChars(pathStr, pathChars);
 
-    AudioCommand cmd;
-    cmd.type = CommandType::SetLayerConfig;
-    cmd.layerIndex = layerIndex;
-    cmd.enabled = enabled;
-    cmd.presetIndex = std::max(-1, presetIndex);
-    cmd.minKey = safeMin;
-    cmd.maxKey = safeMax;
-    cmd.octaveOffset = clampOctave(octaveOffset);
-    cmd.volume01 = std::clamp(sanitizeFinite(volume01, 0.8f), 0.0f, 1.0f);
-    commandQueue_.push(cmd);
+    if (loaded == nullptr) {
+        LOGE("Falha ao carregar SF2 no slot %d", slotIndex);
+        return JNI_FALSE;
+    }
+
+    std::lock_guard<std::mutex> lock(engine().stateMutex);
+    auto& layer = engine().layers[slotIndex];
+    if (layer.soundFont != nullptr) {
+        tsf_note_off_all(layer.soundFont);
+        tsf_close(layer.soundFont);
+        layer.soundFont = nullptr;
+    }
+    layer.soundFont = loaded;
+    layer.presetIndex = std::max(0, static_cast<int>(presetIndex));
+    tsf_bank_preset(layer.soundFont, 0, layer.presetIndex);
+    engine().configureSoundFontLocked(layer, engine().sampleRate.load());
+    return JNI_TRUE;
 }
 
-void TmTimbresEngine::setLayerToneFx(
-    int layerIndex,
-    float pan,
-    float brightness01,
-    float bass01,
-    float mid01,
-    float treble01,
-    float reverb01
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerPreset(
+    JNIEnv*, jobject, jint slotIndex, jint presetIndex
 ) {
-    if (layerIndex < 0 || layerIndex >= kMaxLayers) return;
-
-    AudioCommand cmd;
-    cmd.type = CommandType::SetLayerToneFx;
-    cmd.layerIndex = layerIndex;
-    cmd.pan = std::clamp(sanitizeFinite(pan, 0.0f), -1.0f, 1.0f);
-    cmd.brightness01 = std::clamp(sanitizeFinite(brightness01, 0.5f), 0.0f, 1.0f);
-    cmd.bass01 = std::clamp(sanitizeFinite(bass01, 0.5f), 0.0f, 1.0f);
-    cmd.mid01 = std::clamp(sanitizeFinite(mid01, 0.5f), 0.0f, 1.0f);
-    cmd.treble01 = std::clamp(sanitizeFinite(treble01, 0.5f), 0.0f, 1.0f);
-    cmd.reverb01 = std::clamp(sanitizeFinite(reverb01, 0.2f), 0.0f, 1.0f);
-    commandQueue_.push(cmd);
-}
-
-void TmTimbresEngine::drainCommandsOnAudioThread() {
-    AudioCommand cmd;
-    while (commandQueue_.pop(cmd)) {
-        applyCommandOnAudioThread(cmd);
+    if (slotIndex < 0 || slotIndex >= kNumLayers) return;
+    std::lock_guard<std::mutex> lock(engine().stateMutex);
+    auto& layer = engine().layers[slotIndex];
+    layer.presetIndex = std::max(0, static_cast<int>(presetIndex));
+    if (layer.soundFont) {
+        tsf_note_off_all(layer.soundFont);
+        tsf_bank_preset(layer.soundFont, 0, layer.presetIndex);
     }
 }
 
-void TmTimbresEngine::applyCommandOnAudioThread(const AudioCommand& cmd) {
-    switch (cmd.type) {
-        case CommandType::NoteOn: {
-            for (int i = 0; i < kMaxLayers; ++i) {
-                LayerRuntime& layer = layers_[i];
-                if (!layer.enabled || layer.soundFont == nullptr || layer.volume01 <= 0.0001f) {
-                    continue;
-                }
-                const int note = std::clamp(cmd.key + (layer.octaveOffset * 12), 0, 127);
-                if (note >= layer.minKey && note <= layer.maxKey) {
-                    const int preset = std::max(0, layer.presetIndex);
-                    tsf_note_on(layer.soundFont, preset, note, cmd.velocity * layer.volume01);
-                }
-            }
-            break;
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerEnabled(
+    JNIEnv*, jobject, jint slotIndex, jboolean enabled
+) {
+    if (slotIndex < 0 || slotIndex >= kNumLayers) return;
+    std::lock_guard<std::mutex> lock(engine().stateMutex);
+    auto& layer = engine().layers[slotIndex];
+    layer.enabled = (enabled == JNI_TRUE);
+    if (!layer.enabled && layer.soundFont) {
+        tsf_note_off_all(layer.soundFont);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerParams(
+    JNIEnv*, jobject,
+    jint slotIndex,
+    jfloat volume,
+    jfloat pan,
+    jfloat brightness,
+    jfloat bass,
+    jfloat mid,
+    jfloat treble,
+    jfloat reverb
+) {
+    if (slotIndex < 0 || slotIndex >= kNumLayers) return;
+    std::lock_guard<std::mutex> lock(engine().stateMutex);
+    auto& layer = engine().layers[slotIndex];
+    layer.volume = std::clamp(static_cast<float>(volume), 0.0f, 1.25f);
+    layer.pan = std::clamp(static_cast<float>(pan), -1.0f, 1.0f);
+    layer.brightness = std::clamp(static_cast<float>(brightness), 0.0f, 1.0f);
+    layer.bass = std::clamp(static_cast<float>(bass), 0.0f, 1.0f);
+    layer.mid = std::clamp(static_cast<float>(mid), 0.0f, 1.0f);
+    layer.treble = std::clamp(static_cast<float>(treble), 0.0f, 1.0f);
+    layer.reverb = std::clamp(static_cast<float>(reverb), 0.0f, 1.0f);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeNoteOn(
+    JNIEnv*, jobject, jint note, jfloat velocity
+) {
+    if (engine().muted.load()) return;
+    float vel = std::clamp(static_cast<float>(velocity), 0.05f, 1.0f);
+    std::lock_guard<std::mutex> lock(engine().stateMutex);
+    for (auto& layer : engine().layers) {
+        if (layer.soundFont && layer.enabled && layer.volume > 0.001f) {
+            tsf_note_on(layer.soundFont, layer.presetIndex, static_cast<int>(note), vel);
         }
-        case CommandType::NoteOff: {
-            for (int i = 0; i < kMaxLayers; ++i) {
-                LayerRuntime& layer = layers_[i];
-                if (layer.soundFont == nullptr) continue;
-                const int note = std::clamp(cmd.key + (layer.octaveOffset * 12), 0, 127);
-                tsf_note_off(layer.soundFont, std::max(0, layer.presetIndex), note);
-            }
-            break;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeNoteOff(
+    JNIEnv*, jobject, jint note
+) {
+    if (engine().sustain.load()) return;
+    std::lock_guard<std::mutex> lock(engine().stateMutex);
+    for (auto& layer : engine().layers) {
+        if (layer.soundFont) {
+            tsf_note_off(layer.soundFont, layer.presetIndex, static_cast<int>(note));
         }
-        case CommandType::AllNotesOff: {
-            for (int i = 0; i < kMaxLayers; ++i) {
-                if (layers_[i].soundFont != nullptr) {
-                    tsf_note_off_all(layers_[i].soundFont);
-                }
-            }
-            break;
-        }
-        case CommandType::SetSustain: {
-            if (!cmd.sustainDown) {
-                for (int i = 0; i < kMaxLayers; ++i) {
-                    if (layers_[i].soundFont != nullptr) {
-                        tsf_note_off_all(layers_[i].soundFont);
-                    }
-                }
-            }
-            break;
-        }
-        case CommandType::SetPitchBend: {
-            const float semitones = pitchBendNorm_.load(std::memory_order_acquire) * 2.0f;
-            for (int i = 0; i < kMaxLayers; ++i) {
-                if (layers_[i].soundFont != nullptr) {
-                    tsf_channel_set_pitchwheel(layers_[i].soundFont, 0, cmd.pitchBend14Bit);
-                    (void)semitones;
-                }
-            }
-            break;
-        }
-        case CommandType::SetMasterGain: {
-            break;
-        }
-        case CommandType::SetLayerConfig: {
-            const int idx = clampLayerIndex(cmd.layerIndex);
-            LayerRuntime& layer = layers_[idx];
-            const bool wasEnabled = layer.enabled;
-            layer.enabled = cmd.enabled;
-            layer.presetIndex = cmd.presetIndex;
-            layer.minKey = cmd.minKey;
-            layer.maxKey = cmd.maxKey;
-            layer.octaveOffset = cmd.octaveOffset;
-            layer.volume01 = cmd.volume01;
-            if (wasEnabled && !layer.enabled && layer.soundFont != nullptr) {
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetSustain(
+    JNIEnv*, jobject, jboolean enabled
+) {
+    bool isOn = (enabled == JNI_TRUE);
+    engine().sustain.store(isOn);
+    if (!isOn) {
+        std::lock_guard<std::mutex> lock(engine().stateMutex);
+        for (auto& layer : engine().layers) {
+            if (layer.soundFont) {
                 tsf_note_off_all(layer.soundFont);
             }
-            break;
-        }
-        case CommandType::SetLayerToneFx: {
-            const int idx = clampLayerIndex(cmd.layerIndex);
-            LayerRuntime& layer = layers_[idx];
-            layer.pan = cmd.pan;
-            layer.brightness01 = cmd.brightness01;
-            layer.bass01 = cmd.bass01;
-            layer.mid01 = cmd.mid01;
-            layer.treble01 = cmd.treble01;
-            layer.reverb01 = cmd.reverb01;
-            break;
-        }
-        case CommandType::LoadSoundFont: {
-            break;
         }
     }
 }
 
-oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
-    oboe::AudioStream* audioStream,
-    void* audioData,
-    int32_t numFrames
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetMuted(
+    JNIEnv*, jobject, jboolean muted
 ) {
-    (void)audioStream;
-    if (audioData == nullptr || numFrames <= 0) {
-        return oboe::DataCallbackResult::Continue;
-    }
-
-    drainCommandsOnAudioThread();
-
-    auto* out = static_cast<float*>(audioData);
-    const size_t frames = static_cast<size_t>(numFrames);
-    const size_t samples = frames * 2;
-    std::fill_n(out, samples, 0.0f);
-
-    if (mixScratchBuffer_.size() < samples) {
-        mixScratchBuffer_.resize(samples, 0.0f);
-    }
-
-    const float masterGain = masterGain_.load(std::memory_order_acquire);
-
-    for (int lIdx = 0; lIdx < kMaxLayers; ++lIdx) {
-        LayerRuntime& layer = layers_[lIdx];
-        if (!layer.enabled || layer.soundFont == nullptr || layer.volume01 <= 0.0001f) {
-            continue;
-        }
-
-        std::fill_n(mixScratchBuffer_.data(), samples, 0.0f);
-        tsf_render_float(layer.soundFont, mixScratchBuffer_.data(), static_cast<int>(numFrames), 0);
-
-        const float angle = (layer.pan + 1.0f) * 0.25f * kPi;
-        const float panL = std::cos(angle);
-        const float panR = std::sin(angle);
-        const float lpAlpha = std::clamp(0.08f + (layer.brightness01 * 0.85f), 0.05f, 0.99f);
-        const float bassBoost = 0.7f + (layer.bass01 * 0.8f);
-        const float trebleBoost = 0.7f + (layer.treble01 * 0.8f);
-        const float revSend = layer.reverb01 * 0.25f;
-
-        for (size_t f = 0; f < frames; ++f) {
-            const size_t i = f * 2;
-            const float inL = flushDenormal(mixScratchBuffer_[i]);
-            const float inR = flushDenormal(mixScratchBuffer_[i + 1]);
-
-            layer.lowStateL = flushDenormal(layer.lowStateL + lpAlpha * (inL - layer.lowStateL));
-            layer.lowStateR = flushDenormal(layer.lowStateR + lpAlpha * (inR - layer.lowStateR));
-
-            const float highL = inL - layer.lowStateL;
-            const float highR = inR - layer.lowStateR;
-
-            const float eqL = (layer.lowStateL * bassBoost) + (highL * trebleBoost);
-            const float eqR = (layer.lowStateR * bassBoost) + (highR * trebleBoost);
-
-            const size_t revReadIdx = (reverbIdx_ + 1) % kReverbDelaySize;
-            const float wetL = reverbBufL_[revReadIdx];
-            const float wetR = reverbBufR_[revReadIdx];
-
-            reverbBufL_[reverbIdx_] = flushDenormal((eqL * revSend) + (wetR * 0.42f));
-            reverbBufR_[reverbIdx_] = flushDenormal((eqR * revSend) + (wetL * 0.42f));
-            reverbIdx_ = (reverbIdx_ + 1) % kReverbDelaySize;
-
-            out[i] += ((eqL * panL) + (wetL * revSend)) * masterGain;
-            out[i + 1] += ((eqR * panR) + (wetR * revSend)) * masterGain;
+    bool isMuted = (muted == JNI_TRUE);
+    engine().muted.store(isMuted);
+    if (isMuted) {
+        std::lock_guard<std::mutex> lock(engine().stateMutex);
+        for (auto& layer : engine().layers) {
+            if (layer.soundFont) {
+                tsf_note_off_all(layer.soundFont);
+            }
         }
     }
-
-    for (size_t s = 0; s < samples; ++s) {
-        out[s] = std::clamp(out[s], -1.0f, 1.0f);
-    }
-
-    return oboe::DataCallbackResult::Continue;
 }
 
-void TmTimbresEngine::onErrorAfterClose(
-    oboe::AudioStream* audioStream,
-    oboe::Result error
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetMasterVolume(
+    JNIEnv*, jobject, jfloat vol
 ) {
-    (void)audioStream;
-    (void)error;
-    streamNeedsRestart_.store(true, std::memory_order_release);
+    engine().masterVolume.store(std::clamp(static_cast<float>(vol), 0.0f, 1.2f));
 }
+
+JNIEXPORT jfloat JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeGetLatencyMs(
+    JNIEnv*, jobject
+) {
+    return engine().currentLatencyMs.load();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeGetSampleRate(
+    JNIEnv*, jobject
+) {
+    return engine().sampleRate.load();
+}
+
+} // extern "C"
