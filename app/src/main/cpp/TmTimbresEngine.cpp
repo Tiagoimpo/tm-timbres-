@@ -138,7 +138,7 @@ bool TmTimbresEngine::configureStream(int requestedDeviceId, int multiplier, int
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output);
     builder.setChannelCount(oboe::ChannelCount::Stereo);
-    builder.setSampleFormat(oboe::AudioFormat::Float);
+    builder.setFormat(oboe::AudioFormat::Float);
     builder.setSampleRate(48000);
     builder.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::High);
 
@@ -226,7 +226,7 @@ bool TmTimbresEngine::loadLayerSoundFont(int layerIndex, const char* path) {
 
     tsf* loaded = tsf_load_filename(path);
     if (loaded == nullptr) {
-        LOGE("Falha ao carregar SF2 no slot %d: %s", layerIndex, path);
+        LOGE("Falha ao carregar SF2 no slot %d: %s", slotIndex, path);
         return false;
     }
 
