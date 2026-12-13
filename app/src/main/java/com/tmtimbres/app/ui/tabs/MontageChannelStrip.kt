@@ -113,15 +113,16 @@ private fun SlimMontageFaderWithPairedKnobs(
     val reverbKey = "slot_${chNum}_reverb"
 
     val isVolLearning = activeMidiKey == volKey
+    val knobSize = 42.dp
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .width(46.dp)
+                .width(52.dp)
                 .fillMaxHeight()
                 .combinedClickable(
                     onClick = {},
@@ -141,9 +142,9 @@ private fun SlimMontageFaderWithPairedKnobs(
                     onValueChangeFinished()
                 },
                 accentColor = if (isVolLearning) StripGreen else faderAccent,
-                trackWidth = 12.dp,
-                knobWidth = 38.dp,
-                knobHeight = 20.dp,
+                trackWidth = 14.dp,
+                knobWidth = 42.dp,
+                knobHeight = 22.dp,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -169,7 +170,7 @@ private fun SlimMontageFaderWithPairedKnobs(
             listOf("+6", "0", "-12", "-24").forEach { mark ->
                 Text(
                     text = mark,
-                    fontSize = 6.sp,
+                    fontSize = 6.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = StripMuted
                 )
@@ -183,10 +184,9 @@ private fun SlimMontageFaderWithPairedKnobs(
                 .clip(StripPanelShape)
                 .background(StripWell)
                 .border(0.7.dp, StripBorder, StripPanelShape)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 4.dp, vertical = 5.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.SpaceEvenly
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -197,7 +197,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     label = "PAN:$panLabel",
                     value01 = ((panValue + 1f) * 0.5f).coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == panKey) StripGreen else StripMagenta,
-                    knobSize = 32.dp,
+                    knobSize = knobSize,
                     isLearningMidi = activeMidiKey == panKey,
                     onChange01 = { norm -> onChangePan((norm * 2f) - 1f) },
                     onResetCenter = { onChangePan(0f) },
@@ -216,7 +216,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     label = "BRILHO",
                     value01 = brightValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == toneKey) StripGreen else accentColor,
-                    knobSize = 32.dp,
+                    knobSize = knobSize,
                     isLearningMidi = activeMidiKey == toneKey,
                     onChange01 = onChangeBright,
                     onResetCenter = { onChangeBright(0.55f) },
@@ -241,7 +241,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     label = "GRAVE",
                     value01 = bassValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == bassKey) StripGreen else StripGreen,
-                    knobSize = 32.dp,
+                    knobSize = knobSize,
                     isLearningMidi = activeMidiKey == bassKey,
                     onChange01 = onChangeBass,
                     onResetCenter = { onChangeBass(0.5f) },
@@ -260,7 +260,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     label = "MÉDIO",
                     value01 = midValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == midKey) StripGreen else StripAmber,
-                    knobSize = 32.dp,
+                    knobSize = knobSize,
                     isLearningMidi = activeMidiKey == midKey,
                     onChange01 = onChangeMid,
                     onResetCenter = { onChangeMid(0.5f) },
@@ -285,7 +285,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     label = "AGUDO",
                     value01 = trebleValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == trebleKey) StripGreen else StripBlueGlow,
-                    knobSize = 32.dp,
+                    knobSize = knobSize,
                     isLearningMidi = activeMidiKey == trebleKey,
                     onChange01 = onChangeTreble,
                     onResetCenter = { onChangeTreble(0.5f) },
@@ -304,7 +304,7 @@ private fun SlimMontageFaderWithPairedKnobs(
                     label = "REVERB",
                     value01 = reverbValue.coerceIn(0f, 1f),
                     accentColor = if (activeMidiKey == reverbKey) StripGreen else StripGreen,
-                    knobSize = 32.dp,
+                    knobSize = knobSize,
                     isLearningMidi = activeMidiKey == reverbKey,
                     onChange01 = onChangeReverb,
                     onResetCenter = { onChangeReverb(0.25f) },
@@ -439,7 +439,7 @@ internal fun MontageChannelStrip(
         ) {
             Text(
                 text = "P$chNum",
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
                 color = channelAccent
@@ -456,7 +456,7 @@ internal fun MontageChannelStrip(
                 ) {
                     Text(
                         text = "ÁUDIO",
-                        fontSize = 7.sp,
+                        fontSize = 7.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = StripCyan
@@ -475,7 +475,7 @@ internal fun MontageChannelStrip(
                 ) {
                     Text(
                         text = "CFG",
-                        fontSize = 7.sp,
+                        fontSize = 7.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = if (activeTopPanel == "CFG") StripInk else StripAmber
@@ -533,7 +533,7 @@ internal fun MontageChannelStrip(
                 )
                 Text(
                     text = presetDisplayName,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = if (isAudiblyActive) StripText else StripMuted,
                     maxLines = 1,
@@ -759,7 +759,7 @@ internal fun MontageChannelStrip(
                         }
                         Text(
                             text = if (isSolo) "SOLO ON" else "SOLO",
-                            fontSize = 7.sp,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
                             color = if (isSoloLearning) StripGreen else if (isSolo) StripAmber else StripText,
@@ -828,7 +828,7 @@ internal fun MontageChannelStrip(
                         }
                         Text(
                             text = if (!isEnabled) "MUTE ON" else "MUTE",
-                            fontSize = 7.sp,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
                             color = if (isMuteLearning) StripGreen else if (!isEnabled) StripRed else StripText,
@@ -865,7 +865,7 @@ internal fun MontageChannelStrip(
             }
             Text(
                 text = "$volPct% · $dbText",
-                fontSize = 7.sp,
+                fontSize = 7.5.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 color = if (isVolLearning || (isSoundingNow && isAudiblyActive)) StripGreen else channelAccent,
