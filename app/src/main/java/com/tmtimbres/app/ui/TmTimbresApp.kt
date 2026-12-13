@@ -238,10 +238,13 @@ fun TmTimbresApp(
     fun indexLocalSoundFontsFromDisk(): Int {
         val sfDir = Sf2LibraryManager.getSoundFontsDir(context)
         if (!sfDir.exists() || !sfDir.isDirectory) return 0
-        val files = sfDir.listFiles { f ->
-            f.isFile && f.name.endsWith(".sf2", ignoreCase = true) && f.length() > 0L
-        }.orEmpty().sortedBy { it.name.lowercase() }
+        val files = sfDir.walkTopDown()
+            .filter { f -> f.isFile && f.name.endsWith(".sf2", ignoreCase = true) && f.length() > 0L }
+            .sortedBy { it.path.lowercase() }
+            .toList()
         files.forEach { file ->
+            val relPath = file.relativeTo(sfDir).path.replace("\\", "/")
+            localSfPathByLabel[relPath] = file.absolutePath
             localSfPathByLabel[file.name] = file.absolutePath
             localSfPathByLabel[file.name.substringBeforeLast(".")] = file.absolutePath
         }
@@ -249,7 +252,7 @@ fun TmTimbresApp(
     }
 
     fun resolveLocalPathForLabel(label: String): String {
-        val clean = label.trim()
+        val clean = label.trim().replace("\\", "/")
         if (clean.isBlank()) return ""
         return localSfPathByLabel[clean]
             ?: localSfPathByLabel[clean.substringAfterLast("/")]
@@ -262,8 +265,11 @@ fun TmTimbresApp(
         activeDownloads.add(item.id)
         BackgroundDownloadScope.launch {
             val dir = Sf2LibraryManager.getSoundFontsDir(appContext)
-            val outFile = File(dir, item.fileName)
-            val writeResult = if (outFile.exists() && outFile.length() > 64L) {
+            val categoryFolder = File(dir, item.category.lowercase()).apply {
+                if (!exists()) mkdirs()
+            }
+            val outFile = File(categoryFolder, item.fileName)
+            val writeResult = if (outFile.exists() && outFile.length() > 128L) {
                 Result.success(outFile)
             } else {
                 if (outFile.exists()) outFile.delete()
@@ -273,10 +279,12 @@ fun TmTimbresApp(
             withContext(Dispatchers.Main) {
                 activeDownloads.remove(item.id)
                 writeResult.onSuccess { destFile ->
+                    val labelKey = "${item.category.lowercase()}/${item.fileName}"
+                    localSfPathByLabel[labelKey] = destFile.absolutePath
                     localSfPathByLabel[item.fileName] = destFile.absolutePath
                     localSfPathByLabel[item.presetName] = destFile.absolutePath
                     val newOption = TimbrePresetOption(
-                        sfLabel = item.fileName,
+                        sfLabel = labelKey,
                         presetIndex = 0,
                         presetName = item.presetName
                     )
@@ -390,6 +398,7 @@ fun TmTimbresApp(
                     val activePath = localFile.absolutePath
                     if (label.isNotBlank()) {
                         localSfPathByLabel[label] = activePath
+                        localSfPathByLabel[label.substringAfterLast("/")] = activePath
                     }
                     val synced = latestUiLayer.copy(
                         sfPath = activePath,
@@ -733,7 +742,7 @@ fun TmTimbresApp(
         midiLearnKey = key
         midiLearnLabel = label
         isListeningMidi = true
-        lastMidiStatus = "MIDI PRONTO: $label"
+        lastMidiStatus = "MIDI: $label (TOCA NO CONTROLADOR)"
         openMidiInputsForListening()
     }
 
@@ -864,28 +873,36 @@ fun TmTimbresApp(
             var copiedCount = 0
 
             entries.forEachIndexed { idx, entry ->
-                sfUriByLabel[entry.displayName] = entry.uri
+                val cleanLabel = entry.displayName.replace("\\", "/").trim()
+                sfUriByLabel[cleanLabel] = entry.uri
+                sfUriByLabel[cleanLabel.substringAfterLast("/")] = entry.uri
                 scanCurrentIndex = idx + 1
-                scanCurrentFileName = "A guardar: ${entry.displayName}"
+                scanCurrentFileName = "A guardar: $cleanLabel"
 
                 val localFile = withContext(Dispatchers.IO) {
-                    runCatching { Sf2LibraryManager.copyUriToLocalSf2(context, entry.uri, entry.displayName) }
+                    runCatching { Sf2LibraryManager.copyUriToLocalSf2(context, entry.uri, cleanLabel) }
                         .getOrNull()
                 }
                 if (localFile != null && localFile.exists() && localFile.length() > 0L) {
-                    localSfPathByLabel[entry.displayName] = localFile.absolutePath
+                    localSfPathByLabel[cleanLabel] = localFile.absolutePath
+                    localSfPathByLabel[cleanLabel.substringAfterLast("/")] = localFile.absolutePath
                     copiedCount++
                 }
 
                 val parsed = withContext(Dispatchers.IO) {
-                    runCatching { Sf2LibraryManager.parseSf2Presets(context, entry) }
-                        .getOrDefault(emptyList())
+                    runCatching {
+                        Sf2LibraryManager.parseSf2Presets(
+                            context,
+                            ExternalSfFileEntry(displayName = cleanLabel, uri = entry.uri)
+                        )
+                    }.getOrDefault(emptyList())
                 }
                 val newForFile = mutableListOf<TimbrePresetOption>()
                 parsed.forEach { opt ->
-                    val dedupKey = "${opt.sfLabel}|${opt.presetIndex}|${opt.presetName}"
+                    val normalizedOpt = opt.copy(sfLabel = cleanLabel)
+                    val dedupKey = "${normalizedOpt.sfLabel}|${normalizedOpt.presetIndex}|${normalizedOpt.presetName}"
                     if (existingKeys.add(dedupKey)) {
-                        newForFile.add(opt)
+                        newForFile.add(normalizedOpt)
                     }
                 }
                 if (newForFile.isNotEmpty()) {
@@ -915,7 +932,6 @@ fun TmTimbresApp(
             }
             externalFolderUriString = treeUri.toString()
             prefs.edit().putString("external_sf_folder_uri", treeUri.toString()).apply()
-            activeTab = 0
             startExternalFolderScan(treeUri)
         }
     }
@@ -950,9 +966,9 @@ fun TmTimbresApp(
                     var addedAny = false
                     parsed.forEach { opt ->
                         if (timbreOptions.none {
-                                it.sfLabel == opt.sfLabel &&
+                                it.sfLabel.equals(opt.sfLabel, ignoreCase = true) &&
                                     it.presetIndex == opt.presetIndex &&
-                                    it.presetName == opt.presetName
+                                    it.presetName.equals(opt.presetName, ignoreCase = true)
                             }) {
                             timbreOptions.add(opt)
                             addedAny = true
@@ -1476,6 +1492,9 @@ fun TmTimbresApp(
             onImportSf = {
                 importTargetSlot = activeSelectorSlot
                 singleSfPickerLauncher.launch(arrayOf("*/*"))
+            },
+            onPickSfFolder = {
+                folderPickerLauncher.launch(null)
             },
             onSelectPreset = { option ->
                 val updated = buildLayerWithPreset(currentLayer, option)
