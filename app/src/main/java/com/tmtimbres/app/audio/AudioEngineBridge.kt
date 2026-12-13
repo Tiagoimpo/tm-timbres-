@@ -188,6 +188,10 @@ object AudioEngineBridge {
         }
     }
 
+    fun setMasterVolume(volume: Float) {
+        setMasterGain(volume)
+    }
+
     fun allNotesOff() {
         if (!libraryLoaded) return
         try {
