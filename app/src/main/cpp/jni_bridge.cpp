@@ -1,15 +1,19 @@
 #include <jni.h>
-#include <algorithm>
+#include <android/log.h>
 #include <array>
-#include <cmath>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <algorithm>
 #include "TmTimbresEngine.h"
 
+#define LOG_TAG "TmTimbresBridge"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
 namespace {
+
 struct BridgeLayerState {
-    int layerIndex = 0;
     bool enabled = true;
     int presetIndex = 0;
     int minKey = 0;
@@ -17,143 +21,58 @@ struct BridgeLayerState {
     int octaveOffset = 0;
     float volume01 = 0.85f;
     float pan = 0.0f;
-    float brightness01 = 0.55f;
-    float bass01 = 0.45f;
-    float mid01 = 0.45f;
-    float treble01 = 0.55f;
-    float reverb01 = 0.0f;
+    float brightness01 = 0.5f;
+    float bass01 = 0.5f;
+    float mid01 = 0.5f;
+    float treble01 = 0.5f;
+    float reverb01 = 0.15f;
 };
 
 std::mutex g_bridgeMutex;
-std::once_flag g_engineInitOnce;
 std::unique_ptr<TmTimbresEngine> g_engine;
 std::array<BridgeLayerState, TmTimbresEngine::kMaxLayers> g_layerStates{};
 
-inline float sanitizeFloat(float v, float fallback) noexcept {
-    return std::isfinite(v) ? v : fallback;
+std::string jstringToStdString(JNIEnv* env, jstring jstr) {
+    if (env == nullptr || jstr == nullptr) return "";
+    const char* chars = env->GetStringUTFChars(jstr, nullptr);
+    if (chars == nullptr) return "";
+    std::string out(chars);
+    env->ReleaseStringUTFChars(jstr, chars);
+    return out;
 }
 
 TmTimbresEngine& engine() {
-    std::call_once(g_engineInitOnce, []() {
+    std::lock_guard<std::mutex> lock(g_bridgeMutex);
+    if (!g_engine) {
         g_engine = std::make_unique<TmTimbresEngine>();
-        for (int i = 0; i < TmTimbresEngine::kMaxLayers; ++i) {
-            g_layerStates[i] = BridgeLayerState{};
-            g_layerStates[i].layerIndex = i;
-        }
-    });
+    }
     return *g_engine;
 }
 
-jboolean startAudioImpl() {
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    return engine().startAudio() ? JNI_TRUE : JNI_FALSE;
-}
-
-void stopAudioImpl() {
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    engine().stopAudio();
-}
-
-jboolean setAudioOutputConfigImpl(jint deviceId, jint bufferBursts) {
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    return engine().setAudioOutputConfig(deviceId, bufferBursts) ? JNI_TRUE : JNI_FALSE;
-}
-
-jfloat getEstimatedLatencyMsImpl() {
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    return engine().getEstimatedLatencyMs();
-}
-
-jboolean loadLayerSoundFontImpl(JNIEnv* env, jint layerIndex, jstring jPath) {
-    if (env == nullptr || jPath == nullptr) return JNI_FALSE;
-    if (layerIndex < 0 || layerIndex >= TmTimbresEngine::kMaxLayers) return JNI_FALSE;
-
-    const char* chars = env->GetStringUTFChars(jPath, nullptr);
-    if (chars == nullptr) {
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-        }
-        return JNI_FALSE;
-    }
-    std::string path(chars);
-    env->ReleaseStringUTFChars(jPath, chars);
-    if (path.empty()) return JNI_FALSE;
-
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    return engine().loadLayerSoundFont(layerIndex, path) ? JNI_TRUE : JNI_FALSE;
-}
-
-void setLayerConfigImpl(
-        jint layerIndex,
-        jboolean enabled,
-        jint presetIndex,
-        jint minKey,
-        jint maxKey,
-        jint octaveOffset,
-        jfloat volume01) {
+void pushLayerToEngineLocked(TmTimbresEngine& eng, int layerIndex) {
     if (layerIndex < 0 || layerIndex >= TmTimbresEngine::kMaxLayers) return;
+    const BridgeLayerState& st = g_layerStates[layerIndex];
 
-    const int clampedMin = std::clamp<int>(minKey, 0, 127);
-    const int clampedMax = std::clamp<int>(maxKey, clampedMin, 127);
-    const int clampedPreset = std::max<int>(-1, presetIndex);
-    const int clampedOctave = std::clamp<int>(octaveOffset, -4, 4);
-    const float clampedVol = std::clamp(sanitizeFloat(volume01, 0.85f), 0.0f, 1.0f);
-
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    TmTimbresEngine& eng = engine();
-
-    BridgeLayerState& st = g_layerStates[layerIndex];
-    st.layerIndex = layerIndex;
-    st.enabled = (enabled == JNI_TRUE);
-    st.presetIndex = clampedPreset;
-    st.minKey = clampedMin;
-    st.maxKey = clampedMax;
-    st.octaveOffset = clampedOctave;
-    st.volume01 = clampedVol;
+    int transposeSemitones = st.octaveOffset * 12;
+    int lowNote = std::clamp(st.minKey, 0, 127);
+    int highNote = std::clamp(st.maxKey, 0, 127);
+    if (lowNote > highNote) {
+        std::swap(lowNote, highNote);
+    }
 
     eng.setLayerConfig(
         layerIndex,
         st.enabled,
         st.presetIndex,
-        st.minKey,
-        st.maxKey,
-        st.octaveOffset,
-        st.volume01
+        st.volume01,
+        st.pan,
+        lowNote,
+        highNote,
+        transposeSemitones
     );
-}
-
-void setLayerToneFxImpl(
-        jint layerIndex,
-        jfloat pan,
-        jfloat brightness01,
-        jfloat bass01,
-        jfloat mid01,
-        jfloat treble01,
-        jfloat reverb01) {
-    if (layerIndex < 0 || layerIndex >= TmTimbresEngine::kMaxLayers) return;
-
-    const float clampedPan = std::clamp(sanitizeFloat(pan, 0.0f), -1.0f, 1.0f);
-    const float clampedBright = std::clamp(sanitizeFloat(brightness01, 0.55f), 0.0f, 1.0f);
-    const float clampedBass = std::clamp(sanitizeFloat(bass01, 0.45f), 0.0f, 1.0f);
-    const float clampedMid = std::clamp(sanitizeFloat(mid01, 0.45f), 0.0f, 1.0f);
-    const float clampedTreble = std::clamp(sanitizeFloat(treble01, 0.55f), 0.0f, 1.0f);
-    const float clampedReverb = std::clamp(sanitizeFloat(reverb01, 0.0f), 0.0f, 1.0f);
-
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    TmTimbresEngine& eng = engine();
-
-    BridgeLayerState& st = g_layerStates[layerIndex];
-    st.layerIndex = layerIndex;
-    st.pan = clampedPan;
-    st.brightness01 = clampedBright;
-    st.bass01 = clampedBass;
-    st.mid01 = clampedMid;
-    st.treble01 = clampedTreble;
-    st.reverb01 = clampedReverb;
 
     eng.setLayerToneFx(
         layerIndex,
-        st.pan,
         st.brightness01,
         st.bass01,
         st.mid01,
@@ -162,247 +81,195 @@ void setLayerToneFxImpl(
     );
 }
 
-void noteOnImpl(jint key, jfloat velocity) {
-    const int safeKey = std::clamp<int>(key, 0, 127);
-    const float safeVel = std::clamp(sanitizeFloat(velocity, 0.0f), 0.0f, 1.0f);
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    engine().noteOn(safeKey, safeVel);
+} // namespace
+
+extern "C" {
+
+JNIEXPORT jboolean JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeStartAudio(JNIEnv*, jobject) {
+    TmTimbresEngine& eng = engine();
+    bool ok = eng.startAudio();
+    if (ok) {
+        std::lock_guard<std::mutex> lock(g_bridgeMutex);
+        for (int i = 0; i < TmTimbresEngine::kMaxLayers; ++i) {
+            pushLayerToEngineLocked(eng, i);
+        }
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
-void noteOffImpl(jint key) {
-    const int safeKey = std::clamp<int>(key, 0, 127);
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    engine().noteOff(safeKey);
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeStopAudio(JNIEnv*, jobject) {
+    engine().stopAudio();
 }
 
-void setPitchBendImpl(jint pitchWheel14Bit) {
-    const int safeBend = std::clamp<int>(pitchWheel14Bit, 0, 16383);
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
+JNIEXPORT jboolean JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetAudioOutputConfig(
+    JNIEnv*, jobject, jint deviceId, jint bufferBursts
+) {
+    TmTimbresEngine& eng = engine();
+    bool ok = eng.setAudioOutputConfig(static_cast<int>(deviceId), static_cast<int>(bufferBursts));
+    if (ok) {
+        std::lock_guard<std::mutex> lock(g_bridgeMutex);
+        for (int i = 0; i < TmTimbresEngine::kMaxLayers; ++i) {
+            pushLayerToEngineLocked(eng, i);
+        }
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeGetEstimatedLatencyMs(JNIEnv*, jobject) {
+    return engine().getEstimatedLatencyMs();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeGetSampleRate(JNIEnv*, jobject) {
+    return engine().getSampleRate();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeLoadLayerSoundFont(
+    JNIEnv* env, jobject, jint layerIndex, jstring pathJstr
+) {
+    int idx = static_cast<int>(layerIndex);
+    if (idx < 0 || idx >= TmTimbresEngine::kMaxLayers) return JNI_FALSE;
+    std::string path = jstringToStdString(env, pathJstr);
+    if (path.empty()) return JNI_FALSE;
+
+    TmTimbresEngine& eng = engine();
+    bool ok = eng.loadLayerSoundFont(idx, path.c_str());
+    if (ok) {
+        std::lock_guard<std::mutex> lock(g_bridgeMutex);
+        pushLayerToEngineLocked(eng, idx);
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerConfig(
+    JNIEnv*,
+    jobject,
+    jint layerIndex,
+    jboolean enabled,
+    jint presetIndex,
+    jint minKey,
+    jint maxKey,
+    jint octaveOffset,
+    jfloat volume01
+) {
+    int idx = static_cast<int>(layerIndex);
+    if (idx < 0 || idx >= TmTimbresEngine::kMaxLayers) return;
+
+    TmTimbresEngine& eng = engine();
+    {
+        std::lock_guard<std::mutex> lock(g_bridgeMutex);
+        BridgeLayerState& st = g_layerStates[idx];
+        st.enabled = (enabled == JNI_TRUE);
+        st.presetIndex = std::max(0, static_cast<int>(presetIndex));
+        st.minKey = std::clamp(static_cast<int>(minKey), 0, 127);
+        st.maxKey = std::clamp(static_cast<int>(maxKey), 0, 127);
+        st.octaveOffset = std::clamp(static_cast<int>(octaveOffset), -4, 4);
+        st.volume01 = std::clamp(static_cast<float>(volume01), 0.0f, 1.25f);
+        pushLayerToEngineLocked(eng, idx);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerToneFx(
+    JNIEnv*,
+    jobject,
+    jint layerIndex,
+    jfloat pan,
+    jfloat brightness01,
+    jfloat bass01,
+    jfloat mid01,
+    jfloat treble01,
+    jfloat reverb01
+) {
+    int idx = static_cast<int>(layerIndex);
+    if (idx < 0 || idx >= TmTimbresEngine::kMaxLayers) return;
+
+    TmTimbresEngine& eng = engine();
+    {
+        std::lock_guard<std::mutex> lock(g_bridgeMutex);
+        BridgeLayerState& st = g_layerStates[idx];
+        st.pan = std::clamp(static_cast<float>(pan), -1.0f, 1.0f);
+        st.brightness01 = std::clamp(static_cast<float>(brightness01), 0.0f, 1.0f);
+        st.bass01 = std::clamp(static_cast<float>(bass01), 0.0f, 1.0f);
+        st.mid01 = std::clamp(static_cast<float>(mid01), 0.0f, 1.0f);
+        st.treble01 = std::clamp(static_cast<float>(treble01), 0.0f, 1.0f);
+        st.reverb01 = std::clamp(static_cast<float>(reverb01), 0.0f, 1.0f);
+        pushLayerToEngineLocked(eng, idx);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeNoteOn(
+    JNIEnv*, jobject, jint note, jfloat velocity
+) {
+    float safeVel = std::clamp(static_cast<float>(velocity), 0.05f, 1.0f);
+    engine().noteOn(static_cast<int>(note), safeVel);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeNoteOff(
+    JNIEnv*, jobject, jint note
+) {
+    engine().noteOff(static_cast<int>(note));
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetPitchBend(
+    JNIEnv*, jobject, jfloat bend
+) {
+    float safeBend = std::clamp(static_cast<float>(bend), -1.0f, 1.0f);
     engine().setPitchBend(safeBend);
 }
 
-void setSustainImpl(jboolean down) {
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    engine().setSustain(down == JNI_TRUE);
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetSustain(
+    JNIEnv*, jobject, jboolean enabled
+) {
+    engine().setSustain(enabled == JNI_TRUE);
 }
 
-void setMasterGainImpl(jfloat gain) {
-    const float safeGain = std::clamp(sanitizeFloat(gain, 0.85f), 0.0f, 1.0f);
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetMuted(
+    JNIEnv*, jobject, jboolean muted
+) {
+    engine().setMuted(muted == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetMasterGain(
+    JNIEnv*, jobject, jfloat gain
+) {
+    float safeGain = std::clamp(static_cast<float>(gain), 0.0f, 1.2f);
     engine().setMasterGain(safeGain);
 }
 
-void allNotesOffImpl() {
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
+JNIEXPORT void JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeAllNotesOff(JNIEnv*, jobject) {
     engine().allNotesOff();
 }
-} // namespace
 
-// --- MainActivity JNI exports ---
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeStartAudio(JNIEnv*, jobject) {
-    return startAudioImpl();
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeStopAudio(JNIEnv*, jobject) {
-    stopAudioImpl();
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeSetAudioOutputConfig(
-        JNIEnv*, jobject, jint deviceId, jint bufferBursts) {
-    return setAudioOutputConfigImpl(deviceId, bufferBursts);
-}
-
-extern "C" JNIEXPORT jfloat JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeGetEstimatedLatencyMs(JNIEnv*, jobject) {
-    return getEstimatedLatencyMsImpl();
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeLoadLayerSoundFont(
-        JNIEnv* env, jobject, jint layerIndex, jstring jPath) {
-    return loadLayerSoundFontImpl(env, layerIndex, jPath);
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeGetLayerPresetCount(
-        JNIEnv*, jobject, jint layerIndex) {
-    if (layerIndex < 0 || layerIndex >= TmTimbresEngine::kMaxLayers) return 0;
-    std::lock_guard<std::mutex> lock(g_bridgeMutex);
-    return engine().getLayerPresetCount(layerIndex);
-}
-
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeGetLayerPresetName(
-        JNIEnv* env, jobject, jint layerIndex, jint presetIndex) {
-    if (env == nullptr) return nullptr;
-    std::string name;
-    if (layerIndex >= 0 && layerIndex < TmTimbresEngine::kMaxLayers && presetIndex >= 0) {
-        std::lock_guard<std::mutex> lock(g_bridgeMutex);
-        name = engine().getLayerPresetName(layerIndex, presetIndex);
-    }
-    jstring result = env->NewStringUTF(name.c_str());
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        return nullptr;
-    }
-    return result;
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeNoteOn(
-        JNIEnv*, jobject, jint key, jfloat velocity) {
-    noteOnImpl(key, velocity);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeNoteOff(
-        JNIEnv*, jobject, jint key) {
-    noteOffImpl(key);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeSetLayerConfig(
-        JNIEnv*, jobject,
-        jint layerIndex,
-        jboolean enabled,
-        jint presetIndex,
-        jint minKey,
-        jint maxKey,
-        jint octaveOffset,
-        jfloat volume01
+JNIEXPORT jint JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeGetLayerPresetCount(
+    JNIEnv*, jobject, jint layerIndex
 ) {
-    setLayerConfigImpl(layerIndex, enabled, presetIndex, minKey, maxKey, octaveOffset, volume01);
+    return engine().getLayerPresetCount(static_cast<int>(layerIndex));
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeSetLayerToneFx(
-        JNIEnv*, jobject,
-        jint layerIndex,
-        jfloat pan,
-        jfloat brightness01,
-        jfloat bass01,
-        jfloat mid01,
-        jfloat treble01,
-        jfloat reverb01
+JNIEXPORT jstring JNICALL
+Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeGetLayerPresetName(
+    JNIEnv* env, jobject, jint layerIndex, jint presetIndex
 ) {
-    setLayerToneFxImpl(layerIndex, pan, brightness01, bass01, mid01, treble01, reverb01);
+    std::string name = engine().getLayerPresetName(
+        static_cast<int>(layerIndex),
+        static_cast<int>(presetIndex)
+    );
+    return env->NewStringUTF(name.c_str());
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeSetPitchBend(
-        JNIEnv*, jobject, jint pitchWheel14Bit) {
-    setPitchBendImpl(pitchWheel14Bit);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeSetSustain(
-        JNIEnv*, jobject, jboolean down) {
-    setSustainImpl(down);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeSetMasterGain(
-        JNIEnv*, jobject, jfloat gain) {
-    setMasterGainImpl(gain);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_MainActivity_nativeAllNotesOff(JNIEnv*, jobject) {
-    allNotesOffImpl();
-}
-
-// --- AudioEngineBridge JNI exports ---
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeStartAudio(JNIEnv*, jobject) {
-    return startAudioImpl();
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeStopAudio(JNIEnv*, jobject) {
-    stopAudioImpl();
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetAudioOutputConfig(
-        JNIEnv*, jobject, jint deviceId, jint bufferBursts) {
-    return setAudioOutputConfigImpl(deviceId, bufferBursts);
-}
-
-extern "C" JNIEXPORT jfloat JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeGetEstimatedLatencyMs(JNIEnv*, jobject) {
-    return getEstimatedLatencyMsImpl();
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeLoadLayerSoundFont(
-        JNIEnv* env, jobject, jint layerIndex, jstring jPath) {
-    return loadLayerSoundFontImpl(env, layerIndex, jPath);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerConfig(
-        JNIEnv*, jobject,
-        jint layerIndex,
-        jboolean enabled,
-        jint presetIndex,
-        jint minKey,
-        jint maxKey,
-        jint octaveOffset,
-        jfloat volume01
-) {
-    setLayerConfigImpl(layerIndex, enabled, presetIndex, minKey, maxKey, octaveOffset, volume01);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetLayerToneFx(
-        JNIEnv*, jobject,
-        jint layerIndex,
-        jfloat pan,
-        jfloat brightness01,
-        jfloat bass01,
-        jfloat mid01,
-        jfloat treble01,
-        jfloat reverb01
-) {
-    setLayerToneFxImpl(layerIndex, pan, brightness01, bass01, mid01, treble01, reverb01);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeNoteOn(
-        JNIEnv*, jobject, jint key, jfloat velocity) {
-    noteOnImpl(key, velocity);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeNoteOff(
-        JNIEnv*, jobject, jint key) {
-    noteOffImpl(key);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetMasterGain(
-        JNIEnv*, jobject, jfloat gain) {
-    setMasterGainImpl(gain);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetSustain(
-        JNIEnv*, jobject, jboolean down) {
-    setSustainImpl(down);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeSetPitchBend(
-        JNIEnv*, jobject, jint pitchWheel14Bit) {
-    setPitchBendImpl(pitchWheel14Bit);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_tmtimbres_app_audio_AudioEngineBridge_nativeAllNotesOff(JNIEnv*, jobject) {
-    allNotesOffImpl();
-}
+} // extern "C"
