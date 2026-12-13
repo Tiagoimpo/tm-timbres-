@@ -1,1655 +1,488 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+#include "TmTimbresEngine.h"
 
-package com.tmtimbres.app.ui
+#include <android/log.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.Intent
-import android.content.pm.ActivityInfo
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
-import android.media.midi.MidiDevice
-import android.media.midi.MidiDeviceInfo
-import android.media.midi.MidiManager
-import android.media.midi.MidiReceiver
-import android.net.Uri
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.tmtimbres.app.audio.AudioEngineBridge
-import com.tmtimbres.app.audio.ExternalSfFileEntry
-import com.tmtimbres.app.audio.SavedScenePreset
-import com.tmtimbres.app.audio.ScenesLibraryManager
-import com.tmtimbres.app.audio.Sf2LibraryManager
-import com.tmtimbres.app.audio.TmPlaybackController
-import com.tmtimbres.app.gallery.BackgroundDownloadScope
-import com.tmtimbres.app.gallery.GalleryDownloadPreset
-import com.tmtimbres.app.gallery.writeMinimalGallerySf2
-import com.tmtimbres.app.model.AudioDeviceEntry
-import com.tmtimbres.app.model.LayerUiState
-import com.tmtimbres.app.ui.tabs.FadersTab
-import com.tmtimbres.app.ui.tabs.SetupsTab
-import com.tmtimbres.app.ui.tabs.TimbrePresetOption
-import com.tmtimbres.app.ui.tabs.TimbreSelectorModal
-import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnull-pointer-subtraction"
+#endif
 
-private val AppBg = Color(0xFF050811)
-private val AppTopBar = Color(0xFF0B1120)
-private val AppScanBanner = Color(0xFF142238)
-private val AppWell = Color(0xFF070B14)
-private val AppBorder = Color(0xFF1E2B42)
-private val AppCyan = Color(0xFF00E5FF)
-private val AppAmber = Color(0xFFFFB300)
-private val AppGreen = Color(0xFF00E676)
-private val AppRedSoft = Color(0xFFFF6B6B)
-private val AppText = Color(0xFFF1F5F9)
-private val AppMuted = Color(0xFF64748B)
-private val AppInk = Color(0xFF050811)
+#ifndef TSF_IMPLEMENTATION
+#define TSF_IMPLEMENTATION
+#endif
+#include "tsf.h"
 
-private fun Context.findActivity(): Activity? {
-    var curr: Context? = this
-    while (curr is ContextWrapper) {
-        if (curr is Activity) return curr
-        curr = curr.baseContext
-    }
-    return null
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+#define LOG_TAG "TmTimbresEngine"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+namespace tmtimbres {
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+
+int clampMidiNote(int note) {
+    return std::clamp(note, 0, 127);
 }
 
-@Composable
-fun TmTimbresApp(
-    audioEngine: AudioEngineBridge = AudioEngineBridge
+int computeEffectiveNote(const LayerRuntime& layer, int rawNote) {
+    int transposed = rawNote + layer.transposeSemitones;
+    return clampMidiNote(transposed);
+}
+
+bool isNoteInRange(const LayerRuntime& layer, int rawNote) {
+    int low = std::clamp(layer.minKey, 0, 127);
+    int high = std::clamp(layer.maxKey, 0, 127);
+    if (low > high) {
+        std::swap(low, high);
+    }
+    return rawNote >= low && rawNote <= high;
+}
+
+} // namespace
+
+TmTimbresEngine::TmTimbresEngine() = default;
+
+TmTimbresEngine::~TmTimbresEngine() {
+    releaseAll();
+}
+
+void TmTimbresEngine::configureSoundFontLocked(LayerRuntime& layer, int sr) const {
+    if (!layer.soundFont) return;
+    int safeSr = sr > 0 ? sr : 48000;
+    tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, safeSr, -4.5f);
+    int perLayerVoices = std::max(8, kMaxTotalVoices / kMaxLayers);
+    tsf_set_max_voices(layer.soundFont, perLayerVoices);
+}
+
+void TmTimbresEngine::reconfigureAllSoundFontsLocked(int sr) {
+    for (auto& layer : layers) {
+        configureSoundFontLocked(layer, sr);
+    }
+}
+
+void TmTimbresEngine::updateBufferSizeLocked() {
+    if (!stream) return;
+    int burst = stream->getFramesPerBurst();
+    if (burst > 0) {
+        framesPerBurst.store(burst);
+    } else {
+        burst = framesPerBurst.load();
+    }
+
+    int mult = bufferMultiplier.load();
+    if (qualityMode.load() == 2 && mult < 4) {
+        mult = 4;
+    }
+
+    int desiredFrames = std::max(burst, burst * std::clamp(mult, 1, 8));
+    auto result = stream->setBufferSizeInFrames(desiredFrames);
+    if (!result) {
+        LOGE("Falha ao ajustar buffer para %d frames: %s",
+             desiredFrames, oboe::convertToText(result.error()));
+    }
+}
+
+void TmTimbresEngine::updateLatencyEstimateLocked() {
+    if (!stream) return;
+    int sr = stream->getSampleRate();
+    if (sr <= 0) sr = sampleRate.load();
+
+    auto latencyRes = stream->calculateLatencyMillis();
+    if (latencyRes) {
+        estimatedLatencyMs.store(static_cast<float>(latencyRes.value()));
+    } else {
+        int bufFrames = stream->getBufferSizeInFrames();
+        if (bufFrames > 0 && sr > 0) {
+            estimatedLatencyMs.store(
+                (static_cast<float>(bufFrames) * 1000.0f) / static_cast<float>(sr)
+            );
+        }
+    }
+}
+
+void TmTimbresEngine::closeStreamLocked() {
+    if (stream) {
+        stream->stop();
+        stream->close();
+        stream.reset();
+    }
+}
+
+void TmTimbresEngine::releaseAllSoundFontsLocked() {
+    for (auto& layer : layers) {
+        if (layer.soundFont) {
+            tsf_note_off_all(layer.soundFont);
+            tsf_close(layer.soundFont);
+            layer.soundFont = nullptr;
+        }
+    }
+}
+
+bool TmTimbresEngine::configureStream(int requestedDeviceId, int multiplier, int mode) {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    closeStreamLocked();
+
+    deviceId.store(requestedDeviceId);
+    bufferMultiplier.store(std::clamp(multiplier, 1, 8));
+    qualityMode.store(std::clamp(mode, 0, 2));
+
+    oboe::AudioStreamBuilder builder;
+    builder.setDirection(oboe::Direction::Output);
+    builder.setChannelCount(oboe::ChannelCount::Stereo);
+    builder.setFormat(oboe::AudioFormat::Float);
+    builder.setSampleRate(48000);
+    builder.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::High);
+
+    if (requestedDeviceId > 0) {
+        builder.setDeviceId(requestedDeviceId);
+    } else {
+        builder.setDeviceId(oboe::kUnspecified);
+    }
+
+    if (mode == 0) {
+        builder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
+        builder.setSharingMode(oboe::SharingMode::Exclusive);
+    } else if (mode == 2) {
+        builder.setPerformanceMode(oboe::PerformanceMode::None);
+        builder.setSharingMode(oboe::SharingMode::Shared);
+    } else {
+        builder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
+        builder.setSharingMode(oboe::SharingMode::Shared);
+    }
+
+    builder.setDataCallback(this);
+    builder.setErrorCallback(this);
+
+    oboe::Result result = builder.openStream(stream);
+    if (result != oboe::Result::OK && requestedDeviceId > 0) {
+        LOGE("Falha ao abrir dispositivo %d (%s), tentando padrao do sistema",
+             requestedDeviceId, oboe::convertToText(result));
+        builder.setDeviceId(oboe::kUnspecified);
+        builder.setSharingMode(oboe::SharingMode::Shared);
+        result = builder.openStream(stream);
+    }
+
+    if (result != oboe::Result::OK || !stream) {
+        LOGE("Nao foi possivel abrir o stream Oboe: %s", oboe::convertToText(result));
+        stream.reset();
+        return false;
+    }
+
+    int actualSr = stream->getSampleRate();
+    if (actualSr <= 0) actualSr = 48000;
+    sampleRate.store(actualSr);
+
+    updateBufferSizeLocked();
+    reconfigureAllSoundFontsLocked(actualSr);
+    updateLatencyEstimateLocked();
+
+    result = stream->requestStart();
+    if (result != oboe::Result::OK) {
+        LOGE("Falha ao iniciar stream Oboe: %s", oboe::convertToText(result));
+        closeStreamLocked();
+        return false;
+    }
+
+    LOGI("Stream iniciado: sr=%d, burst=%d, buf=%d, lat=%.1fms",
+         actualSr,
+         stream->getFramesPerBurst(),
+         stream->getBufferSizeInFrames(),
+         estimatedLatencyMs.load());
+    return true;
+}
+
+bool TmTimbresEngine::startAudio() {
+    return configureStream(deviceId.load(), bufferMultiplier.load(), qualityMode.load());
+}
+
+void TmTimbresEngine::stopAudio() {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    closeStreamLocked();
+}
+
+bool TmTimbresEngine::setAudioOutputConfig(int newDeviceId, int bufferBursts) {
+    return configureStream(newDeviceId, bufferBursts, qualityMode.load());
+}
+
+void TmTimbresEngine::releaseAll() {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    closeStreamLocked();
+    releaseAllSoundFontsLocked();
+}
+
+bool TmTimbresEngine::loadLayerSoundFont(int layerIndex, const char* path) {
+    if (layerIndex < 0 || layerIndex >= kMaxLayers || path == nullptr || path[0] == '\0') {
+        return false;
+    }
+
+    tsf* loaded = tsf_load_filename(path);
+    if (loaded == nullptr) {
+        LOGE("Falha ao carregar SF2 no slot %d: %s", slotIndex, path);
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(stateMutex);
+    LayerRuntime& layer = layers[layerIndex];
+    if (layer.soundFont != nullptr) {
+        tsf_note_off_all(layer.soundFont);
+        tsf_close(layer.soundFont);
+        layer.soundFont = nullptr;
+    }
+
+    layer.soundFont = loaded;
+    int presetCount = tsf_get_presetcount(layer.soundFont);
+    if (presetCount > 0) {
+        layer.presetIndex = std::clamp(layer.presetIndex, 0, presetCount - 1);
+    } else {
+        layer.presetIndex = 0;
+    }
+
+    configureSoundFontLocked(layer, sampleRate.load());
+    return true;
+}
+
+int TmTimbresEngine::getLayerPresetCount(int layerIndex) const {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (layerIndex < 0 || layerIndex >= kMaxLayers) return 0;
+    const LayerRuntime& layer = layers[layerIndex];
+    if (!layer.soundFont) return 0;
+    return tsf_get_presetcount(layer.soundFont);
+}
+
+std::string TmTimbresEngine::getLayerPresetName(int layerIndex, int presetIndex) const {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (layerIndex < 0 || layerIndex >= kMaxLayers) return "";
+    const LayerRuntime& layer = layers[layerIndex];
+    if (!layer.soundFont) return "";
+    int count = tsf_get_presetcount(layer.soundFont);
+    if (presetIndex < 0 || presetIndex >= count) return "";
+    const char* name = tsf_get_presetname(layer.soundFont, presetIndex);
+    return name ? std::string(name) : "";
+}
+
+void TmTimbresEngine::setLayerConfig(
+    int layerIndex,
+    bool enabled,
+    int presetIndex,
+    float gain,
+    float pan,
+    int lowNote,
+    int highNote,
+    int transpose
 ) {
-    val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
-    val appContext = remember(context) { context.applicationContext }
-    val scope = rememberCoroutineScope()
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val prefs = remember { context.getSharedPreferences("tm_timbres_prefs", Context.MODE_PRIVATE) }
-    val prefStore = remember { context.getSharedPreferences("tm_timbres_audio_midi_pref", Context.MODE_PRIVATE) }
-    val playback = remember(context, audioEngine) { TmPlaybackController(context, audioEngine) }
-    val webHubController = rememberPersistentWebHubController()
+    if (layerIndex < 0 || layerIndex >= kMaxLayers) return;
 
-    val layers = remember {
-        mutableStateListOf<LayerUiState>().apply {
-            for (i in 0 until 12) {
-                add(
-                    LayerUiState(
-                        index = i,
-                        enabled = false,
-                        volume01 = 0.85f,
-                        presetName = "Sem Timbre",
-                        sfLabel = ""
-                    )
-                )
-            }
+    std::lock_guard<std::mutex> lock(stateMutex);
+    LayerRuntime& layer = layers[layerIndex];
+    layer.enabled = enabled;
+    layer.gain = std::clamp(gain, 0.0f, 1.25f);
+    layer.pan = std::clamp(pan, -1.0f, 1.0f);
+    layer.minKey = clampMidiNote(lowNote);
+    layer.maxKey = clampMidiNote(highNote);
+    if (layer.minKey > layer.maxKey) {
+        std::swap(layer.minKey, layer.maxKey);
+    }
+    layer.transposeSemitones = std::clamp(transpose, -48, 48);
+
+    int safePreset = std::max(0, presetIndex);
+    if (layer.soundFont) {
+        int count = tsf_get_presetcount(layer.soundFont);
+        if (count > 0) {
+            safePreset = std::clamp(safePreset, 0, count - 1);
+        }
+        if (safePreset != layer.presetIndex) {
+            tsf_note_off_all(layer.soundFont);
         }
     }
+    layer.presetIndex = safePreset;
 
-    var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceIn(1, 12)) }
-    var activeTab by remember { mutableIntStateOf(0) }
-    var showQuickMenu by remember { mutableStateOf(false) }
-    var showAudioMidi by remember { mutableStateOf(false) }
-    var showStartupConfirm by remember { mutableStateOf(false) }
-    var audioMidiConfirmed by remember { mutableStateOf(false) }
-    var masterVol by remember { mutableFloatStateOf(prefs.getFloat("master_vol", 0.85f).coerceIn(0f, 1f)) }
-    var muted by remember { mutableStateOf(prefs.getBoolean("master_muted", false)) }
-    var sustain by remember { mutableStateOf(false) }
-    var freeAllSidesMode by remember {
-        mutableStateOf(prefs.getBoolean("screen_orientation_free_all_sides", false))
-    }
-
-    fun applyScreenOrientation(freeAllSides: Boolean) {
-        freeAllSidesMode = freeAllSides
-        prefs.edit().putBoolean("screen_orientation_free_all_sides", freeAllSides).apply()
-        activity?.requestedOrientation = if (freeAllSides) {
-            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
-    }
-
-    val pressedNotes = remember { mutableStateListOf<Int>() }
-    val midiMap = remember { mutableStateMapOf<String, String>() }
-    val sfUriByLabel = remember { mutableStateMapOf<String, Uri>() }
-    val localSfPathByLabel = remember { mutableStateMapOf<String, String>() }
-    val layerLoadJobs = remember { mutableMapOf<Int, Job>() }
-    val layerLoadVersion = remember { mutableMapOf<Int, Long>() }
-    val lastNoteTriggerMs = remember { mutableMapOf<String, Long>() }
-
-    val savedScenes = remember { mutableStateListOf<SavedScenePreset>() }
-    var activeSceneName by remember { mutableStateOf("CENA 1") }
-
-    var isListeningMidi by remember { mutableStateOf(false) }
-    var midiLearnKey by remember { mutableStateOf<String?>(null) }
-    var midiLearnLabel by remember { mutableStateOf<String?>(null) }
-    var lastMidiStatus by remember { mutableStateOf("Biblioteca interna pronta") }
-
-    var externalFolderUriString by remember { mutableStateOf(prefs.getString("external_sf_folder_uri", null)) }
-    var isScanningFolder by remember { mutableStateOf(false) }
-    var scanCurrentIndex by remember { mutableIntStateOf(0) }
-    var scanTotalCount by remember { mutableIntStateOf(0) }
-    var scanCurrentFileName by remember { mutableStateOf("") }
-
-    var sfSelectorSlot by remember { mutableStateOf<Int?>(null) }
-    var configSlotIndex by remember { mutableStateOf<Int?>(null) }
-    var importTargetSlot by remember { mutableStateOf<Int?>(null) }
-    var isImportingPreset by remember { mutableStateOf(false) }
-    val activeDownloads = remember { mutableStateListOf<String>() }
-
-    val timbreOptions = remember { mutableStateListOf<TimbrePresetOption>() }
-
-    val audioDevices = remember { mutableStateListOf<AudioDeviceEntry>() }
-    val midiPorts = remember { mutableStateListOf<MidiPortOption>() }
-    val openedMidiDevices = remember { mutableStateMapOf<Int, MidiDevice>() }
-    var selectedAudioId by remember { mutableIntStateOf(-1) }
-    var selectedMidiId by remember { mutableIntStateOf(-1) }
-    var bufferBursts by remember { mutableIntStateOf(3) }
-    var latencyMs by remember { mutableFloatStateOf(18.0f) }
-
-    fun estimateLatencyMs(bursts: Int): Float {
-        val nativeLatency = runCatching { audioEngine.getEstimatedLatencyMs() }.getOrDefault(0f)
-        return if (nativeLatency > 0f) nativeLatency else (bursts.coerceAtLeast(1) * 6.0f)
-    }
-
-    fun releaseAllPressedNotes() {
-        val snapshot = pressedNotes.toList()
-        pressedNotes.clear()
-        snapshot.forEach { note ->
-            runCatching { playback.releaseNoteOnLayers(layers.size, note) }
-        }
-        runCatching { audioEngine.allNotesOff() }
-    }
-
-    fun saveMidiMapToPrefs() {
-        val serialized = midiMap.entries.joinToString(";") { "${it.key}=${it.value}" }
-        prefs.edit().putString("midi_map_entries", serialized).apply()
-    }
-
-    fun loadMidiMapFromPrefs() {
-        val raw = prefs.getString("midi_map_entries", "").orEmpty()
-        if (raw.isBlank()) return
-        midiMap.clear()
-        raw.split(";").forEach { entry ->
-            val idx = entry.indexOf('=')
-            if (idx > 0 && idx < entry.length - 1) {
-                val k = entry.substring(0, idx).trim()
-                val v = entry.substring(idx + 1).trim()
-                if (k.isNotEmpty() && v.isNotEmpty()) {
-                    midiMap[k] = v
-                }
-            }
-        }
-    }
-
-    fun persistLibrary() {
-        val snapshot = timbreOptions.toList()
-        BackgroundDownloadScope.launch {
-            runCatching {
-                Sf2LibraryManager.saveLibraryToDisk(appContext, snapshot)
-            }
-        }
-    }
-
-    fun indexLocalSoundFontsFromDisk(): Int {
-        val sfDir = Sf2LibraryManager.getSoundFontsDir(context)
-        if (!sfDir.exists() || !sfDir.isDirectory) return 0
-        val files = sfDir.walkTopDown()
-            .filter { f -> f.isFile && f.name.endsWith(".sf2", ignoreCase = true) && f.length() > 0L }
-            .sortedBy { it.path.lowercase() }
-            .toList()
-        files.forEach { file ->
-            val relPath = file.relativeTo(sfDir).path.replace("\\", "/")
-            localSfPathByLabel[relPath] = file.absolutePath
-            localSfPathByLabel[file.name] = file.absolutePath
-            localSfPathByLabel[file.name.substringBeforeLast(".")] = file.absolutePath
-        }
-        return files.size
-    }
-
-    fun resolveLocalPathForLabel(label: String): String {
-        val clean = label.trim().replace("\\", "/")
-        if (clean.isBlank()) return ""
-        return localSfPathByLabel[clean]
-            ?: localSfPathByLabel[clean.substringAfterLast("/")]
-            ?: localSfPathByLabel[clean.substringAfterLast("/").substringBeforeLast(".")]
-            ?: ""
-    }
-
-    fun downloadPresetToGallery(item: GalleryDownloadPreset) {
-        if (activeDownloads.contains(item.id)) return
-        activeDownloads.add(item.id)
-        BackgroundDownloadScope.launch {
-            val dir = Sf2LibraryManager.getSoundFontsDir(appContext)
-            val categoryFolder = File(dir, item.category.lowercase()).apply {
-                if (!exists()) mkdirs()
-            }
-            val outFile = File(categoryFolder, item.fileName)
-            val writeResult = if (outFile.exists() && outFile.length() > 128L) {
-                Result.success(outFile)
-            } else {
-                if (outFile.exists()) outFile.delete()
-                writeMinimalGallerySf2(outFile, item.presetName)
-            }
-
-            withContext(Dispatchers.Main) {
-                activeDownloads.remove(item.id)
-                writeResult.onSuccess { destFile ->
-                    val labelKey = "${item.category.lowercase()}/${item.fileName}"
-                    localSfPathByLabel[labelKey] = destFile.absolutePath
-                    localSfPathByLabel[item.fileName] = destFile.absolutePath
-                    localSfPathByLabel[item.presetName] = destFile.absolutePath
-                    val newOption = TimbrePresetOption(
-                        sfLabel = labelKey,
-                        presetIndex = 0,
-                        presetName = item.presetName
-                    )
-                    if (timbreOptions.none {
-                            it.sfLabel.equals(newOption.sfLabel, ignoreCase = true) &&
-                                it.presetIndex == newOption.presetIndex &&
-                                it.presetName.equals(newOption.presetName, ignoreCase = true)
-                        }) {
-                        timbreOptions.add(newOption)
-                        persistLibrary()
-                    }
-                    lastMidiStatus = "Baixou: ${item.presetName}"
-                    Toast.makeText(
-                        appContext,
-                        "Baixou: ${item.presetName}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }.onFailure { err ->
-                    val reason = err.message?.take(36) ?: "erro de disco"
-                    lastMidiStatus = "Falha galeria: $reason"
-                    Toast.makeText(
-                        appContext,
-                        "Não foi possível baixar '${item.presetName}' ($reason).",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        }
-    }
-
-    fun updateFaderCount(newCount: Int) {
-        val clamped = newCount.coerceIn(1, layers.size)
-        visibleFaders = clamped
-        prefs.edit().putInt("visible_faders", clamped).apply()
-    }
-
-    fun buildLayerWithPreset(baseLayer: LayerUiState, option: TimbrePresetOption): LayerUiState {
-        val sfChanged = !baseLayer.sfLabel.equals(option.sfLabel, ignoreCase = true)
-        val resolvedPath = resolveLocalPathForLabel(option.sfLabel)
-        return baseLayer.copy(
-            enabled = true,
-            presetIndex = option.presetIndex,
-            presetName = option.presetName,
-            sfLabel = option.sfLabel,
-            sfPath = if (sfChanged) {
-                resolvedPath
-            } else {
-                baseLayer.sfPath.ifBlank { resolvedPath }
-            }
-        )
-    }
-
-    fun applyFxAndStateOnly(updatedLayer: LayerUiState) {
-        if (updatedLayer.index !in layers.indices) return
-        val current = layers[updatedLayer.index]
-        val merged = updatedLayer.copy(
-            sfPath = updatedLayer.sfPath.ifBlank {
-                current.sfPath.ifBlank { resolveLocalPathForLabel(updatedLayer.sfLabel) }
-            }
-        )
-        layers[updatedLayer.index] = merged
-        runCatching { playback.applyLayerFxAndConfig(merged) }
-    }
-
-    fun loadAndApplySoundFontLayer(
-        updatedLayer: LayerUiState,
-        uriOverride: Uri? = null,
-        showErrorToast: Boolean = true
-    ) {
-        if (updatedLayer.index !in layers.indices) return
-        val idx = updatedLayer.index
-        val label = updatedLayer.sfLabel.trim()
-        val cachedLocalPath = updatedLayer.sfPath.trim().ifBlank {
-            resolveLocalPathForLabel(label)
-        }
-        val existingLocalFile = cachedLocalPath.takeIf { it.isNotBlank() }?.let { File(it) }
-            ?.takeIf { it.exists() && it.length() > 0L }
-
-        val immediateLayer = if (existingLocalFile != null) {
-            updatedLayer.copy(sfPath = existingLocalFile.absolutePath)
-        } else {
-            updatedLayer
-        }
-        layers[idx] = immediateLayer
-        runCatching { playback.applyLayerFxAndConfig(immediateLayer) }
-
-        if (label.isBlank() && immediateLayer.sfPath.isBlank()) {
-            return
-        }
-
-        val nextVersion = (layerLoadVersion[idx] ?: 0L) + 1L
-        layerLoadVersion[idx] = nextVersion
-        layerLoadJobs[idx]?.cancel()
-
-        layerLoadJobs[idx] = scope.launch(Dispatchers.IO) {
-            val (loadedOk, localFile) = runCatching {
-                playback.loadLayerWithAutoRecovery(
-                    layer = immediateLayer,
-                    uriOverride = uriOverride ?: sfUriByLabel[label],
-                    cachedUriByLabel = sfUriByLabel,
-                    folderUriString = externalFolderUriString
-                )
-            }.getOrDefault(false to null)
-
-            withContext(Dispatchers.Main) {
-                if (layerLoadVersion[idx] != nextVersion || idx !in layers.indices) {
-                    return@withContext
-                }
-                val latestUiLayer = layers[idx]
-                if (loadedOk && localFile != null) {
-                    val activePath = localFile.absolutePath
-                    if (label.isNotBlank()) {
-                        localSfPathByLabel[label] = activePath
-                        localSfPathByLabel[label.substringAfterLast("/")] = activePath
-                    }
-                    val synced = latestUiLayer.copy(
-                        sfPath = activePath,
-                        enabled = latestUiLayer.enabled
-                    )
-                    layers[idx] = synced
-                    runCatching { playback.applyLayerFxAndConfig(synced) }
-                    lastMidiStatus = "P${idx + 1} OK (${localFile.length() / 1024} KB)"
-                } else if (label.isNotBlank()) {
-                    val disabledLayer = latestUiLayer.copy(enabled = false)
-                    layers[idx] = disabledLayer
-                    runCatching { playback.applyLayerFxAndConfig(disabledLayer) }
-                    lastMidiStatus = "Falha ao ler $label"
-                    if (showErrorToast) {
-                        Toast.makeText(
-                            context,
-                            "Não foi possível carregar '$label'. Baixe na galeria ou use +SF2.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            }
-        }
-    }
-
-    fun applyLayerToEngine(updatedLayer: LayerUiState, uriOverride: Uri? = null) {
-        if (updatedLayer.index !in layers.indices) return
-        val previous = layers[updatedLayer.index]
-        val sfOrPresetChanged =
-            !previous.sfLabel.equals(updatedLayer.sfLabel, ignoreCase = true) ||
-                !previous.sfPath.equals(updatedLayer.sfPath, ignoreCase = true) ||
-                previous.presetIndex != updatedLayer.presetIndex ||
-                uriOverride != null
-
-        if (sfOrPresetChanged) {
-            loadAndApplySoundFontLayer(updatedLayer, uriOverride = uriOverride)
-        } else {
-            applyFxAndStateOnly(updatedLayer)
-        }
-    }
-
-    fun saveCurrentSceneSnapshot(sceneName: String = activeSceneName) {
-        val cleanName = sceneName.trim().ifBlank { "CENA 1" }
-        activeSceneName = cleanName
-        val snapshotLayers = layers.map { it.copy() }
-        val preset = SavedScenePreset(
-            name = cleanName,
-            visibleFaders = visibleFaders,
-            masterVol = masterVol,
-            layers = snapshotLayers
-        )
-        scope.launch(Dispatchers.IO) {
-            val updatedList = runCatching {
-                ScenesLibraryManager.saveOrUpdateScene(context, preset)
-            }.getOrDefault(savedScenes.toList())
-            withContext(Dispatchers.Main) {
-                savedScenes.clear()
-                savedScenes.addAll(updatedList)
-                prefs.edit().putString("active_scene_name", cleanName).apply()
-                lastMidiStatus = "Cena salva: $cleanName"
-                Toast.makeText(context, "Cena '$cleanName' salva!", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    fun applySceneByName(sceneName: String, showToast: Boolean = true, loadInactiveLayers: Boolean = true) {
-        val cleanName = sceneName.trim()
-        if (cleanName.isBlank()) return
-        val preset = savedScenes.find { it.name.equals(cleanName, ignoreCase = true) }
-        if (preset == null) {
-            activeSceneName = cleanName
-            prefs.edit().putString("active_scene_name", cleanName).apply()
-            lastMidiStatus = "Cena selecionada: $cleanName"
-            return
-        }
-
-        releaseAllPressedNotes()
-        activeSceneName = preset.name
-        updateFaderCount(preset.visibleFaders)
-        masterVol = preset.masterVol.coerceIn(0f, 1f)
-        runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-        prefs.edit()
-            .putString("active_scene_name", preset.name)
-            .putFloat("master_vol", masterVol)
-            .apply()
-
-        preset.layers.forEach { savedLayer ->
-            if (savedLayer.index in layers.indices) {
-                val restored = savedLayer.copy(
-                    sfPath = savedLayer.sfPath.ifBlank {
-                        resolveLocalPathForLabel(savedLayer.sfLabel)
-                    }
-                )
-                val shouldLoadSf = (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) &&
-                    (loadInactiveLayers || (restored.enabled && restored.volume01 > 0.001f))
-                if (shouldLoadSf) {
-                    loadAndApplySoundFontLayer(
-                        updatedLayer = restored,
-                        uriOverride = sfUriByLabel[restored.sfLabel],
-                        showErrorToast = false
-                    )
-                } else {
-                    applyFxAndStateOnly(restored)
-                }
-            }
-        }
-
-        lastMidiStatus = "Cena carregada: ${preset.name}"
-        if (showToast) {
-            Toast.makeText(context, "Cena '${preset.name}' carregada!", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun pressNote(note: Int, velocity: Float) {
-        val safeNote = note.coerceIn(0, 127)
-        val safeVel = velocity.coerceIn(0f, 1f)
-        if (!pressedNotes.contains(safeNote)) {
-            pressedNotes.add(safeNote)
-        }
-        runCatching { playback.playNoteOnLayers(layers, safeNote, safeVel, muted) }
-    }
-
-    fun releaseNote(note: Int) {
-        val safeNote = note.coerceIn(0, 127)
-        pressedNotes.remove(safeNote)
-        runCatching { playback.releaseNoteOnLayers(layers.size, safeNote) }
-    }
-
-    fun handleIncomingMidiControl(controlTag: String, normalizedValue: Float) {
-        if (isListeningMidi && midiLearnKey != null) {
-            val targetKey = midiLearnKey!!
-            val targetTitle = midiLearnLabel ?: targetKey
-            midiMap[targetKey] = controlTag
-            saveMidiMapToPrefs()
-            val confirmMsg = "MIDI OK: $targetTitle -> $controlTag"
-            lastMidiStatus = confirmMsg
-            isListeningMidi = false
-            midiLearnKey = null
-            midiLearnLabel = null
-            Toast.makeText(context, confirmMsg, Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        if (controlTag.equals("cc_64", ignoreCase = true)) {
-            val sustDown = normalizedValue >= 0.5f
-            sustain = sustDown
-            runCatching { audioEngine.setSustain(sustDown) }
-        }
-
-        val mappedEntry = midiMap.entries.find { it.value.equals(controlTag, ignoreCase = true) } ?: return
-        val key = mappedEntry.key
-
-        val slotMatch = Regex("^slot_(\\d+)_(vol|pan|tone|bass|mid|treble|reverb|solo|mute|preset)$").find(key)
-        if (slotMatch != null) {
-            val slotNum = slotMatch.groupValues[1].toIntOrNull() ?: return
-            val slotIdx = slotNum - 1
-            if (slotIdx !in layers.indices) return
-            val action = slotMatch.groupValues[2]
-            val current = layers[slotIdx]
-
-            when (action) {
-                "vol" -> {
-                    val v = normalizedValue.coerceIn(0f, 1f)
-                    applyFxAndStateOnly(
-                        current.copy(
-                            volume01 = v,
-                            enabled = if (v > 0.01f && current.sfLabel.isNotBlank()) true else current.enabled
-                        )
-                    )
-                }
-                "pan" -> {
-                    val panVal = (normalizedValue.coerceIn(0f, 1f) * 2f) - 1f
-                    applyFxAndStateOnly(current.copy(pan = panVal))
-                }
-                "tone" -> {
-                    val toneVal = normalizedValue.coerceIn(0f, 1f)
-                    applyFxAndStateOnly(current.copy(brightness01 = toneVal, treble01 = toneVal))
-                }
-                "bass" -> {
-                    applyFxAndStateOnly(current.copy(bass01 = normalizedValue.coerceIn(0f, 1f)))
-                }
-                "mid" -> {
-                    applyFxAndStateOnly(current.copy(mid01 = normalizedValue.coerceIn(0f, 1f)))
-                }
-                "treble" -> {
-                    applyFxAndStateOnly(current.copy(treble01 = normalizedValue.coerceIn(0f, 1f)))
-                }
-                "reverb" -> {
-                    applyFxAndStateOnly(current.copy(reverb01 = normalizedValue.coerceIn(0f, 1f)))
-                }
-                "mute" -> {
-                    if (normalizedValue > 0.5f) {
-                        applyFxAndStateOnly(current.copy(enabled = !current.enabled))
-                    }
-                }
-                "solo" -> {
-                    if (normalizedValue > 0.5f) {
-                        layers.forEachIndexed { idx, l ->
-                            applyFxAndStateOnly(l.copy(enabled = idx == slotIdx && l.sfLabel.isNotBlank()))
-                        }
-                    }
-                }
-                "preset" -> {
-                    if (normalizedValue > 0.5f && timbreOptions.isNotEmpty()) {
-                        val nextIdx = (timbreOptions.indexOfFirst {
-                            it.presetName == current.presetName && it.sfLabel == current.sfLabel
-                        } + 1) % timbreOptions.size
-                        val chosen = timbreOptions[nextIdx]
-                        loadAndApplySoundFontLayer(
-                            buildLayerWithPreset(current, chosen),
-                            uriOverride = sfUriByLabel[chosen.sfLabel]
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun attachMidiReceiverToDevice(device: MidiDevice) {
-        val portCount = device.info.outputPortCount
-        if (portCount <= 0) return
-        val receiver = object : MidiReceiver() {
-            override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                var i = offset
-                val end = offset + count
-                while (i < end) {
-                    val statusByte = msg[i].toInt() and 0xFF
-                    if (statusByte == 0xF8 || statusByte == 0xFE) {
-                        i++
-                        continue
-                    }
-                    if ((statusByte and 0x80) == 0) {
-                        i++
-                        continue
-                    }
-                    val msgType = statusByte and 0xF0
-                    when (msgType) {
-                        0xB0 -> {
-                            if (i + 2 < end) {
-                                val ccNum = msg[i + 1].toInt() and 0x7F
-                                val ccVal = msg[i + 2].toInt() and 0x7F
-                                val norm = (ccVal / 127f).coerceIn(0f, 1f)
-                                val tag = "cc_$ccNum"
-                                mainHandler.post {
-                                    handleIncomingMidiControl(tag, norm)
-                                }
-                                i += 3
-                            } else {
-                                break
-                            }
-                        }
-                        0x90 -> {
-                            if (i + 2 < end) {
-                                val note = msg[i + 1].toInt() and 0x7F
-                                val vel = msg[i + 2].toInt() and 0x7F
-                                if (vel > 0) {
-                                    val tag = "note_$note"
-                                    mainHandler.post {
-                                        val now = SystemClock.elapsedRealtime()
-                                        val prev = lastNoteTriggerMs[tag] ?: 0L
-                                        if (isListeningMidi && midiLearnKey != null) {
-                                            lastNoteTriggerMs[tag] = now
-                                            handleIncomingMidiControl(tag, 1f)
-                                        } else if (now - prev > 80L) {
-                                            lastNoteTriggerMs[tag] = now
-                                            val mappedKey = midiMap.entries.find {
-                                                it.value.equals(tag, ignoreCase = true)
-                                            }?.key
-                                            if (mappedKey != null && (
-                                                    mappedKey.endsWith("_mute") ||
-                                                        mappedKey.endsWith("_solo") ||
-                                                        mappedKey.endsWith("_preset")
-                                                    )
-                                            ) {
-                                                handleIncomingMidiControl(tag, 1f)
-                                            }
-                                        }
-                                    }
-                                }
-                                i += 3
-                            } else {
-                                break
-                            }
-                        }
-                        0xE0 -> {
-                            if (i + 2 < end) {
-                                val lsb = msg[i + 1].toInt() and 0x7F
-                                val msb = msg[i + 2].toInt() and 0x7F
-                                val bend14 = ((msb shl 7) or lsb).coerceIn(0, 16383)
-                                val bendFloat = ((bend14 - 8192) / 8192f).coerceIn(-1f, 1f)
-                                mainHandler.post {
-                                    runCatching { audioEngine.setPitchBend(bendFloat) }
-                                }
-                                i += 3
-                            } else {
-                                break
-                            }
-                        }
-                        0x80 -> {
-                            if (i + 2 < end) i += 3 else break
-                        }
-                        0xC0, 0xD0 -> {
-                            if (i + 1 < end) i += 2 else break
-                        }
-                        else -> i++
-                    }
-                }
-            }
-        }
-        for (p in 0 until portCount) {
-            runCatching {
-                device.openOutputPort(p)?.connect(receiver)
-            }
-        }
-    }
-
-    fun openMidiInputsForListening() {
-        runCatching {
-            val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
-            val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
-            } else {
-                @Suppress("DEPRECATION")
-                mm.devices.orEmpty().toList()
-            }
-            infos.filter { it.outputPortCount > 0 }.forEach { info ->
-                if (!openedMidiDevices.containsKey(info.id)) {
-                    mm.openDevice(info, { opened ->
-                        if (opened != null) {
-                            openedMidiDevices[info.id] = opened
-                            attachMidiReceiverToDevice(opened)
-                        }
-                    }, mainHandler)
-                } else {
-                    openedMidiDevices[info.id]?.let { attachMidiReceiverToDevice(it) }
-                }
-            }
-        }
-    }
-
-    fun startMidiLearnFlow(key: String, label: String) {
-        midiLearnKey = key
-        midiLearnLabel = label
-        isListeningMidi = true
-        lastMidiStatus = "MIDI: $label (TOCA NO CONTROLADOR)"
-        openMidiInputsForListening()
-    }
-
-    fun refreshMidiPortsList() {
-        runCatching {
-            val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
-            midiPorts.clear()
-            val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
-            } else {
-                @Suppress("DEPRECATION")
-                mm.devices.orEmpty().toList()
-            }
-            infos.forEachIndexed { idx, info ->
-                val name = info.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "Controlador MIDI ${idx + 1}"
-                midiPorts.add(MidiPortOption(id = info.id, label = name))
-            }
-            val savedMidiIds = prefStore.getString("preferred_midi_ids", null)
-                .orEmpty()
-                .split(",")
-                .mapNotNull { it.trim().toIntOrNull() }
-            val preferredId = savedMidiIds.firstOrNull { id -> midiPorts.any { it.id == id } }
-            if (preferredId != null) {
-                selectedMidiId = preferredId
-            } else if (selectedMidiId == -1 && midiPorts.isNotEmpty()) {
-                selectedMidiId = midiPorts.first().id
-            }
-        }
-    }
-
-    fun refreshAudioDevicesList() {
-        runCatching {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            audioDevices.clear()
-            outs.forEach { dev ->
-                val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
-                val typeName = when (dev.type) {
-                    AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
-                    AudioDeviceInfo.TYPE_USB_HEADSET -> "Placa / DAC USB"
-                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
-                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
-                    AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
-                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Telemóvel"
-                    else -> "Saída (${dev.type})"
-                }
-                val label = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: typeName
-                audioDevices.add(
-                    AudioDeviceEntry(
-                        id = dev.id,
-                        label = label,
-                        typeName = typeName,
-                        isUsbPlate = isUsb
-                    )
-                )
-            }
-            val savedAudioId = prefStore.getInt("preferred_audio_id", -1)
-            if (savedAudioId > 0 && audioDevices.any { it.id == savedAudioId }) {
-                selectedAudioId = savedAudioId
-            } else if (selectedAudioId == -1 && audioDevices.isNotEmpty()) {
-                selectedAudioId = audioDevices.firstOrNull { it.typeName.contains("Alto-falante", ignoreCase = true) }?.id
-                    ?: audioDevices.first().id
-            }
-        }
-        refreshMidiPortsList()
-    }
-
-    fun confirmAudioAndMidi() {
-        val chosenAudio = audioDevices.find { it.id == selectedAudioId }?.label ?: "Padrão"
-        val chosenMidi = midiPorts.find { it.id == selectedMidiId }?.label ?: "Sem MIDI"
-        prefs.edit()
-            .putInt("selected_audio_id", selectedAudioId)
-            .putInt("selected_midi_id", selectedMidiId)
-            .apply()
-        if (selectedAudioId > 0) {
-            prefStore.edit().putInt("preferred_audio_id", selectedAudioId).apply()
-        }
-
-        val audioOk = runCatching {
-            if (selectedAudioId > 0) {
-                audioEngine.setAudioOutputConfig(selectedAudioId, bufferBursts) || audioEngine.startAudio()
-            } else {
-                audioEngine.startAudio()
-            }
-        }.getOrDefault(false)
-
-        audioMidiConfirmed = audioOk
-        latencyMs = estimateLatencyMs(bufferBursts)
-        runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-        openMidiInputsForListening()
-        lastMidiStatus = if (audioOk) {
-            "OK: $chosenAudio · $chosenMidi"
-        } else {
-            "Áudio falhou: $chosenAudio"
-        }
-    }
-
-    fun startExternalFolderScan(uri: Uri) {
-        sfSelectorSlot = null
-
-        scope.launch {
-            isScanningFolder = true
-            scanCurrentIndex = 0
-            scanTotalCount = 0
-            scanCurrentFileName = "A procurar ficheiros .sf2..."
-
-            val entries = withContext(Dispatchers.IO) {
-                runCatching { Sf2LibraryManager.listSf2FilesFromFolder(context, uri) }
-                    .getOrDefault(emptyList())
-            }
-
-            if (entries.isEmpty()) {
-                isScanningFolder = false
-                scanCurrentIndex = 0
-                scanTotalCount = 0
-                scanCurrentFileName = ""
-                lastMidiStatus = "Pasta sem ficheiros .sf2 ou sem permissão"
-                Toast.makeText(context, "Nenhum .sf2 encontrado na pasta.", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-
-            scanTotalCount = entries.size
-            val existingKeys = timbreOptions.map { "${it.sfLabel}|${it.presetIndex}|${it.presetName}" }.toMutableSet()
-            var copiedCount = 0
-
-            entries.forEachIndexed { idx, entry ->
-                val cleanLabel = entry.displayName.replace("\\", "/").trim()
-                sfUriByLabel[cleanLabel] = entry.uri
-                sfUriByLabel[cleanLabel.substringAfterLast("/")] = entry.uri
-                scanCurrentIndex = idx + 1
-                scanCurrentFileName = "A guardar: $cleanLabel"
-
-                val localFile = withContext(Dispatchers.IO) {
-                    runCatching { Sf2LibraryManager.copyUriToLocalSf2(context, entry.uri, cleanLabel) }
-                        .getOrNull()
-                }
-                if (localFile != null && localFile.exists() && localFile.length() > 0L) {
-                    localSfPathByLabel[cleanLabel] = localFile.absolutePath
-                    localSfPathByLabel[cleanLabel.substringAfterLast("/")] = localFile.absolutePath
-                    copiedCount++
-                }
-
-                val parsed = withContext(Dispatchers.IO) {
-                    runCatching {
-                        Sf2LibraryManager.parseSf2Presets(
-                            context,
-                            ExternalSfFileEntry(displayName = cleanLabel, uri = entry.uri)
-                        )
-                    }.getOrDefault(emptyList())
-                }
-                val newForFile = mutableListOf<TimbrePresetOption>()
-                parsed.forEach { opt ->
-                    val normalizedOpt = opt.copy(sfLabel = cleanLabel)
-                    val dedupKey = "${normalizedOpt.sfLabel}|${normalizedOpt.presetIndex}|${normalizedOpt.presetName}"
-                    if (existingKeys.add(dedupKey)) {
-                        newForFile.add(normalizedOpt)
-                    }
-                }
-                if (newForFile.isNotEmpty()) {
-                    timbreOptions.addAll(newForFile)
-                }
-            }
-
-            persistLibrary()
-            isScanningFolder = false
-            scanCurrentFileName = ""
-            lastMidiStatus = "Guardados na app: $copiedCount SF2 · ${timbreOptions.size} timbres"
-            Toast.makeText(
-                context,
-                "Guardados na app: $copiedCount ficheiros (${timbreOptions.size} timbres)",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
-    val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            runCatching {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                context.contentResolver.takePersistableUriPermission(treeUri, flags)
-            }
-            externalFolderUriString = treeUri.toString()
-            prefs.edit().putString("external_sf_folder_uri", treeUri.toString()).apply()
-            startExternalFolderScan(treeUri)
-        }
-    }
-
-    val singleSfPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        val targetSlot = importTargetSlot
-        importTargetSlot = null
-        if (uri != null) {
-            scope.launch {
-                isImportingPreset = true
-                runCatching {
-                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                    context.contentResolver.takePersistableUriPermission(uri, flags)
-                }
-                val docName = Sf2LibraryManager.queryDisplayName(context, uri)
-                sfUriByLabel[docName] = uri
-                val entry = ExternalSfFileEntry(displayName = docName, uri = uri)
-                val localFile = withContext(Dispatchers.IO) {
-                    runCatching { Sf2LibraryManager.copyUriToLocalSf2(context, uri, docName) }
-                        .getOrNull()
-                }
-                if (localFile != null && localFile.exists() && localFile.length() > 0L) {
-                    localSfPathByLabel[docName] = localFile.absolutePath
-                }
-                val parsed = withContext(Dispatchers.IO) {
-                    runCatching { Sf2LibraryManager.parseSf2Presets(context, entry) }
-                        .getOrDefault(emptyList())
-                }
-                if (parsed.isNotEmpty()) {
-                    var addedAny = false
-                    parsed.forEach { opt ->
-                        if (timbreOptions.none {
-                                it.sfLabel.equals(opt.sfLabel, ignoreCase = true) &&
-                                    it.presetIndex == opt.presetIndex &&
-                                    it.presetName.equals(opt.presetName, ignoreCase = true)
-                            }) {
-                            timbreOptions.add(opt)
-                            addedAny = true
-                        }
-                    }
-                    if (addedAny) {
-                        persistLibrary()
-                    }
-                    if (targetSlot != null && targetSlot in layers.indices) {
-                        val first = parsed.first()
-                        val updated = layers[targetSlot].copy(
-                            enabled = true,
-                            presetIndex = first.presetIndex,
-                            presetName = first.presetName,
-                            sfLabel = first.sfLabel,
-                            sfPath = localFile?.absolutePath.orEmpty()
-                        )
-                        loadAndApplySoundFontLayer(updated, uriOverride = uri)
-                    }
-                    Toast.makeText(
-                        context,
-                        "Guardado na app: $docName (${parsed.size} timbre(s))",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-                isImportingPreset = false
-            }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            layerLoadJobs.values.forEach { it.cancel() }
-            layerLoadJobs.clear()
-            lastNoteTriggerMs.clear()
-            pressedNotes.clear()
-            openedMidiDevices.values.forEach { dev ->
-                runCatching { dev.close() }
-            }
-            openedMidiDevices.clear()
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (prefs.contains("screen_orientation_free_all_sides")) {
-            applyScreenOrientation(freeAllSidesMode)
-        }
-        runCatching { loadMidiMapFromPrefs() }
-        val localCount = withContext(Dispatchers.IO) {
-            runCatching { indexLocalSoundFontsFromDisk() }.getOrDefault(0)
-        }
-        val loadedScenes = withContext(Dispatchers.IO) {
-            runCatching { ScenesLibraryManager.loadScenes(context) }.getOrDefault(emptyList())
-        }
-        val savedItems = withContext(Dispatchers.IO) {
-            runCatching { Sf2LibraryManager.loadLibraryFromDisk(context) }
-                .getOrDefault(emptyList())
-        }
-        if (savedItems.isNotEmpty() && timbreOptions.isEmpty()) {
-            timbreOptions.addAll(savedItems)
-            lastMidiStatus = "Guardados na app: ${timbreOptions.size} timbres ($localCount SF2)"
-        }
-
-        refreshAudioDevicesList()
-        val started = runCatching { audioEngine.startAudio() }.getOrDefault(false)
-        runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-
-        if (loadedScenes.isNotEmpty()) {
-            savedScenes.clear()
-            savedScenes.addAll(loadedScenes)
-            val prefScene = prefs.getString("active_scene_name", null)
-            val initialScene = loadedScenes.find { it.name.equals(prefScene, ignoreCase = true) }
-                ?: loadedScenes.first()
-            runCatching { applySceneByName(initialScene.name, showToast = false, loadInactiveLayers = false) }
-        } else if (savedItems.isEmpty()) {
-            lastMidiStatus = if (started) "Áudio pronto · Baixa na galeria ou usa +SF2" else "Áudio inativo · Abre ÁUDIO & MIDI"
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(AppBg)
-        ) {
-            if (isScanningFolder) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(AppScanBanner)
-                        .border(0.8.dp, AppAmber.copy(alpha = 0.6f))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "A IMPORTAR ($scanCurrentIndex/$scanTotalCount): $scanCurrentFileName",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = AppAmber,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(AppTopBar)
-                    .border(0.8.dp, AppBorder)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "TM TIMBRES",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppCyan
-                )
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (showQuickMenu) AppCyan else AppWell)
-                        .border(1.dp, AppCyan, RoundedCornerShape(6.dp))
-                        .clickable { showQuickMenu = !showQuickMenu }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (showQuickMenu) "FECHAR MENU" else "MENUS",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (showQuickMenu) AppInk else AppCyan
-                    )
-                }
-
-                Text(
-                    text = when (activeTab) {
-                        0 -> "FADERS · $visibleFaders/${layers.size}"
-                        2 -> "PIANO"
-                        3 -> "Apenas YouTube"
-                        else -> "SETUPS"
-                    },
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppText,
-                    maxLines = 1
-                )
-
-                if (isListeningMidi) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(AppWell)
-                            .border(1.dp, AppGreen, RoundedCornerShape(6.dp))
-                            .clickable {
-                                isListeningMidi = false
-                                midiLearnKey = null
-                                midiLearnLabel = null
-                                lastMidiStatus = "Mapeamento cancelado"
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(AppGreen)
-                        )
-                        Text(
-                            text = "MIDI: ${midiLearnLabel ?: ""} (TOCA NO CONTROLADOR)",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppGreen
-                        )
-                    }
-                } else {
-                    Text(
-                        text = lastMidiStatus,
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (audioMidiConfirmed) AppGreen else AppMuted,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                when (activeTab) {
-                    0 -> {
-                        val displayScenes = remember(savedScenes.toList()) {
-                            if (savedScenes.isNotEmpty()) {
-                                savedScenes.map { it.name }
-                            } else {
-                                listOf("CENA 1", "CENA 2", "CENA 3")
-                            }
-                        }
-                        FadersTab(
-                            layers = layers,
-                            visibleFaders = visibleFaders,
-                            onUpdateVisibleFaders = { count -> updateFaderCount(count) },
-                            sceneNames = displayScenes,
-                            activeScene = activeSceneName,
-                            onApplyScene = { chosenScene -> applySceneByName(chosenScene) },
-                            masterVol = masterVol,
-                            muted = muted,
-                            sustain = sustain,
-                            onToggleSustain = {
-                                sustain = !sustain
-                                runCatching { audioEngine.setSustain(sustain) }
-                            },
-                            onMasterVolChange = { v ->
-                                masterVol = v.coerceIn(0f, 1f)
-                                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-                            },
-                            onMasterVolDone = {
-                                prefs.edit().putFloat("master_vol", masterVol).apply()
-                                saveCurrentSceneSnapshot(activeSceneName)
-                            },
-                            onToggleMute = {
-                                muted = !muted
-                                prefs.edit().putBoolean("master_muted", muted).apply()
-                                if (muted) {
-                                    releaseAllPressedNotes()
-                                }
-                                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-                            },
-                            midiMap = midiMap,
-                            pressedNotes = pressedNotes,
-                            onExecControl = { ctrl -> handleIncomingMidiControl(ctrl, 1f) },
-                            onOpenSlotConfig = { slotIdx -> configSlotIndex = slotIdx },
-                            onOpenSfSelector = { slotIdx -> sfSelectorSlot = slotIdx },
-                            onImportSfForSlot = { slotIdx ->
-                                importTargetSlot = slotIdx
-                                singleSfPickerLauncher.launch(arrayOf("*/*"))
-                            },
-                            onStartMidiLearn = { key, label ->
-                                startMidiLearnFlow(key, label)
-                            },
-                            onLayerChanged = { updated ->
-                                applyLayerToEngine(updated)
-                            },
-                            onSaveAll = {
-                                prefs.edit().putFloat("master_vol", masterVol).apply()
-                                saveMidiMapToPrefs()
-                                saveCurrentSceneSnapshot(activeSceneName)
-                            },
-                            onPressNote = ::pressNote,
-                            onReleaseNote = ::releaseNote,
-                            audioDevices = audioDevices,
-                            selectedAudioId = selectedAudioId,
-                            bufferBursts = bufferBursts,
-                            latencyMs = latencyMs,
-                            onRefreshAudio = ::refreshAudioDevicesList,
-                            onSelectAudioDevice = { devId, bursts ->
-                                selectedAudioId = devId
-                                bufferBursts = bursts
-                                latencyMs = estimateLatencyMs(bursts)
-                                audioMidiConfirmed = false
-                                if (devId > 0) {
-                                    prefStore.edit().putInt("preferred_audio_id", devId).apply()
-                                    runCatching { audioEngine.setAudioOutputConfig(devId, bursts) }
-                                }
-                            }
-                        )
-                    }
-
-                    2 -> {
-                        ColorfulPianoStage(
-                            layers = layers,
-                            visibleFaders = visibleFaders,
-                            midiMap = midiMap,
-                            pressedNotes = pressedNotes,
-                            sustain = sustain,
-                            onToggleSustain = {
-                                sustain = !sustain
-                                runCatching { audioEngine.setSustain(sustain) }
-                            },
-                            onLayerChanged = { updated ->
-                                applyLayerToEngine(updated)
-                            },
-                            onOpenTimbreGallery = { slotIdx ->
-                                sfSelectorSlot = slotIdx
-                            },
-                            onGoToFadersTab = {
-                                activeTab = 0
-                            },
-                            onSaveAll = {
-                                prefs.edit().putFloat("master_vol", masterVol).apply()
-                                saveMidiMapToPrefs()
-                                saveCurrentSceneSnapshot(activeSceneName)
-                                Toast.makeText(context, "Configuração e cena guardadas!", Toast.LENGTH_SHORT).show()
-                            },
-                            onRequestMapTarget = { target ->
-                                startMidiLearnFlow(target.key, target.title)
-                            },
-                            onPressNote = ::pressNote,
-                            onReleaseNote = ::releaseNote
-                        )
-                    }
-
-                    3 -> {
-                        WebMediaHubScreen(
-                            controller = webHubController
-                        )
-                    }
-
-                    else -> {
-                        SetupsTab(
-                            timbreCount = timbreOptions.size,
-                            activeSceneName = activeSceneName,
-                            savedScenesCount = savedScenes.size,
-                            soundFontsDirPath = File(context.filesDir, "soundfonts").absolutePath,
-                            activeDownloadIds = activeDownloads.toList(),
-                            isPresetInGallery = { presetName ->
-                                timbreOptions.any { it.presetName.equals(presetName, ignoreCase = true) }
-                            },
-                            onImportSingleSf2 = {
-                                importTargetSlot = null
-                                singleSfPickerLauncher.launch(arrayOf("*/*"))
-                            },
-                            onPickSf2Folder = {
-                                folderPickerLauncher.launch(null)
-                            },
-                            onDownloadPreset = { preset ->
-                                downloadPresetToGallery(preset)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (showQuickMenu) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xCC050811))
-                    .clickable { showQuickMenu = false }
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(AppTopBar)
-                        .border(1.2.dp, AppCyan, RoundedCornerShape(12.dp))
-                        .clickable(enabled = false) {}
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "MENUS DO APP",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppCyan
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(AppWell)
-                                .border(1.dp, AppRedSoft, RoundedCornerShape(6.dp))
-                                .clickable { showQuickMenu = false }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "FECHAR",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppRedSoft
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "TELAS",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = AppMuted
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            0 to "FADERS",
-                            2 to "PIANO",
-                            1 to "SETUPS",
-                            3 to "Apenas YouTube"
-                        ).forEach { (tabIdx, tabTitle) ->
-                            val selected = activeTab == tabIdx
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) AppCyan else AppWell)
-                                    .border(1.dp, if (selected) AppCyan else AppBorder, RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        activeTab = tabIdx
-                                        showQuickMenu = false
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = tabTitle,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = if (selected) AppInk else AppText
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "CONTROLES RÁPIDOS",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = AppMuted
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (freeAllSidesMode) AppAmber else AppWell)
-                                .border(1.dp, if (freeAllSidesMode) AppAmber else AppCyan, RoundedCornerShape(8.dp))
-                                .clickable {
-                                    applyScreenOrientation(!freeAllSidesMode)
-                                    showQuickMenu = false
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = if (freeAllSidesMode) "GIRAR: 4 LADOS" else "GIRAR: EM PÉ",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (freeAllSidesMode) AppInk else AppCyan
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(AppWell)
-                                .border(1.dp, if (audioMidiConfirmed) AppGreen else AppCyan, RoundedCornerShape(8.dp))
-                                .clickable {
-                                    showQuickMenu = false
-                                    refreshAudioDevicesList()
-                                    showAudioMidi = true
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = if (audioMidiConfirmed) "ÁUDIO & MIDI OK" else "ÁUDIO & MIDI",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (audioMidiConfirmed) AppGreen else AppCyan
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(AppWell)
-                                .border(1.dp, AppBorder, RoundedCornerShape(8.dp))
-                                .clickable { updateFaderCount(visibleFaders - 1) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = "x",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppRedSoft
-                            )
-                        }
-
-                        Text(
-                            text = "$visibleFaders/${layers.size}",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppText
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(AppWell)
-                                .border(1.dp, AppGreen, RoundedCornerShape(8.dp))
-                                .clickable { updateFaderCount(visibleFaders + 1) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = "+",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = AppGreen
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showStartupConfirm) {
-        StartupAudioMidiConfirmDialog(
-            audioDevices = audioDevices,
-            selectedAudioId = selectedAudioId,
-            midiPorts = midiPorts,
-            selectedMidiId = selectedMidiId,
-            onRefreshDevices = ::refreshAudioDevicesList,
-            onSelectAudio = { id ->
-                selectedAudioId = id
-                audioMidiConfirmed = false
-            },
-            onSelectMidi = { id ->
-                selectedMidiId = id
-                audioMidiConfirmed = false
-            },
-            onConfirm = {
-                confirmAudioAndMidi()
-                showStartupConfirm = false
-            },
-            onSkip = {
-                confirmAudioAndMidi()
-                showStartupConfirm = false
-            }
-        )
-    }
-
-    if (showAudioMidi) {
-        AudioMidiDialog(
-            audioDevices = audioDevices,
-            selectedAudioId = selectedAudioId,
-            midiPorts = midiPorts,
-            selectedMidiId = selectedMidiId,
-            isConfirmedReady = audioMidiConfirmed,
-            bufferBursts = bufferBursts,
-            latencyMs = latencyMs,
-            masterVol = masterVol,
-            muted = muted,
-            midiStatusText = lastMidiStatus,
-            isListeningMidi = isListeningMidi,
-            onRefreshAudio = ::refreshAudioDevicesList,
-            onSelectAudioDevice = { devId, bursts ->
-                selectedAudioId = devId
-                bufferBursts = bursts
-                latencyMs = estimateLatencyMs(bursts)
-                audioMidiConfirmed = false
-                if (devId > 0) {
-                    prefStore.edit().putInt("preferred_audio_id", devId).apply()
-                    runCatching { audioEngine.setAudioOutputConfig(devId, bursts) }
-                }
-            },
-            onSelectMidiPort = { midiId ->
-                selectedMidiId = midiId
-                audioMidiConfirmed = false
-            },
-            onConfirmSetup = {
-                confirmAudioAndMidi()
-                showAudioMidi = false
-            },
-            onChangeMasterVol = { v ->
-                masterVol = v.coerceIn(0f, 1f)
-                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-                prefs.edit().putFloat("master_vol", masterVol).apply()
-            },
-            onToggleMute = {
-                muted = !muted
-                prefs.edit().putBoolean("master_muted", muted).apply()
-                if (muted) {
-                    releaseAllPressedNotes()
-                }
-                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-            },
-            onCancelMidiLearn = {
-                isListeningMidi = false
-                midiLearnKey = null
-                midiLearnLabel = null
-                lastMidiStatus = "Mapeamento cancelado"
-            },
-            onDismiss = { showAudioMidi = false }
-        )
-    }
-
-    val activeSelectorSlot = sfSelectorSlot
-    if (activeSelectorSlot != null && activeSelectorSlot in layers.indices) {
-        val currentLayer = layers[activeSelectorSlot]
-        TimbreSelectorModal(
-            channelIndex = activeSelectorSlot,
-            currentPresetIndex = currentLayer.presetIndex,
-            currentPresetName = currentLayer.presetName,
-            currentSfLabel = currentLayer.sfLabel,
-            options = timbreOptions,
-            isImporting = isImportingPreset,
-            startInsideGroup = false,
-            onImportSf = {
-                importTargetSlot = activeSelectorSlot
-                singleSfPickerLauncher.launch(arrayOf("*/*"))
-            },
-            onPickSfFolder = {
-                folderPickerLauncher.launch(null)
-            },
-            onSelectPreset = { option ->
-                val updated = buildLayerWithPreset(currentLayer, option)
-                loadAndApplySoundFontLayer(updated, uriOverride = sfUriByLabel[option.sfLabel])
-            },
-            onDoubleSelectPreset = { option ->
-                val updated = buildLayerWithPreset(currentLayer, option)
-                loadAndApplySoundFontLayer(updated, uriOverride = sfUriByLabel[option.sfLabel])
-                sfSelectorSlot = null
-            },
-            onDeletePreset = { option ->
-                timbreOptions.removeAll {
-                    it.sfLabel.equals(option.sfLabel, ignoreCase = true) &&
-                        it.presetIndex == option.presetIndex
-                }
-                persistLibrary()
-                val stillUsed = timbreOptions.any { it.sfLabel.equals(option.sfLabel, ignoreCase = true) }
-                if (!stillUsed) {
-                    val pathToDelete = localSfPathByLabel.remove(option.sfLabel)
-                    if (!pathToDelete.isNullOrBlank()) {
-                        scope.launch(Dispatchers.IO) {
-                            runCatching { File(pathToDelete).takeIf { it.exists() }?.delete() }
-                        }
-                    }
-                }
-                Toast.makeText(context, "Apagado: ${option.presetName}", Toast.LENGTH_SHORT).show()
-            },
-            onDismiss = { sfSelectorSlot = null }
-        )
-    }
-
-    val activeCfgSlot = configSlotIndex
-    if (activeCfgSlot != null && activeCfgSlot in layers.indices) {
-        SlotConfigDialog(
-            layer = layers[activeCfgSlot],
-            onUpdateLayer = { updated -> applyLayerToEngine(updated) },
-            onDismiss = { configSlotIndex = null }
-        )
+    if (!layer.enabled && layer.soundFont) {
+        tsf_note_off_all(layer.soundFont);
     }
 }
+
+void TmTimbresEngine::setLayerToneFx(
+    int layerIndex,
+    float brightness,
+    float bass,
+    float mid,
+    float treble,
+    float reverb
+) {
+    if (layerIndex < 0 || layerIndex >= kMaxLayers) return;
+
+    std::lock_guard<std::mutex> lock(stateMutex);
+    LayerRuntime& layer = layers[layerIndex];
+    layer.brightness = std::clamp(brightness, 0.0f, 1.0f);
+    layer.bass = std::clamp(bass, 0.0f, 1.0f);
+    layer.mid = std::clamp(mid, 0.0f, 1.0f);
+    layer.treble = std::clamp(treble, 0.0f, 1.0f);
+    layer.reverb = std::clamp(reverb, 0.0f, 1.0f);
+}
+
+void TmTimbresEngine::noteOn(int note, float velocity) {
+    if (muted.load()) return;
+
+    int rawNote = clampMidiNote(note);
+    float vel = std::clamp(velocity, 0.05f, 1.0f);
+
+    std::lock_guard<std::mutex> lock(stateMutex);
+    for (LayerRuntime& layer : layers) {
+        if (!layer.soundFont || !layer.enabled || layer.gain <= 0.0005f) continue;
+        if (!isNoteInRange(layer, rawNote)) continue;
+        int effNote = computeEffectiveNote(layer, rawNote);
+        tsf_note_on(layer.soundFont, layer.presetIndex, effNote, vel);
+    }
+}
+
+void TmTimbresEngine::noteOff(int note) {
+    if (sustain.load()) return;
+
+    int rawNote = clampMidiNote(note);
+
+    std::lock_guard<std::mutex> lock(stateMutex);
+    for (LayerRuntime& layer : layers) {
+        if (!layer.soundFont) continue;
+        int effNote = computeEffectiveNote(layer, rawNote);
+        tsf_note_off(layer.soundFont, layer.presetIndex, effNote);
+        if (effNote != rawNote) {
+            tsf_note_off(layer.soundFont, layer.presetIndex, rawNote);
+        }
+    }
+}
+
+void TmTimbresEngine::allNotesOff() {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    for (LayerRuntime& layer : layers) {
+        if (layer.soundFont) {
+            tsf_note_off_all(layer.soundFont);
+        }
+    }
+}
+
+void TmTimbresEngine::setPitchBend(float bend) {
+    pitchBend.store(std::clamp(bend, -1.0f, 1.0f));
+}
+
+void TmTimbresEngine::setSustain(bool enabled) {
+    sustain.store(enabled);
+    if (!enabled) {
+        allNotesOff();
+    }
+}
+
+void TmTimbresEngine::setMuted(bool newMuted) {
+    muted.store(newMuted);
+    if (newMuted) {
+        allNotesOff();
+    }
+}
+
+void TmTimbresEngine::setMasterGain(float gain) {
+    masterGain.store(std::clamp(gain, 0.0f, 1.2f));
+}
+
+float TmTimbresEngine::getEstimatedLatencyMs() const {
+    return estimatedLatencyMs.load();
+}
+
+int TmTimbresEngine::getSampleRate() const {
+    return sampleRate.load();
+}
+
+oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
+    oboe::AudioStream* audioStream,
+    void* audioData,
+    int32_t numFrames
+) {
+    auto* out = static_cast<float*>(audioData);
+    const int totalSamples = numFrames * 2;
+    if (out == nullptr || numFrames <= 0) {
+        return oboe::DataCallbackResult::Continue;
+    }
+
+    std::fill(out, out + totalSamples, 0.0f);
+
+    if (muted.load()) {
+        return oboe::DataCallbackResult::Continue;
+    }
+
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (mixBuffer.size() < static_cast<size_t>(totalSamples)) {
+        mixBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
+    }
+    if (layerBuffer.size() < static_cast<size_t>(totalSamples)) {
+        layerBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
+    }
+
+    std::fill(mixBuffer.begin(), mixBuffer.begin() + totalSamples, 0.0f);
+
+    const float master = std::clamp(masterGain.load(), 0.0f, 1.2f);
+
+    for (int i = 0; i < kMaxLayers; ++i) {
+        LayerRuntime& layer = layers[i];
+        if (!layer.soundFont || !layer.enabled) continue;
+
+        float effectiveGain = std::clamp(layer.gain, 0.0f, 1.25f);
+        if (effectiveGain <= 0.0005f) continue;
+
+        std::fill(layerBuffer.begin(), layerBuffer.begin() + totalSamples, 0.0f);
+        tsf_render_float(layer.soundFont, layerBuffer.data(), numFrames, 0);
+
+        float panNorm = std::clamp(layer.pan, -1.0f, 1.0f);
+        float angle = (panNorm + 1.0f) * 0.25f * kPi;
+        float leftGain = std::cos(angle) * effectiveGain * master;
+        float rightGain = std::sin(angle) * effectiveGain * master;
+
+        float eqScale = 0.85f + 0.30f * std::clamp(layer.brightness, 0.0f, 1.0f);
+        float toneScale = 0.90f
+                          + 0.08f * std::clamp(layer.treble, 0.0f, 1.0f)
+                          + 0.05f * std::clamp(layer.bass, 0.0f, 1.0f)
+                          + 0.02f * std::clamp(layer.mid, 0.0f, 1.0f);
+        float gainMult = eqScale * toneScale;
+
+        for (int f = 0; f < numFrames; ++f) {
+            float lSample = layerBuffer[f * 2] * leftGain * gainMult;
+            float rSample = layerBuffer[f * 2 + 1] * rightGain * gainMult;
+            mixBuffer[f * 2] += lSample;
+            mixBuffer[f * 2 + 1] += rSample;
+        }
+    }
+
+    for (int s = 0; s < totalSamples; ++s) {
+        float x = mixBuffer[s];
+        if (x > 0.92f || x < -0.92f) {
+            x = std::tanh(x);
+        }
+        out[s] = std::clamp(x, -1.0f, 1.0f);
+    }
+
+    if (audioStream != nullptr) {
+        updateLatencyEstimateLocked();
+    }
+    return oboe::DataCallbackResult::Continue;
+}
+
+bool TmTimbresEngine::onError(oboe::AudioStream* audioStream, oboe::Result error) {
+    LOGE("Erro no stream Oboe: %s", oboe::convertToText(error));
+    if (error == oboe::Result::ErrorDisconnected) {
+        int dev = deviceId.load();
+        int mult = bufferMultiplier.load();
+        int mode = qualityMode.load();
+        configureStream(dev, mult, mode);
+        return false;
+    }
+    (void)audioStream;
+    return false;
+}
+
+} // namespace tmtimbres
