@@ -1264,149 +1264,148 @@ fun TmTimbresApp(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            if (activeTab != 3) {
-                when (activeTab) {
-                    0 -> {
-                        val displayScenes = remember(savedScenes.toList()) {
-                            if (savedScenes.isNotEmpty()) {
-                                savedScenes.map { it.name }
-                            } else {
-                                listOf("CENA 1", "CENA 2", "CENA 3")
+            when (activeTab) {
+                0 -> {
+                    val displayScenes = remember(savedScenes.toList()) {
+                        if (savedScenes.isNotEmpty()) {
+                            savedScenes.map { it.name }
+                        } else {
+                            listOf("CENA 1", "CENA 2", "CENA 3")
+                        }
+                    }
+                    FadersTab(
+                        layers = layers,
+                        visibleFaders = visibleFaders,
+                        onUpdateVisibleFaders = { count -> updateFaderCount(count) },
+                        sceneNames = displayScenes,
+                        activeScene = activeSceneName,
+                        onApplyScene = { chosenScene -> applySceneByName(chosenScene) },
+                        masterVol = masterVol,
+                        muted = muted,
+                        sustain = sustain,
+                        onToggleSustain = {
+                            sustain = !sustain
+                            runCatching { audioEngine.setSustain(sustain) }
+                        },
+                        onMasterVolChange = { v ->
+                            masterVol = v.coerceIn(0f, 1f)
+                            runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
+                        },
+                        onMasterVolDone = {
+                            prefs.edit().putFloat("master_vol", masterVol).apply()
+                            saveCurrentSceneSnapshot(activeSceneName)
+                        },
+                        onToggleMute = {
+                            muted = !muted
+                            prefs.edit().putBoolean("master_muted", muted).apply()
+                            if (muted) {
+                                releaseAllPressedNotes()
+                            }
+                            runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
+                        },
+                        midiMap = midiMap,
+                        pressedNotes = pressedNotes,
+                        onExecControl = { ctrl -> handleIncomingMidiControl(ctrl, 1f) },
+                        onOpenSlotConfig = { slotIdx -> configSlotIndex = slotIdx },
+                        onOpenSfSelector = { slotIdx -> sfSelectorSlot = slotIdx },
+                        onImportSfForSlot = { slotIdx ->
+                            importTargetSlot = slotIdx
+                            singleSfPickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onStartMidiLearn = { key, label ->
+                            startMidiLearnFlow(key, label)
+                        },
+                        onLayerChanged = { updated ->
+                            applyLayerToEngine(updated)
+                        },
+                        onSaveAll = {
+                            prefs.edit().putFloat("master_vol", masterVol).apply()
+                            saveMidiMapToPrefs()
+                            saveCurrentSceneSnapshot(activeSceneName)
+                        },
+                        onPressNote = ::pressNote,
+                        onReleaseNote = ::releaseNote,
+                        audioDevices = audioDevices,
+                        selectedAudioId = selectedAudioId,
+                        bufferBursts = bufferBursts,
+                        latencyMs = latencyMs,
+                        onRefreshAudio = ::refreshAudioDevicesList,
+                        onSelectAudioDevice = { devId, bursts ->
+                            selectedAudioId = devId
+                            bufferBursts = bursts
+                            latencyMs = estimateLatencyMs(bursts)
+                            audioMidiConfirmed = false
+                            if (devId > 0) {
+                                prefStore.edit().putInt("preferred_audio_id", devId).apply()
+                                runCatching { audioEngine.setAudioOutputConfig(devId, bursts) }
                             }
                         }
-                        FadersTab(
-                            layers = layers,
-                            visibleFaders = visibleFaders,
-                            onUpdateVisibleFaders = { count -> updateFaderCount(count) },
-                            sceneNames = displayScenes,
-                            activeScene = activeSceneName,
-                            onApplyScene = { chosenScene -> applySceneByName(chosenScene) },
-                            masterVol = masterVol,
-                            muted = muted,
-                            sustain = sustain,
-                            onToggleSustain = {
-                                sustain = !sustain
-                                runCatching { audioEngine.setSustain(sustain) }
-                            },
-                            onMasterVolChange = { v ->
-                                masterVol = v.coerceIn(0f, 1f)
-                                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-                            },
-                            onMasterVolDone = {
-                                prefs.edit().putFloat("master_vol", masterVol).apply()
-                                saveCurrentSceneSnapshot(activeSceneName)
-                            },
-                            onToggleMute = {
-                                muted = !muted
-                                prefs.edit().putBoolean("master_muted", muted).apply()
-                                if (muted) {
-                                    releaseAllPressedNotes()
-                                }
-                                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
-                            },
-                            midiMap = midiMap,
-                            pressedNotes = pressedNotes,
-                            onExecControl = { ctrl -> handleIncomingMidiControl(ctrl, 1f) },
-                            onOpenSlotConfig = { slotIdx -> configSlotIndex = slotIdx },
-                            onOpenSfSelector = { slotIdx -> sfSelectorSlot = slotIdx },
-                            onImportSfForSlot = { slotIdx ->
-                                importTargetSlot = slotIdx
-                                singleSfPickerLauncher.launch(arrayOf("*/*"))
-                            },
-                            onStartMidiLearn = { key, label ->
-                                startMidiLearnFlow(key, label)
-                            },
-                            onLayerChanged = { updated ->
-                                applyLayerToEngine(updated)
-                            },
-                            onSaveAll = {
-                                prefs.edit().putFloat("master_vol", masterVol).apply()
-                                saveMidiMapToPrefs()
-                                saveCurrentSceneSnapshot(activeSceneName)
-                            },
-                            onPressNote = ::pressNote,
-                            onReleaseNote = ::releaseNote,
-                            audioDevices = audioDevices,
-                            selectedAudioId = selectedAudioId,
-                            bufferBursts = bufferBursts,
-                            latencyMs = latencyMs,
-                            onRefreshAudio = ::refreshAudioDevicesList,
-                            onSelectAudioDevice = { devId, bursts ->
-                                selectedAudioId = devId
-                                bufferBursts = bursts
-                                latencyMs = estimateLatencyMs(bursts)
-                                audioMidiConfirmed = false
-                                if (devId > 0) {
-                                    prefStore.edit().putInt("preferred_audio_id", devId).apply()
-                                    runCatching { audioEngine.setAudioOutputConfig(devId, bursts) }
-                                }
-                            }
-                        )
-                    }
+                    )
+                }
 
-                    2 -> {
-                        ColorfulPianoStage(
-                            layers = layers,
-                            visibleFaders = visibleFaders,
-                            midiMap = midiMap,
-                            pressedNotes = pressedNotes,
-                            sustain = sustain,
-                            onToggleSustain = {
-                                sustain = !sustain
-                                runCatching { audioEngine.setSustain(sustain) }
-                            },
-                            onLayerChanged = { updated ->
-                                applyLayerToEngine(updated)
-                            },
-                            onOpenTimbreGallery = { slotIdx ->
-                                sfSelectorSlot = slotIdx
-                            },
-                            onGoToFadersTab = {
-                                activeTab = 0
-                            },
-                            onSaveAll = {
-                                prefs.edit().putFloat("master_vol", masterVol).apply()
-                                saveMidiMapToPrefs()
-                                saveCurrentSceneSnapshot(activeSceneName)
-                                Toast.makeText(context, "Configuração e cena guardadas!", Toast.LENGTH_SHORT).show()
-                            },
-                            onRequestMapTarget = { target ->
-                                startMidiLearnFlow(target.key, target.title)
-                            },
-                            onPressNote = ::pressNote,
-                            onReleaseNote = ::releaseNote
-                        )
-                    }
+                2 -> {
+                    ColorfulPianoStage(
+                        layers = layers,
+                        visibleFaders = visibleFaders,
+                        midiMap = midiMap,
+                        pressedNotes = pressedNotes,
+                        sustain = sustain,
+                        onToggleSustain = {
+                            sustain = !sustain
+                            runCatching { audioEngine.setSustain(sustain) }
+                        },
+                        onLayerChanged = { updated ->
+                            applyLayerToEngine(updated)
+                        },
+                        onOpenTimbreGallery = { slotIdx ->
+                            sfSelectorSlot = slotIdx
+                        },
+                        onGoToFadersTab = {
+                            activeTab = 0
+                        },
+                        onSaveAll = {
+                            prefs.edit().putFloat("master_vol", masterVol).apply()
+                            saveMidiMapToPrefs()
+                            saveCurrentSceneSnapshot(activeSceneName)
+                            Toast.makeText(context, "Configuração e cena guardadas!", Toast.LENGTH_SHORT).show()
+                        },
+                        onRequestMapTarget = { target ->
+                            startMidiLearnFlow(target.key, target.title)
+                        },
+                        onPressNote = ::pressNote,
+                        onReleaseNote = ::releaseNote
+                    )
+                }
 
-                    else -> {
-                        SetupsTab(
-                            timbreCount = timbreOptions.size,
-                            activeSceneName = activeSceneName,
-                            savedScenesCount = savedScenes.size,
-                            soundFontsDirPath = File(context.filesDir, "soundfonts").absolutePath,
-                            activeDownloadIds = activeDownloads.toList(),
-                            isPresetInGallery = { presetName ->
-                                timbreOptions.any { it.presetName.equals(presetName, ignoreCase = true) }
-                            },
-                            onImportSingleSf2 = {
-                                importTargetSlot = null
-                                singleSfPickerLauncher.launch(arrayOf("*/*"))
-                            },
-                            onPickSf2Folder = {
-                                folderPickerLauncher.launch(null)
-                            },
-                            onDownloadPreset = { preset ->
-                                downloadPresetToGallery(preset)
-                            }
-                        )
-                    }
+                3 -> {
+                    WebMediaHubScreen(
+                        controller = webHubController
+                    )
+                }
+
+                else -> {
+                    SetupsTab(
+                        timbreCount = timbreOptions.size,
+                        activeSceneName = activeSceneName,
+                        savedScenesCount = savedScenes.size,
+                        soundFontsDirPath = File(context.filesDir, "soundfonts").absolutePath,
+                        activeDownloadIds = activeDownloads.toList(),
+                        isPresetInGallery = { presetName ->
+                            timbreOptions.any { it.presetName.equals(presetName, ignoreCase = true) }
+                        },
+                        onImportSingleSf2 = {
+                            importTargetSlot = null
+                            singleSfPickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onPickSf2Folder = {
+                            folderPickerLauncher.launch(null)
+                        },
+                        onDownloadPreset = { preset ->
+                            downloadPresetToGallery(preset)
+                        }
+                    )
                 }
             }
-
-            WebMediaHubScreen(
-                controller = webHubController,
-                isVisible = activeTab == 3
-            )
         }
     }
 
