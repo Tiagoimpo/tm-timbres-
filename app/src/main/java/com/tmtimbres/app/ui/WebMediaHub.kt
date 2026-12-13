@@ -1,6 +1,7 @@
 package com.tmtimbres.app.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
 import android.view.ViewGroup
@@ -81,10 +82,13 @@ class PersistentWebHubController {
         private set
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun getOrCreateWebView(ctx: android.content.Context): WebView {
-        attachedWebView?.let { return it }
+    fun getOrCreateWebView(ctx: Context): WebView {
+        attachedWebView?.let { existing ->
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            return existing
+        }
 
-        return WebView(ctx).apply {
+        return WebView(ctx.applicationContext).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -173,6 +177,11 @@ class PersistentWebHubController {
         }
     }
 
+    fun detachFromParent() {
+        val wv = attachedWebView ?: return
+        (wv.parent as? ViewGroup)?.removeView(wv)
+    }
+
     fun openYouTube() {
         val target = if (isDesktopMode) "https://www.youtube.com" else "https://m.youtube.com"
         currentUrl = target
@@ -221,7 +230,6 @@ class PersistentWebHubController {
 @Composable
 fun WebMediaHubScreen(
     controller: PersistentWebHubController,
-    isVisible: Boolean,
     modifier: Modifier = Modifier
 ) {
     val bg = Color(0xFF050811)
@@ -233,6 +241,10 @@ fun WebMediaHubScreen(
     val green = Color(0xFF00E676)
     val textColor = Color(0xFFF1F5F9)
     val ink = Color(0xFF050811)
+
+    DisposableEffect(controller) {
+        onDispose { controller.detachFromParent() }
+    }
 
     Column(
         modifier = modifier
@@ -353,7 +365,7 @@ fun WebMediaHubScreen(
             AndroidView(
                 factory = { ctx -> controller.getOrCreateWebView(ctx) },
                 update = { view ->
-                    view.visibility = if (isVisible) View.VISIBLE else View.GONE
+                    view.visibility = View.VISIBLE
                 },
                 modifier = Modifier.fillMaxSize()
             )
