@@ -258,7 +258,7 @@ fun FadersTab(
         modifier = modifier
             .fillMaxSize()
             .background(MontageBg)
-            .padding(4.dp)
+            .padding(3.dp)
     ) {
         val screenWidth = maxWidth
         val screenHeight = maxHeight
@@ -266,7 +266,7 @@ fun FadersTab(
 
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -281,7 +281,7 @@ fun FadersTab(
             ) {
                 Text(
                     text = "CENAS",
-                    fontSize = 8.sp,
+                    fontSize = 8.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
                     color = MontageCyan
@@ -306,7 +306,7 @@ fun FadersTab(
                     ) {
                         Text(
                             text = sc.name,
-                            fontSize = 8.5.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
                             color = if (active) MontageInk else MontageText,
@@ -341,7 +341,7 @@ fun FadersTab(
                 ) {
                     Text(
                         text = "+ CENA",
-                        fontSize = 8.sp,
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageGreen
@@ -358,7 +358,7 @@ fun FadersTab(
                 ) {
                     Text(
                         text = "SALVAR",
-                        fontSize = 8.sp,
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageAmber
@@ -378,7 +378,7 @@ fun FadersTab(
                 ) {
                     Text(
                         text = "RENOMEAR",
-                        fontSize = 8.sp,
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = FontFamily.Monospace,
                         color = MontageText
@@ -396,7 +396,7 @@ fun FadersTab(
                     ) {
                         Text(
                             text = if (sustain) "SUSTAIN ON" else "SUSTAIN OFF",
-                            fontSize = 8.sp,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace,
                             color = if (sustain) MontageAmber else MontageText
@@ -405,19 +405,19 @@ fun FadersTab(
                 }
             }
 
-            val spacingDp = 6.dp
+            val spacingDp = 5.dp
             val cardWidth = if (isPortrait) {
-                val rawHalf = (screenWidth - 12.dp) / 2f
-                rawHalf.coerceIn(136.dp, 235.dp)
+                val rawHalf = (screenWidth - 10.dp) / 2f
+                rawHalf.coerceIn(144.dp, 260.dp)
             } else {
-                val cols = shownCount.coerceAtMost(4)
-                val availableWidth = (screenWidth - (spacingDp * (cols - 1))).coerceAtLeast(136.dp)
-                (availableWidth / cols.toFloat()).coerceIn(136.dp, 260.dp)
+                val cols = shownCount.coerceAtMost(4).coerceAtLeast(1)
+                val availableWidth = (screenWidth - (spacingDp * (cols - 1))).coerceAtLeast(140.dp)
+                (availableWidth / cols.toFloat()).coerceIn(140.dp, 420.dp)
             }
             val faderHeight = if (isPortrait) {
-                (screenHeight * 0.34f).coerceIn(110.dp, 270.dp)
+                (screenHeight * 0.40f).coerceIn(130.dp, 320.dp)
             } else {
-                (screenHeight * 0.34f).coerceIn(96.dp, 240.dp)
+                (screenHeight * 0.44f).coerceIn(120.dp, 300.dp)
             }
 
             Row(
