@@ -1,110 +1,86 @@
 package com.tmtimbres.app.audio
 
-import com.tmtimbres.app.model.LayerUiState
+import android.util.Log
 
-class AudioEngineBridge(
-    private val onStartAudioNative: (() -> Boolean)? = null,
-    private val onStopAudioNative: (() -> Unit)? = null,
-    private val onSetAudioOutputConfigNative: ((deviceId: Int, bufferBursts: Int) -> Boolean)? = null,
-    private val onGetEstimatedLatencyMsNative: (() -> Float)? = null,
-    private val onLoadLayerSoundFontNative: ((layerIndex: Int, path: String) -> Boolean)? = null,
-    private val onSetLayerConfigNative: ((
-        layerIndex: Int,
-        enabled: Boolean,
-        presetIndex: Int,
-        minKey: Int,
-        maxKey: Int,
-        octaveOffset: Int,
-        volume01: Float
-    ) -> Unit)? = null,
-    private val onSetLayerToneFxNative: ((
-        layerIndex: Int,
-        pan: Float,
-        brightness01: Float,
-        bass01: Float,
-        mid01: Float,
-        treble01: Float,
-        reverb01: Float
-    ) -> Unit)? = null,
-    private val onNoteOnNative: ((key: Int, velocity: Float) -> Unit)? = null,
-    private val onNoteOffNative: ((key: Int) -> Unit)? = null,
-    private val onSetMasterGainNative: ((gain: Float) -> Unit)? = null,
-    private val onSetSustainNative: ((down: Boolean) -> Unit)? = null,
-    private val onSetPitchBendNative: ((pitchWheel14Bit: Int) -> Unit)? = null,
-    private val onAllNotesOffNative: (() -> Unit)? = null
-) {
-    @Volatile
-    var isAudioRunning: Boolean = false
-        private set
+object AudioEngineBridge {
+
+    private const val TAG = "AudioEngineBridge"
 
     @Volatile
-    var currentMasterGain: Float = 0.85f
-        private set
+    private var libraryLoaded = false
 
-    private fun isValidLayer(layerIndex: Int): Boolean = layerIndex in 0..11
+    init {
+        ensureLibraryLoaded()
+    }
+
+    fun ensureLibraryLoaded(): Boolean {
+        if (libraryLoaded) return true
+        return try {
+            System.loadLibrary("tmtimbres")
+            libraryLoaded = true
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "Falha ao carregar biblioteca nativa tmtimbres", t)
+            false
+        }
+    }
 
     fun startAudio(): Boolean {
-        val ok = onStartAudioNative?.invoke() ?: runCatching { nativeStartAudio() }.getOrDefault(true)
-        if (ok) {
-            isAudioRunning = true
+        if (!ensureLibraryLoaded()) return false
+        return try {
+            nativeStartAudio()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em startAudio", t)
+            false
         }
-        return ok
     }
 
     fun stopAudio() {
-        if (onStopAudioNative != null) {
-            onStopAudioNative.invoke()
-        } else {
-            runCatching { nativeStopAudio() }
+        if (!libraryLoaded) return
+        try {
+            nativeStopAudio()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em stopAudio", t)
         }
-        isAudioRunning = false
     }
 
     fun setAudioOutputConfig(deviceId: Int, bufferBursts: Int): Boolean {
-        val safeBursts = bufferBursts.coerceIn(1, 6)
-        return onSetAudioOutputConfigNative?.invoke(deviceId, safeBursts)
-            ?: runCatching { nativeSetAudioOutputConfig(deviceId, safeBursts) }.getOrDefault(true)
+        if (!ensureLibraryLoaded()) return false
+        return try {
+            nativeSetAudioOutputConfig(deviceId, bufferBursts)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em setAudioOutputConfig", t)
+            false
+        }
     }
 
     fun getEstimatedLatencyMs(): Float {
-        return onGetEstimatedLatencyMsNative?.invoke()
-            ?: runCatching { nativeGetEstimatedLatencyMs() }.getOrDefault(0f)
+        if (!libraryLoaded) return 0f
+        return try {
+            nativeGetEstimatedLatencyMs()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em getEstimatedLatencyMs", t)
+            0f
+        }
+    }
+
+    fun getSampleRate(): Int {
+        if (!libraryLoaded) return 48000
+        return try {
+            nativeGetSampleRate()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em getSampleRate", t)
+            48000
+        }
     }
 
     fun loadLayerSoundFont(layerIndex: Int, path: String): Boolean {
-        if (!isValidLayer(layerIndex) || path.isBlank()) return false
-        return onLoadLayerSoundFontNative?.invoke(layerIndex, path)
-            ?: runCatching { nativeLoadLayerSoundFont(layerIndex, path) }.getOrDefault(false)
-    }
-
-    fun setLayerConfig(layer: LayerUiState) {
-        if (!isValidLayer(layer.index)) return
-        val safeMin = layer.minKey.coerceIn(0, 127)
-        val safeMax = layer.maxKey.coerceIn(safeMin, 127)
-        val safeOctave = layer.octaveOffset.coerceIn(-4, 4)
-        val safeVol = layer.volume01.coerceIn(0f, 1f)
-        if (onSetLayerConfigNative != null) {
-            onSetLayerConfigNative.invoke(
-                layer.index,
-                layer.enabled,
-                layer.presetIndex.coerceAtLeast(-1),
-                safeMin,
-                safeMax,
-                safeOctave,
-                safeVol
-            )
-        } else {
-            runCatching {
-                nativeSetLayerConfig(
-                    layer.index,
-                    layer.enabled,
-                    layer.presetIndex.coerceAtLeast(-1),
-                    safeMin,
-                    safeMax,
-                    safeOctave,
-                    safeVol
-                )
-            }
+        if (!ensureLibraryLoaded() || path.isBlank()) return false
+        return try {
+            nativeLoadLayerSoundFont(layerIndex, path)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em loadLayerSoundFont", t)
+            false
         }
     }
 
@@ -117,33 +93,19 @@ class AudioEngineBridge(
         octaveOffset: Int,
         volume01: Float
     ) {
-        if (!isValidLayer(layerIndex)) return
-        val safeMin = minKey.coerceIn(0, 127)
-        val safeMax = maxKey.coerceIn(safeMin, 127)
-        val safeOctave = octaveOffset.coerceIn(-4, 4)
-        val safeVol = volume01.coerceIn(0f, 1f)
-        if (onSetLayerConfigNative != null) {
-            onSetLayerConfigNative.invoke(
+        if (!libraryLoaded) return
+        try {
+            nativeSetLayerConfig(
                 layerIndex,
                 enabled,
-                presetIndex.coerceAtLeast(-1),
-                safeMin,
-                safeMax,
-                safeOctave,
-                safeVol
+                presetIndex,
+                minKey,
+                maxKey,
+                octaveOffset,
+                volume01
             )
-        } else {
-            runCatching {
-                nativeSetLayerConfig(
-                    layerIndex,
-                    enabled,
-                    presetIndex.coerceAtLeast(-1),
-                    safeMin,
-                    safeMax,
-                    safeOctave,
-                    safeVol
-                )
-            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em setLayerConfig", t)
         }
     }
 
@@ -156,110 +118,102 @@ class AudioEngineBridge(
         treble01: Float,
         reverb01: Float
     ) {
-        if (!isValidLayer(layerIndex)) return
-        val safePan = pan.coerceIn(-1f, 1f)
-        val safeBright = brightness01.coerceIn(0f, 1f)
-        val safeBass = bass01.coerceIn(0f, 1f)
-        val safeMid = mid01.coerceIn(0f, 1f)
-        val safeTreble = treble01.coerceIn(0f, 1f)
-        val safeReverb = reverb01.coerceIn(0f, 1f)
-        if (onSetLayerToneFxNative != null) {
-            onSetLayerToneFxNative.invoke(
+        if (!libraryLoaded) return
+        try {
+            nativeSetLayerToneFx(
                 layerIndex,
-                safePan,
-                safeBright,
-                safeBass,
-                safeMid,
-                safeTreble,
-                safeReverb
+                pan,
+                brightness01,
+                bass01,
+                mid01,
+                treble01,
+                reverb01
             )
-        } else {
-            runCatching {
-                nativeSetLayerToneFx(
-                    layerIndex,
-                    safePan,
-                    safeBright,
-                    safeBass,
-                    safeMid,
-                    safeTreble,
-                    safeReverb
-                )
-            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em setLayerToneFx", t)
         }
     }
 
-    fun noteOn(layerIndex: Int, key: Int, velocity: Float) {
-        if (!isValidLayer(layerIndex)) return
-        val safeKey = key.coerceIn(0, 127)
-        val safeVel = velocity.coerceIn(0f, 1f)
-        if (onNoteOnNative != null) {
-            onNoteOnNative.invoke(safeKey, safeVel)
-        } else {
-            runCatching { nativeNoteOn(safeKey, safeVel) }
+    fun noteOn(note: Int, velocity: Float) {
+        if (!libraryLoaded) return
+        try {
+            nativeNoteOn(note, velocity)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em noteOn", t)
         }
     }
 
-    fun noteOn(key: Int, velocity: Float) {
-        val safeKey = key.coerceIn(0, 127)
-        val safeVel = velocity.coerceIn(0f, 1f)
-        if (onNoteOnNative != null) {
-            onNoteOnNative.invoke(safeKey, safeVel)
-        } else {
-            runCatching { nativeNoteOn(safeKey, safeVel) }
+    fun noteOff(note: Int) {
+        if (!libraryLoaded) return
+        try {
+            nativeNoteOff(note)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em noteOff", t)
         }
     }
 
-    fun noteOff(layerIndex: Int, key: Int) {
-        if (!isValidLayer(layerIndex)) return
-        val safeKey = key.coerceIn(0, 127)
-        if (onNoteOffNative != null) {
-            onNoteOffNative.invoke(safeKey)
-        } else {
-            runCatching { nativeNoteOff(safeKey) }
+    fun setPitchBend(bend: Float) {
+        if (!libraryLoaded) return
+        try {
+            nativeSetPitchBend(bend)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em setPitchBend", t)
         }
     }
 
-    fun noteOff(key: Int) {
-        val safeKey = key.coerceIn(0, 127)
-        if (onNoteOffNative != null) {
-            onNoteOffNative.invoke(safeKey)
-        } else {
-            runCatching { nativeNoteOff(safeKey) }
+    fun setSustain(enabled: Boolean) {
+        if (!libraryLoaded) return
+        try {
+            nativeSetSustain(enabled)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em setSustain", t)
         }
     }
 
-    fun setMasterVolume(gain: Float) {
-        val safeGain = gain.coerceIn(0f, 1f)
-        currentMasterGain = safeGain
-        if (onSetMasterGainNative != null) {
-            onSetMasterGainNative.invoke(safeGain)
-        } else {
-            runCatching { nativeSetMasterGain(safeGain) }
+    fun setMuted(muted: Boolean) {
+        if (!libraryLoaded) return
+        try {
+            nativeSetMuted(muted)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em setMuted", t)
         }
     }
 
-    fun setSustain(down: Boolean) {
-        if (onSetSustainNative != null) {
-            onSetSustainNative.invoke(down)
-        } else {
-            runCatching { nativeSetSustain(down) }
-        }
-    }
-
-    fun setPitchBend(pitchWheel14Bit: Int) {
-        val safeBend = pitchWheel14Bit.coerceIn(0, 16383)
-        if (onSetPitchBendNative != null) {
-            onSetPitchBendNative.invoke(safeBend)
-        } else {
-            runCatching { nativeSetPitchBend(safeBend) }
+    fun setMasterGain(gain: Float) {
+        if (!libraryLoaded) return
+        try {
+            nativeSetMasterGain(gain)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em setMasterGain", t)
         }
     }
 
     fun allNotesOff() {
-        if (onAllNotesOffNative != null) {
-            onAllNotesOffNative.invoke()
-        } else {
-            runCatching { nativeAllNotesOff() }
+        if (!libraryLoaded) return
+        try {
+            nativeAllNotesOff()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em allNotesOff", t)
+        }
+    }
+
+    fun getLayerPresetCount(layerIndex: Int): Int {
+        if (!libraryLoaded) return 0
+        return try {
+            nativeGetLayerPresetCount(layerIndex)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em getLayerPresetCount", t)
+            0
+        }
+    }
+
+    fun getLayerPresetName(layerIndex: Int, presetIndex: Int): String {
+        if (!libraryLoaded) return ""
+        return try {
+            nativeGetLayerPresetName(layerIndex, presetIndex)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro em getLayerPresetName", t)
+            ""
         }
     }
 
@@ -267,7 +221,9 @@ class AudioEngineBridge(
     private external fun nativeStopAudio()
     private external fun nativeSetAudioOutputConfig(deviceId: Int, bufferBursts: Int): Boolean
     private external fun nativeGetEstimatedLatencyMs(): Float
-    private external fun nativeLoadLayerSoundFont(layerIndex: Int, sfPath: String): Boolean
+    private external fun nativeGetSampleRate(): Int
+
+    private external fun nativeLoadLayerSoundFont(layerIndex: Int, path: String): Boolean
     private external fun nativeSetLayerConfig(
         layerIndex: Int,
         enabled: Boolean,
@@ -286,16 +242,15 @@ class AudioEngineBridge(
         treble01: Float,
         reverb01: Float
     )
-    private external fun nativeNoteOn(key: Int, velocity: Float)
-    private external fun nativeNoteOff(key: Int)
+
+    private external fun nativeNoteOn(note: Int, velocity: Float)
+    private external fun nativeNoteOff(note: Int)
+    private external fun nativeSetPitchBend(bend: Float)
+    private external fun nativeSetSustain(enabled: Boolean)
+    private external fun nativeSetMuted(muted: Boolean)
     private external fun nativeSetMasterGain(gain: Float)
-    private external fun nativeSetSustain(down: Boolean)
-    private external fun nativeSetPitchBend(pitchWheel14Bit: Int)
     private external fun nativeAllNotesOff()
 
-    companion object {
-        init {
-            runCatching { System.loadLibrary("tmtimbres") }
-        }
-    }
+    private external fun nativeGetLayerPresetCount(layerIndex: Int): Int
+    private external fun nativeGetLayerPresetName(layerIndex: Int, presetIndex: Int): String
 }
