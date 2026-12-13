@@ -163,7 +163,7 @@ fun TmTimbresApp(
     var latencyMs by remember { mutableFloatStateOf(18.0f) }
 
     fun estimateLatencyMs(bursts: Int): Float {
-        val nativeLatency = audioEngine.getEstimatedLatencyMs()
+        val nativeLatency = runCatching { audioEngine.getEstimatedLatencyMs() }.getOrDefault(0f)
         return if (nativeLatency > 0f) nativeLatency else (bursts.coerceAtLeast(1) * 6.0f)
     }
 
@@ -171,9 +171,9 @@ fun TmTimbresApp(
         val snapshot = pressedNotes.toList()
         pressedNotes.clear()
         snapshot.forEach { note ->
-            playback.releaseNoteOnLayers(layers.size, note)
+            runCatching { playback.releaseNoteOnLayers(layers.size, note) }
         }
-        audioEngine.allNotesOff()
+        runCatching { audioEngine.allNotesOff() }
     }
 
     fun saveMidiMapToPrefs() {
@@ -246,7 +246,7 @@ fun TmTimbresApp(
             sfPath = updatedLayer.sfPath.ifBlank { current.sfPath }
         )
         layers[updatedLayer.index] = merged
-        playback.applyLayerFxAndConfig(merged)
+        runCatching { playback.applyLayerFxAndConfig(merged) }
     }
 
     fun loadAndApplySoundFontLayer(
@@ -269,7 +269,7 @@ fun TmTimbresApp(
             updatedLayer
         }
         layers[idx] = immediateLayer
-        playback.applyLayerFxAndConfig(immediateLayer)
+        runCatching { playback.applyLayerFxAndConfig(immediateLayer) }
 
         if (label.isBlank() && immediateLayer.sfPath.isBlank()) {
             return
@@ -280,12 +280,14 @@ fun TmTimbresApp(
         layerLoadJobs[idx]?.cancel()
 
         layerLoadJobs[idx] = scope.launch(Dispatchers.IO) {
-            val (loadedOk, localFile) = playback.loadLayerWithAutoRecovery(
-                layer = immediateLayer,
-                uriOverride = uriOverride ?: sfUriByLabel[label],
-                cachedUriByLabel = sfUriByLabel,
-                folderUriString = externalFolderUriString
-            )
+            val (loadedOk, localFile) = runCatching {
+                playback.loadLayerWithAutoRecovery(
+                    layer = immediateLayer,
+                    uriOverride = uriOverride ?: sfUriByLabel[label],
+                    cachedUriByLabel = sfUriByLabel,
+                    folderUriString = externalFolderUriString
+                )
+            }.getOrDefault(false to null)
 
             withContext(Dispatchers.Main) {
                 if (layerLoadVersion[idx] != nextVersion || idx !in layers.indices) {
@@ -302,12 +304,12 @@ fun TmTimbresApp(
                         enabled = latestUiLayer.enabled
                     )
                     layers[idx] = synced
-                    playback.applyLayerFxAndConfig(synced)
+                    runCatching { playback.applyLayerFxAndConfig(synced) }
                     lastMidiStatus = "P${idx + 1} OK (${localFile.length() / 1024} KB)"
                 } else if (label.isNotBlank()) {
                     val disabledLayer = latestUiLayer.copy(enabled = false)
                     layers[idx] = disabledLayer
-                    playback.applyLayerFxAndConfig(disabledLayer)
+                    runCatching { playback.applyLayerFxAndConfig(disabledLayer) }
                     lastMidiStatus = "Falha ao ler $label"
                     if (showErrorToast) {
                         Toast.makeText(
@@ -348,7 +350,9 @@ fun TmTimbresApp(
             layers = snapshotLayers
         )
         scope.launch(Dispatchers.IO) {
-            val updatedList = ScenesLibraryManager.saveOrUpdateScene(context, preset)
+            val updatedList = runCatching {
+                ScenesLibraryManager.saveOrUpdateScene(context, preset)
+            }.getOrDefault(savedScenes.toList())
             withContext(Dispatchers.Main) {
                 savedScenes.clear()
                 savedScenes.addAll(updatedList)
@@ -374,7 +378,7 @@ fun TmTimbresApp(
         activeSceneName = preset.name
         updateFaderCount(preset.visibleFaders)
         masterVol = preset.masterVol.coerceIn(0f, 1f)
-        audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+        runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
         prefs.edit()
             .putString("active_scene_name", preset.name)
             .putFloat("master_vol", masterVol)
@@ -413,13 +417,13 @@ fun TmTimbresApp(
         if (!pressedNotes.contains(safeNote)) {
             pressedNotes.add(safeNote)
         }
-        playback.playNoteOnLayers(layers, safeNote, safeVel, muted)
+        runCatching { playback.playNoteOnLayers(layers, safeNote, safeVel, muted) }
     }
 
     fun releaseNote(note: Int) {
         val safeNote = note.coerceIn(0, 127)
         pressedNotes.remove(safeNote)
-        playback.releaseNoteOnLayers(layers.size, safeNote)
+        runCatching { playback.releaseNoteOnLayers(layers.size, safeNote) }
     }
 
     fun handleIncomingMidiControl(controlTag: String, normalizedValue: Float) {
@@ -440,7 +444,7 @@ fun TmTimbresApp(
         if (controlTag.equals("cc_64", ignoreCase = true)) {
             val sustDown = normalizedValue >= 0.5f
             sustain = sustDown
-            audioEngine.setSustain(sustDown)
+            runCatching { audioEngine.setSustain(sustDown) }
         }
 
         val mappedEntry = midiMap.entries.find { it.value.equals(controlTag, ignoreCase = true) } ?: return
@@ -584,7 +588,7 @@ fun TmTimbresApp(
                                 val msb = msg[i + 2].toInt() and 0x7F
                                 val bend14 = ((msb shl 7) or lsb).coerceIn(0, 16383)
                                 mainHandler.post {
-                                    audioEngine.setPitchBend(bend14)
+                                    runCatching { audioEngine.setPitchBend(bend14) }
                                 }
                                 i += 3
                             } else {
@@ -610,23 +614,25 @@ fun TmTimbresApp(
     }
 
     fun openMidiInputsForListening() {
-        val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
-        val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
-        } else {
-            @Suppress("DEPRECATION")
-            mm.devices.orEmpty().toList()
-        }
-        infos.filter { it.outputPortCount > 0 }.forEach { info ->
-            if (!openedMidiDevices.containsKey(info.id)) {
-                mm.openDevice(info, { opened ->
-                    if (opened != null) {
-                        openedMidiDevices[info.id] = opened
-                        attachMidiReceiverToDevice(opened)
-                    }
-                }, mainHandler)
+        runCatching {
+            val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
+            val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
             } else {
-                openedMidiDevices[info.id]?.let { attachMidiReceiverToDevice(it) }
+                @Suppress("DEPRECATION")
+                mm.devices.orEmpty().toList()
+            }
+            infos.filter { it.outputPortCount > 0 }.forEach { info ->
+                if (!openedMidiDevices.containsKey(info.id)) {
+                    mm.openDevice(info, { opened ->
+                        if (opened != null) {
+                            openedMidiDevices[info.id] = opened
+                            attachMidiReceiverToDevice(opened)
+                        }
+                    }, mainHandler)
+                } else {
+                    openedMidiDevices[info.id]?.let { attachMidiReceiverToDevice(it) }
+                }
             }
         }
     }
@@ -640,66 +646,69 @@ fun TmTimbresApp(
     }
 
     fun refreshMidiPortsList() {
-        val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
-        midiPorts.clear()
-        val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
-        } else {
-            @Suppress("DEPRECATION")
-            mm.devices.orEmpty().toList()
+        runCatching {
+            val mm = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager ?: return
+            midiPorts.clear()
+            val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                mm.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
+            } else {
+                @Suppress("DEPRECATION")
+                mm.devices.orEmpty().toList()
+            }
+            infos.forEachIndexed { idx, info ->
+                val name = info.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Controlador MIDI ${idx + 1}"
+                midiPorts.add(MidiPortOption(id = info.id, label = name))
+            }
+            val savedMidiIds = prefStore.getString("preferred_midi_ids", null)
+                .orEmpty()
+                .split(",")
+                .mapNotNull { it.trim().toIntOrNull() }
+            val preferredId = savedMidiIds.firstOrNull { id -> midiPorts.any { it.id == id } }
+            if (preferredId != null) {
+                selectedMidiId = preferredId
+            } else if (selectedMidiId == -1 && midiPorts.isNotEmpty()) {
+                selectedMidiId = midiPorts.first().id
+            }
         }
-        infos.forEachIndexed { idx, info ->
-            val name = info.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
-                ?.takeIf { it.isNotBlank() }
-                ?: "Controlador MIDI ${idx + 1}"
-            midiPorts.add(MidiPortOption(id = info.id, label = name))
-        }
-        val savedMidiIds = prefStore.getString("preferred_midi_ids", null)
-            .orEmpty()
-            .split(",")
-            .mapNotNull { it.trim().toIntOrNull() }
-        val preferredId = savedMidiIds.firstOrNull { id -> midiPorts.any { it.id == id } }
-        if (preferredId != null) {
-            selectedMidiId = preferredId
-        } else if (selectedMidiId == -1 && midiPorts.isNotEmpty()) {
-            selectedMidiId = midiPorts.first().id
-        }
-        openMidiInputsForListening()
     }
 
     fun refreshAudioDevicesList() {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        audioDevices.clear()
-        outs.forEach { dev ->
-            val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
-            val typeName = when (dev.type) {
-                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
-                AudioDeviceInfo.TYPE_USB_HEADSET -> "Placa / DAC USB"
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
-                AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Celular"
-                else -> "Saída (${dev.type})"
-            }
-            val label = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: typeName
-            audioDevices.add(
-                AudioDeviceEntry(
-                    id = dev.id,
-                    label = label,
-                    typeName = typeName,
-                    isUsbPlate = isUsb
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            audioDevices.clear()
+            outs.forEach { dev ->
+                val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+                val typeName = when (dev.type) {
+                    AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "Placa / Áudio USB"
+                    AudioDeviceInfo.TYPE_USB_HEADSET -> "Placa / DAC USB"
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth Áudio"
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Fone com Fio"
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset com Fio"
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Alto-falante do Celular"
+                    else -> "Saída (${dev.type})"
+                }
+                val label = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: typeName
+                audioDevices.add(
+                    AudioDeviceEntry(
+                        id = dev.id,
+                        label = label,
+                        typeName = typeName,
+                        isUsbPlate = isUsb
+                    )
                 )
-            )
-        }
-        val savedAudioId = prefStore.getInt("preferred_audio_id", -1)
-        if (savedAudioId > 0 && audioDevices.any { it.id == savedAudioId }) {
-            selectedAudioId = savedAudioId
-        } else if (selectedAudioId == -1 && audioDevices.isNotEmpty()) {
-            selectedAudioId = audioDevices.firstOrNull { it.typeName.contains("Alto-falante", ignoreCase = true) }?.id
-                ?: audioDevices.first().id
+            }
+            val savedAudioId = prefStore.getInt("preferred_audio_id", -1)
+            if (savedAudioId > 0 && audioDevices.any { it.id == savedAudioId }) {
+                selectedAudioId = savedAudioId
+            } else if (selectedAudioId == -1 && audioDevices.isNotEmpty()) {
+                selectedAudioId = audioDevices.firstOrNull { it.typeName.contains("Alto-falante", ignoreCase = true) }?.id
+                    ?: audioDevices.first().id
+            }
         }
         refreshMidiPortsList()
     }
@@ -715,14 +724,17 @@ fun TmTimbresApp(
             prefStore.edit().putInt("preferred_audio_id", selectedAudioId).apply()
         }
 
-        val audioOk = if (selectedAudioId > 0) {
-            audioEngine.setAudioOutputConfig(selectedAudioId, bufferBursts) || audioEngine.startAudio()
-        } else {
-            audioEngine.startAudio()
-        }
+        val audioOk = runCatching {
+            if (selectedAudioId > 0) {
+                audioEngine.setAudioOutputConfig(selectedAudioId, bufferBursts) || audioEngine.startAudio()
+            } else {
+                audioEngine.startAudio()
+            }
+        }.getOrDefault(false)
+
         audioMidiConfirmed = audioOk
         latencyMs = estimateLatencyMs(bufferBursts)
-        audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+        runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
         openMidiInputsForListening()
         lastMidiStatus = if (audioOk) {
             "OK: $chosenAudio · $chosenMidi"
@@ -893,10 +905,12 @@ fun TmTimbresApp(
     }
 
     LaunchedEffect(Unit) {
-        loadMidiMapFromPrefs()
-        val localCount = withContext(Dispatchers.IO) { indexLocalSoundFontsFromDisk() }
+        runCatching { loadMidiMapFromPrefs() }
+        val localCount = withContext(Dispatchers.IO) {
+            runCatching { indexLocalSoundFontsFromDisk() }.getOrDefault(0)
+        }
         val loadedScenes = withContext(Dispatchers.IO) {
-            ScenesLibraryManager.loadScenes(context)
+            runCatching { ScenesLibraryManager.loadScenes(context) }.getOrDefault(emptyList())
         }
         val savedItems = withContext(Dispatchers.IO) {
             runCatching { Sf2LibraryManager.loadLibraryFromDisk(context) }
@@ -908,8 +922,8 @@ fun TmTimbresApp(
         }
 
         refreshAudioDevicesList()
-        val started = audioEngine.startAudio()
-        audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+        val started = runCatching { audioEngine.startAudio() }.getOrDefault(false)
+        runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
 
         if (loadedScenes.isNotEmpty()) {
             savedScenes.clear()
@@ -917,11 +931,10 @@ fun TmTimbresApp(
             val prefScene = prefs.getString("active_scene_name", null)
             val initialScene = loadedScenes.find { it.name.equals(prefScene, ignoreCase = true) }
                 ?: loadedScenes.first()
-            applySceneByName(initialScene.name, showToast = false, loadInactiveLayers = false)
+            runCatching { applySceneByName(initialScene.name, showToast = false, loadInactiveLayers = false) }
         } else if (savedItems.isEmpty()) {
             lastMidiStatus = if (started) "Áudio pronto · Use +SF2 para salvar" else "Áudio inativo · Abra ÁUDIO & MIDI"
         }
-        showStartupConfirm = true
     }
 
     Column(
@@ -1134,11 +1147,11 @@ fun TmTimbresApp(
                         sustain = sustain,
                         onToggleSustain = {
                             sustain = !sustain
-                            audioEngine.setSustain(sustain)
+                            runCatching { audioEngine.setSustain(sustain) }
                         },
                         onMasterVolChange = { v ->
                             masterVol = v.coerceIn(0f, 1f)
-                            audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+                            runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
                         },
                         onMasterVolDone = {
                             prefs.edit().putFloat("master_vol", masterVol).apply()
@@ -1150,7 +1163,7 @@ fun TmTimbresApp(
                             if (muted) {
                                 releaseAllPressedNotes()
                             }
-                            audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+                            runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
                         },
                         midiMap = midiMap,
                         pressedNotes = pressedNotes,
@@ -1186,7 +1199,7 @@ fun TmTimbresApp(
                             audioMidiConfirmed = false
                             if (devId > 0) {
                                 prefStore.edit().putInt("preferred_audio_id", devId).apply()
-                                audioEngine.setAudioOutputConfig(devId, bursts)
+                                runCatching { audioEngine.setAudioOutputConfig(devId, bursts) }
                             }
                         }
                     )
@@ -1201,7 +1214,7 @@ fun TmTimbresApp(
                         sustain = sustain,
                         onToggleSustain = {
                             sustain = !sustain
-                            audioEngine.setSustain(sustain)
+                            runCatching { audioEngine.setSustain(sustain) }
                         },
                         onLayerChanged = { updated ->
                             applyLayerToEngine(updated)
@@ -1368,7 +1381,7 @@ fun TmTimbresApp(
                 audioMidiConfirmed = false
                 if (devId > 0) {
                     prefStore.edit().putInt("preferred_audio_id", devId).apply()
-                    audioEngine.setAudioOutputConfig(devId, bursts)
+                    runCatching { audioEngine.setAudioOutputConfig(devId, bursts) }
                 }
             },
             onSelectMidiPort = { midiId ->
@@ -1381,7 +1394,7 @@ fun TmTimbresApp(
             },
             onChangeMasterVol = { v ->
                 masterVol = v.coerceIn(0f, 1f)
-                audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
                 prefs.edit().putFloat("master_vol", masterVol).apply()
             },
             onToggleMute = {
@@ -1390,7 +1403,7 @@ fun TmTimbresApp(
                 if (muted) {
                     releaseAllPressedNotes()
                 }
-                audioEngine.setMasterVolume(if (muted) 0f else masterVol)
+                runCatching { audioEngine.setMasterVolume(if (muted) 0f else masterVol) }
             },
             onCancelMidiLearn = {
                 isListeningMidi = false
