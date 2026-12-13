@@ -134,7 +134,17 @@ object ScenesLibraryManager {
             }
             val root = JSONObject()
             root.put("scenes", scenesArr)
-            scenesFile(context).writeText(root.toString(), Charsets.UTF_8)
+
+            val target = scenesFile(context)
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(root.toString(), Charsets.UTF_8)
+            if (tmp.exists() && tmp.length() > 0L) {
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    target.writeText(root.toString(), Charsets.UTF_8)
+                    tmp.delete()
+                }
+            }
         }
     }
 }
