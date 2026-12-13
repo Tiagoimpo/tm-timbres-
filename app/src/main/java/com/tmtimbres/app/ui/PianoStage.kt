@@ -5,8 +5,9 @@ package com.tmtimbres.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.tmtimbres.app.model.LayerUiState
-import com.tmtimbres.app.ui.tabs.ColorLedEncoderKnob
 import com.tmtimbres.app.ui.tabs.MappableTarget
 import com.tmtimbres.app.ui.tabs.formatDb
 import kotlin.math.abs
@@ -109,6 +110,216 @@ private fun build49KeyBlackSpecs(): List<Pair<Int, Int>> {
         specs.add((whiteBase + 5) to (semiBase + 10)) // A#
     }
     return specs
+}
+
+@Composable
+private fun StageLongPressFader(
+    value: Float,
+    accentColor: Color,
+    mappedCcLabel: String,
+    onValueChange: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onLongPressMap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var localVal by remember { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(value, isDragging) {
+        if (!isDragging) {
+            localVal = value.coerceIn(0f, 1f)
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(StageCard)
+            .border(
+                width = if (mappedCcLabel.isNotBlank()) 1.2.dp else 0.8.dp,
+                color = if (mappedCcLabel.isNotBlank()) StageAmber else StageBorder,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onLongPress = { onLongPressMap() }
+                )
+            }
+            .pointerInput(Unit) {
+                val hPx = size.height.toFloat().coerceAtLeast(1f)
+                detectVerticalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        val norm = (1f - (offset.y / hPx)).coerceIn(0f, 1f)
+                        localVal = norm
+                        onValueChange(norm)
+                    },
+                    onVerticalDrag = { change, _ ->
+                        change.consume()
+                        val norm = (1f - (change.position.y / hPx)).coerceIn(0f, 1f)
+                        localVal = norm
+                        onValueChange(norm)
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        onDragEnd()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        onDragEnd()
+                    }
+                )
+            }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val trackHeight = (maxHeight - 24.dp).coerceAtLeast(24.dp)
+        val knobHeight = 20.dp
+        val travel = (trackHeight - knobHeight).coerceAtLeast(1.dp)
+        val knobOffsetY = travel * (1f - localVal)
+
+        Box(
+            modifier = Modifier
+                .width(12.dp)
+                .height(trackHeight)
+                .clip(RoundedCornerShape(6.dp))
+                .background(StageWell)
+                .border(0.8.dp, StageBorder, RoundedCornerShape(6.dp))
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .width(12.dp)
+                    .height(trackHeight * localVal)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(accentColor.copy(alpha = 0.75f))
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = 12.dp + knobOffsetY)
+                .width(42.dp)
+                .height(knobHeight)
+                .clip(RoundedCornerShape(5.dp))
+                .background(accentColor)
+                .border(1.dp, StageText, RoundedCornerShape(5.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(24.dp)
+                    .height(2.dp)
+                    .background(StageInk)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StageLongPressKnob(
+    label: String,
+    value01: Float,
+    accentColor: Color,
+    mappedCcLabel: String,
+    onChange01: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onLongPressMap: () -> Unit
+) {
+    var localVal by remember { mutableFloatStateOf(value01.coerceIn(0f, 1f)) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(value01, isDragging) {
+        if (!isDragging) {
+            localVal = value01.coerceIn(0f, 1f)
+        }
+    }
+
+    val pct = (localVal * 100f).roundToInt()
+
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(StageCard)
+            .border(
+                width = if (mappedCcLabel.isNotBlank()) 1.2.dp else 0.8.dp,
+                color = if (mappedCcLabel.isNotBlank()) StageAmber else StageBorder,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onLongPress = { onLongPressMap() }
+                )
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { isDragging = true },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        val deltaNorm = (-dragAmount / 120f)
+                        val next = (localVal + deltaNorm).coerceIn(0f, 1f)
+                        localVal = next
+                        onChange01(next)
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        onDragEnd()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        onDragEnd()
+                    }
+                )
+            }
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(StageWell)
+                .border(2.dp, accentColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.22f + (localVal * 0.45f)))
+            )
+            Text(
+                text = "$pct",
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                color = StageText
+            )
+        }
+
+        Text(
+            text = label,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.ExtraBold,
+            fontFamily = FontFamily.Monospace,
+            color = accentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (mappedCcLabel.isNotBlank()) {
+            Text(
+                text = mappedCcLabel.uppercase(),
+                fontSize = 7.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                color = StageAmber,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 @Composable
@@ -267,16 +478,23 @@ private fun PianoQuickChannelFxDialog(
                 )
             }
 
+            Text(
+                text = "Segure o VOLUME ou um KNOB para mapear MIDI CC",
+                fontSize = 8.sp,
+                fontFamily = FontFamily.Monospace,
+                color = StageAmber
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(176.dp),
+                    .height(182.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
                     modifier = Modifier
-                        .width(74.dp)
+                        .width(78.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
                         .background(StageWell)
@@ -293,8 +511,10 @@ private fun PianoQuickChannelFxDialog(
                         color = accent
                     )
 
-                    ChunkyVerticalFader(
+                    StageLongPressFader(
                         value = localVolume,
+                        accentColor = if (workingLayer.enabled) accent else StageMuted,
+                        mappedCcLabel = midiMap[volKey].orEmpty(),
                         onValueChange = { newVal ->
                             isDraggingVol = true
                             val clamped = newVal.coerceIn(0f, 1f)
@@ -309,25 +529,19 @@ private fun PianoQuickChannelFxDialog(
                             isDraggingVol = false
                             onSaveAll()
                         },
-                        accentColor = if (workingLayer.enabled) accent else StageMuted,
-                        trackWidth = 14.dp,
-                        knobWidth = 44.dp,
-                        knobHeight = 22.dp,
-                        modifier = Modifier
-                            .width(54.dp)
-                            .weight(1f)
-                            .combinedClickable(
-                                onClick = {},
-                                onLongClick = {
-                                    onRequestMapTarget(
-                                        MappableTarget(
-                                            key = volKey,
-                                            title = "Volume Fader P$chNum",
-                                            currentMapping = midiMap[volKey].orEmpty()
-                                        )
-                                    )
-                                }
+                        onLongPressMap = {
+                            onDismiss()
+                            onRequestMapTarget(
+                                MappableTarget(
+                                    key = volKey,
+                                    title = "Volume Fader P$chNum",
+                                    currentMapping = midiMap[volKey].orEmpty()
+                                )
                             )
+                        },
+                        modifier = Modifier
+                            .width(58.dp)
+                            .weight(1f)
                     )
 
                     Text(
@@ -355,18 +569,17 @@ private fun PianoQuickChannelFxDialog(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ColorLedEncoderKnob(
+                        StageLongPressKnob(
                             label = "PAN:${formatStagePanLabel(workingLayer.pan)}",
                             value01 = ((workingLayer.pan + 1f) * 0.5f).coerceIn(0f, 1f),
                             accentColor = StageMagenta,
-                            knobSize = 30.dp,
+                            mappedCcLabel = midiMap[panKey].orEmpty(),
                             onChange01 = { norm ->
                                 applyLayerUpdate { it.copy(pan = ((norm * 2f) - 1f).coerceIn(-1f, 1f)) }
                             },
-                            onResetCenter = {
-                                applyLayerUpdate { it.copy(pan = 0f) }
-                            },
-                            onRequestMap = {
+                            onDragEnd = onSaveAll,
+                            onLongPressMap = {
+                                onDismiss()
                                 onRequestMapTarget(
                                     MappableTarget(
                                         key = panKey,
@@ -377,18 +590,17 @@ private fun PianoQuickChannelFxDialog(
                             }
                         )
 
-                        ColorLedEncoderKnob(
+                        StageLongPressKnob(
                             label = "BRILHO",
                             value01 = workingLayer.brightness01.coerceIn(0f, 1f),
                             accentColor = accent,
-                            knobSize = 30.dp,
+                            mappedCcLabel = midiMap[toneKey].orEmpty(),
                             onChange01 = { v ->
                                 applyLayerUpdate { it.copy(brightness01 = v.coerceIn(0f, 1f)) }
                             },
-                            onResetCenter = {
-                                applyLayerUpdate { it.copy(brightness01 = 0.55f) }
-                            },
-                            onRequestMap = {
+                            onDragEnd = onSaveAll,
+                            onLongPressMap = {
+                                onDismiss()
                                 onRequestMapTarget(
                                     MappableTarget(
                                         key = toneKey,
@@ -399,18 +611,17 @@ private fun PianoQuickChannelFxDialog(
                             }
                         )
 
-                        ColorLedEncoderKnob(
+                        StageLongPressKnob(
                             label = "GRAVE",
                             value01 = workingLayer.bass01.coerceIn(0f, 1f),
                             accentColor = StageGreen,
-                            knobSize = 30.dp,
+                            mappedCcLabel = midiMap[bassKey].orEmpty(),
                             onChange01 = { v ->
                                 applyLayerUpdate { it.copy(bass01 = v.coerceIn(0f, 1f)) }
                             },
-                            onResetCenter = {
-                                applyLayerUpdate { it.copy(bass01 = 0.5f) }
-                            },
-                            onRequestMap = {
+                            onDragEnd = onSaveAll,
+                            onLongPressMap = {
+                                onDismiss()
                                 onRequestMapTarget(
                                     MappableTarget(
                                         key = bassKey,
@@ -427,18 +638,17 @@ private fun PianoQuickChannelFxDialog(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ColorLedEncoderKnob(
+                        StageLongPressKnob(
                             label = "MÉDIO",
                             value01 = workingLayer.mid01.coerceIn(0f, 1f),
                             accentColor = StageAmber,
-                            knobSize = 30.dp,
+                            mappedCcLabel = midiMap[midKey].orEmpty(),
                             onChange01 = { v ->
                                 applyLayerUpdate { it.copy(mid01 = v.coerceIn(0f, 1f)) }
                             },
-                            onResetCenter = {
-                                applyLayerUpdate { it.copy(mid01 = 0.5f) }
-                            },
-                            onRequestMap = {
+                            onDragEnd = onSaveAll,
+                            onLongPressMap = {
+                                onDismiss()
                                 onRequestMapTarget(
                                     MappableTarget(
                                         key = midKey,
@@ -449,18 +659,17 @@ private fun PianoQuickChannelFxDialog(
                             }
                         )
 
-                        ColorLedEncoderKnob(
+                        StageLongPressKnob(
                             label = "AGUDO",
                             value01 = workingLayer.treble01.coerceIn(0f, 1f),
                             accentColor = StageBlueGlow,
-                            knobSize = 30.dp,
+                            mappedCcLabel = midiMap[trebleKey].orEmpty(),
                             onChange01 = { v ->
                                 applyLayerUpdate { it.copy(treble01 = v.coerceIn(0f, 1f)) }
                             },
-                            onResetCenter = {
-                                applyLayerUpdate { it.copy(treble01 = 0.5f) }
-                            },
-                            onRequestMap = {
+                            onDragEnd = onSaveAll,
+                            onLongPressMap = {
+                                onDismiss()
                                 onRequestMapTarget(
                                     MappableTarget(
                                         key = trebleKey,
@@ -471,18 +680,17 @@ private fun PianoQuickChannelFxDialog(
                             }
                         )
 
-                        ColorLedEncoderKnob(
+                        StageLongPressKnob(
                             label = "REVERB",
                             value01 = workingLayer.reverb01.coerceIn(0f, 1f),
                             accentColor = StageGreen,
-                            knobSize = 30.dp,
+                            mappedCcLabel = midiMap[reverbKey].orEmpty(),
                             onChange01 = { v ->
                                 applyLayerUpdate { it.copy(reverb01 = v.coerceIn(0f, 1f)) }
                             },
-                            onResetCenter = {
-                                applyLayerUpdate { it.copy(reverb01 = 0.25f) }
-                            },
-                            onRequestMap = {
+                            onDragEnd = onSaveAll,
+                            onLongPressMap = {
+                                onDismiss()
                                 onRequestMapTarget(
                                     MappableTarget(
                                         key = reverbKey,
