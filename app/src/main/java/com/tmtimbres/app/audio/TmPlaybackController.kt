@@ -90,7 +90,7 @@ class TmPlaybackController(
             val tmp = File(targetFile.parentFile, "${targetFile.name}.tmp")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tmp).use { output ->
-                    val buf = ByteArray(16 * 1024)
+                    val buf = ByteArray(32 * 1024)
                     while (true) {
                         val read = input.read(buf)
                         if (read <= 0) break
@@ -124,35 +124,42 @@ class TmPlaybackController(
             folderUriString = folderUriString
         ) ?: return false to null
 
-        val loaded = audioEngine.loadLayerSoundFont(
-            layerIndex = layer.index,
-            path = localFile.absolutePath
-        )
+        val loaded = runCatching {
+            audioEngine.loadLayerSoundFont(
+                layerIndex = layer.index,
+                path = localFile.absolutePath
+            )
+        }.getOrDefault(false)
+
         if (loaded) {
-            applyLayerFxAndConfig(layer)
+            applyLayerFxAndConfig(layer.copy(sfPath = localFile.absolutePath))
         }
         return loaded to localFile
     }
 
     fun applyLayerFxAndConfig(layer: LayerUiState) {
-        audioEngine.setLayerConfig(
-            layerIndex = layer.index,
-            enabled = layer.enabled,
-            presetIndex = layer.presetIndex.coerceAtLeast(0),
-            minKey = layer.minKey.coerceIn(0, 127),
-            maxKey = layer.maxKey.coerceIn(0, 127),
-            octaveOffset = layer.octaveOffset.coerceIn(-4, 4),
-            volume01 = layer.volume01.coerceIn(0f, 1f)
-        )
-        audioEngine.setLayerToneFx(
-            layerIndex = layer.index,
-            pan = layer.pan.coerceIn(-1f, 1f),
-            brightness01 = layer.brightness01.coerceIn(0f, 1f),
-            bass01 = layer.bass01.coerceIn(0f, 1f),
-            mid01 = layer.mid01.coerceIn(0f, 1f),
-            treble01 = layer.treble01.coerceIn(0f, 1f),
-            reverb01 = layer.reverb01.coerceIn(0f, 1f)
-        )
+        runCatching {
+            audioEngine.setLayerConfig(
+                layerIndex = layer.index,
+                enabled = layer.enabled,
+                presetIndex = layer.presetIndex.coerceAtLeast(0),
+                minKey = layer.minKey.coerceIn(0, 127),
+                maxKey = layer.maxKey.coerceIn(0, 127),
+                octaveOffset = layer.octaveOffset.coerceIn(-4, 4),
+                volume01 = layer.volume01.coerceIn(0f, 1f)
+            )
+        }
+        runCatching {
+            audioEngine.setLayerToneFx(
+                layerIndex = layer.index,
+                pan = layer.pan.coerceIn(-1f, 1f),
+                brightness01 = layer.brightness01.coerceIn(0f, 1f),
+                bass01 = layer.bass01.coerceIn(0f, 1f),
+                mid01 = layer.mid01.coerceIn(0f, 1f),
+                treble01 = layer.treble01.coerceIn(0f, 1f),
+                reverb01 = layer.reverb01.coerceIn(0f, 1f)
+            )
+        }
     }
 
     fun playNoteOnLayers(
@@ -167,16 +174,20 @@ class TmPlaybackController(
             if (!layer.enabled || layer.volume01 <= 0.001f) return@forEach
             val transposed = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
             if (transposed in layer.minKey..layer.maxKey) {
-                audioEngine.noteOn(
-                    key = transposed,
-                    velocity = vel
-                )
+                runCatching {
+                    audioEngine.noteOn(
+                        key = transposed,
+                        velocity = vel
+                    )
+                }
             }
         }
     }
 
     fun releaseNoteOnLayers(layerCount: Int, note: Int) {
         val safeKey = note.coerceIn(0, 127)
-        audioEngine.noteOff(key = safeKey)
+        runCatching {
+            audioEngine.noteOff(key = safeKey)
+        }
     }
 }
