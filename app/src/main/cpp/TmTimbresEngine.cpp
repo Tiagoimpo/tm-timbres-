@@ -5,11 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kTwoPi = 6.28318530717958647692f;
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine() {
@@ -119,9 +119,12 @@ bool TmTimbresEngine::startAudio() {
         return false;
     }
 
-    const double latMs = audioStream_->calculateLatencyMillis();
-    if (std::isfinite(latMs) && latMs >= 0.0) {
-        estimatedLatencyMs_.store(static_cast<float>(latMs), std::memory_order_release);
+    const auto latencyResult = audioStream_->calculateLatencyMillis();
+    if (latencyResult) {
+        const double latMs = latencyResult.value();
+        if (std::isfinite(latMs) && latMs >= 0.0) {
+            estimatedLatencyMs_.store(static_cast<float>(latMs), std::memory_order_release);
+        }
     }
 
     streamNeedsRestart_.store(false, std::memory_order_release);
@@ -167,9 +170,12 @@ bool TmTimbresEngine::setAudioOutputConfig(int deviceId, int bufferBursts) {
         return startAudio();
     }
 
-    const double latMs = streamCopy->calculateLatencyMillis();
-    if (std::isfinite(latMs) && latMs >= 0.0) {
-        estimatedLatencyMs_.store(static_cast<float>(latMs), std::memory_order_release);
+    const auto latencyResult = streamCopy->calculateLatencyMillis();
+    if (latencyResult) {
+        const double latMs = latencyResult.value();
+        if (std::isfinite(latMs) && latMs >= 0.0) {
+            estimatedLatencyMs_.store(static_cast<float>(latMs), std::memory_order_release);
+        }
     }
     return true;
 }
@@ -181,11 +187,14 @@ float TmTimbresEngine::getEstimatedLatencyMs() {
         streamCopy = audioStream_;
     }
     if (streamCopy) {
-        const double latMs = streamCopy->calculateLatencyMillis();
-        if (std::isfinite(latMs) && latMs >= 0.0) {
-            const float fLat = static_cast<float>(latMs);
-            estimatedLatencyMs_.store(fLat, std::memory_order_release);
-            return fLat;
+        const auto latencyResult = streamCopy->calculateLatencyMillis();
+        if (latencyResult) {
+            const double latMs = latencyResult.value();
+            if (std::isfinite(latMs) && latMs >= 0.0) {
+                const float fLat = static_cast<float>(latMs);
+                estimatedLatencyMs_.store(fLat, std::memory_order_release);
+                return fLat;
+            }
         }
     }
     return estimatedLatencyMs_.load(std::memory_order_acquire);
@@ -210,8 +219,6 @@ bool TmTimbresEngine::loadLayerSoundFont(int layerIndex, const std::string& path
     cmd.layerIndex = layerIndex;
     std::snprintf(cmd.sfPath, sizeof(cmd.sfPath), "%s", path.c_str());
 
-    // Passa o ponteiro via comando lock-free para troca segura na thread de áudio
-    // e descarte posterior fora do callback.
     tsf* oldPtr = nullptr;
     {
         std::lock_guard<std::mutex> lock(streamMutex_);
@@ -417,11 +424,7 @@ void TmTimbresEngine::applyCommandOnAudioThread(const AudioCommand& cmd) {
                 LayerRuntime& layer = layers_[i];
                 if (layer.soundFont == nullptr) continue;
                 const int note = std::clamp(cmd.key + (layer.octaveOffset * 12), 0, 127);
-                if (sustainDown_.load(std::memory_order_acquire)) {
-                    tsf_note_off(layer.soundFont, std::max(0, layer.presetIndex), note);
-                } else {
-                    tsf_note_off(layer.soundFont, std::max(0, layer.presetIndex), note);
-                }
+                tsf_note_off(layer.soundFont, std::max(0, layer.presetIndex), note);
             }
             break;
         }
