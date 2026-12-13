@@ -226,7 +226,7 @@ bool TmTimbresEngine::loadLayerSoundFont(int layerIndex, const char* path) {
 
     tsf* loaded = tsf_load_filename(path);
     if (loaded == nullptr) {
-        LOGE("Falha ao carregar SF2 no slot %d: %s", slotIndex, path);
+        LOGE("Falha ao carregar SF2 no slot %d: %s", layerIndex, path);
         return false;
     }
 
