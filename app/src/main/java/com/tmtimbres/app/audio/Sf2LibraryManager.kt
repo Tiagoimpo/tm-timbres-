@@ -2,6 +2,7 @@ package com.tmtimbres.app.audio
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import java.io.File
@@ -30,14 +31,37 @@ object Sf2LibraryManager {
     }
 
     internal fun buildLocalSf2File(context: Context, displayName: String): File {
-        val safeName = sanitizeFileName(
-            if (displayName.endsWith(".sf2", ignoreCase = true)) displayName else "$displayName.sf2"
-        )
-        return File(getSoundFontsDir(context), safeName)
+        val normalized = displayName.replace("\\", "/").trim()
+        val withExt = if (normalized.endsWith(".sf2", ignoreCase = true)) {
+            normalized
+        } else {
+            "$normalized.sf2"
+        }
+        val segments = withExt.split("/")
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+            .map { sanitizeFileName(it) }
+
+        val baseDir = getSoundFontsDir(context)
+        if (segments.size <= 1) {
+            val fileName = segments.firstOrNull() ?: "soundfont.sf2"
+            return File(baseDir, fileName)
+        }
+
+        val subDirs = segments.dropLast(1)
+        val fileName = segments.last()
+        var currentDir = baseDir
+        subDirs.forEach { folder ->
+            currentDir = File(currentDir, folder)
+        }
+        if (!currentDir.exists()) {
+            currentDir.mkdirs()
+        }
+        return File(currentDir, fileName)
     }
 
     internal fun normalizeLooseName(raw: String): String {
-        val noExt = raw.substringBeforeLast('.').lowercase()
+        val baseName = raw.replace("\\", "/").substringAfterLast('/')
+        val noExt = baseName.substringBeforeLast('.').lowercase()
         return noExt.replace(Regex("[^a-z0-9]"), "")
     }
 
@@ -75,44 +99,79 @@ object Sf2LibraryManager {
     }
 
     fun listSf2FilesFromFolder(context: Context, treeUri: Uri): List<ExternalSfFileEntry> {
-        val docId = runCatching {
-            android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+        val rootDocId = runCatching {
+            DocumentsContract.getTreeDocumentId(treeUri)
         }.getOrNull() ?: return emptyList()
 
-        val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
         val results = mutableListOf<ExternalSfFileEntry>()
+        collectSf2Recursively(
+            context = context,
+            treeUri = treeUri,
+            parentDocId = rootDocId,
+            prefixPath = "",
+            results = results
+        )
+        return results
+    }
+
+    private fun collectSf2Recursively(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        prefixPath: String,
+        results: MutableList<ExternalSfFileEntry>
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
 
         runCatching {
             context.contentResolver.query(
                 childrenUri,
                 arrayOf(
-                    android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
                 ),
                 null,
                 null,
                 null
             )?.use { cursor ->
-                val idCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
 
                 while (cursor.moveToNext()) {
                     val childId = if (idCol >= 0) cursor.getString(idCol) else null ?: continue
-                    val childName = if (nameCol >= 0) cursor.getString(nameCol) else null ?: childId
+                    val rawName = if (nameCol >= 0) cursor.getString(nameCol) else null
+                        ?: childId.substringAfterLast('/').substringAfterLast(':')
+                    val cleanSegment = sanitizeFileName(rawName)
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
 
-                    val childUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                    if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) {
-                        results.addAll(listSf2FilesFromFolder(context, childUri))
-                    } else if (childName.endsWith(".sf2", ignoreCase = true)) {
-                        results.add(ExternalSfFileEntry(displayName = childName, uri = childUri))
+                    val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                    val nextRelPath = if (prefixPath.isBlank()) {
+                        cleanSegment
+                    } else {
+                        "$prefixPath/$cleanSegment"
+                    }
+
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        collectSf2Recursively(
+                            context = context,
+                            treeUri = treeUri,
+                            parentDocId = childId,
+                            prefixPath = nextRelPath,
+                            results = results
+                        )
+                    } else if (rawName.endsWith(".sf2", ignoreCase = true)) {
+                        results.add(
+                            ExternalSfFileEntry(
+                                displayName = nextRelPath,
+                                uri = childUri
+                            )
+                        )
                     }
                 }
             }
         }
-        return results
     }
 
     fun parseSf2Presets(context: Context, entry: ExternalSfFileEntry): List<TimbrePresetOption> {
@@ -146,7 +205,10 @@ object Sf2LibraryManager {
             return bestParsed
         }
 
-        val fallbackName = entry.displayName.substringBeforeLast('.').ifBlank { "Timbre SF2" }
+        val fallbackName = entry.displayName
+            .substringAfterLast('/')
+            .substringBeforeLast('.')
+            .ifBlank { "Timbre SF2" }
         return listOf(
             TimbrePresetOption(
                 presetIndex = 0,
@@ -422,6 +484,10 @@ object Sf2LibraryManager {
     }
 
     private fun writeStreamToFile(input: InputStream, outFile: File): File? {
+        val parent = outFile.parentFile
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs()
+        }
         val tmpFile = File(outFile.parentFile, "${outFile.name}.part")
         FileOutputStream(tmpFile).use { output ->
             val buffer = ByteArray(32 * 1024)
