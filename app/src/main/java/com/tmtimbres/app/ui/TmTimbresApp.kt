@@ -2,8 +2,11 @@
 
 package com.tmtimbres.app.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.midi.MidiDevice
@@ -90,11 +93,21 @@ private val AppText = Color(0xFFF1F5F9)
 private val AppMuted = Color(0xFF64748B)
 private val AppInk = Color(0xFF050811)
 
+private fun Context.findActivity(): Activity? {
+    var curr: Context? = this
+    while (curr is ContextWrapper) {
+        if (curr is Activity) return curr
+        curr = curr.baseContext
+    }
+    return null
+}
+
 @Composable
 fun TmTimbresApp(
     audioEngine: AudioEngineBridge = remember { AudioEngineBridge() }
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val appContext = remember(context) { context.applicationContext }
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -126,6 +139,19 @@ fun TmTimbresApp(
     var masterVol by remember { mutableFloatStateOf(prefs.getFloat("master_vol", 0.85f).coerceIn(0f, 1f)) }
     var muted by remember { mutableStateOf(prefs.getBoolean("master_muted", false)) }
     var sustain by remember { mutableStateOf(false) }
+    var freeAllSidesMode by remember {
+        mutableStateOf(prefs.getBoolean("screen_orientation_free_all_sides", false))
+    }
+
+    fun applyScreenOrientation(freeAllSides: Boolean) {
+        freeAllSidesMode = freeAllSides
+        prefs.edit().putBoolean("screen_orientation_free_all_sides", freeAllSides).apply()
+        activity?.requestedOrientation = if (freeAllSides) {
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
 
     val pressedNotes = remember { mutableStateListOf<Int>() }
     val midiMap = remember { mutableStateMapOf<String, String>() }
@@ -971,6 +997,9 @@ fun TmTimbresApp(
     }
 
     LaunchedEffect(Unit) {
+        if (prefs.contains("screen_orientation_free_all_sides")) {
+            applyScreenOrientation(freeAllSidesMode)
+        }
         runCatching { loadMidiMapFromPrefs() }
         val localCount = withContext(Dispatchers.IO) {
             runCatching { indexLocalSoundFontsFromDisk() }.getOrDefault(0)
@@ -1067,6 +1096,27 @@ fun TmTimbresApp(
                         color = if (active) AppInk else AppText
                     )
                 }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (freeAllSidesMode) AppAmber else AppWell)
+                    .border(
+                        1.dp,
+                        if (freeAllSidesMode) AppAmber else AppCyan,
+                        RoundedCornerShape(6.dp)
+                    )
+                    .clickable { applyScreenOrientation(!freeAllSidesMode) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (freeAllSidesMode) "GIRAR: 4 LADOS" else "GIRAR: EM PÉ",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (freeAllSidesMode) AppInk else AppCyan
+                )
             }
 
             Box(
