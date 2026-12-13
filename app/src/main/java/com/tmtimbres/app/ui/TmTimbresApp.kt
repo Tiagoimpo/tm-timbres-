@@ -109,9 +109,8 @@ private val GalleryCatalogPresets = listOf(
 private fun writeMinimalGallerySf2(targetFile: File, presetName: String): Boolean {
     return runCatching {
         targetFile.parentFile?.mkdirs()
-        // Gera um SoundFont (.sf2) RIFF mínimo válido com 1 preset para uso imediato na galeria
         val pdtaPayload = buildPdtaChunk(presetName)
-        val sdtaPayload = ByteArray(16) // smpl vazio com 8 amostras 16-bit de silêncio
+        val sdtaPayload = ByteArray(16)
         val infoPayload = buildInfoChunk(presetName)
 
         val riffSize = 4 + (8 + infoPayload.size) + (8 + sdtaPayload.size) + (8 + pdtaPayload.size)
@@ -364,8 +363,7 @@ fun TmTimbresApp(
                 val newOption = TimbrePresetOption(
                     sfLabel = item.fileName,
                     presetIndex = 0,
-                    presetName = item.presetName,
-                    category = item.category
+                    presetName = item.presetName
                 )
                 if (timbreOptions.none {
                         it.sfLabel.equals(newOption.sfLabel, ignoreCase = true) &&
