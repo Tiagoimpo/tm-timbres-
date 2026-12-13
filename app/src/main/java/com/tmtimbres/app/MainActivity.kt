@@ -289,7 +289,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val bridge = remember {
-                AudioEngineBridge().also { engineBridge = it }
+                AudioEngineBridge.also { engineBridge = it }
             }
             TmTimbresApp(audioEngine = bridge)
         }
@@ -769,8 +769,11 @@ class MainActivity : ComponentActivity() {
                 }
                 0xE0 -> {
                     if (i + 2 >= end) break
+                    val bend14 = (((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F))
+                        .coerceIn(0, 16383)
+                    val bendFloat = ((bend14 - 8192) / 8192f).coerceIn(-1f, 1f)
                     runCatching {
-                        engineBridge?.setPitchBend(((msg[i + 2].toInt() and 0x7F) shl 7) or (msg[i + 1].toInt() and 0x7F))
+                        engineBridge?.setPitchBend(bendFloat)
                     }
                     i += 3
                 }
