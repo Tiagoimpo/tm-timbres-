@@ -53,6 +53,8 @@ private val ModalText = Color(0xFFF1F5F9)
 private val ModalMuted = Color(0xFF8A99B3)
 private val ModalInk = Color(0xFF04070D)
 
+private const val SINGLE_TIMBRES_FOLDER_KEY = "__SINGLE_TIMBRES_FOLDER__"
+
 data class TimbrePresetOption(
     val presetIndex: Int,
     val presetName: String,
@@ -84,38 +86,63 @@ fun TimbreSelectorModal(
 ) {
     val safeChannelIndex = channelIndex.coerceAtLeast(0)
     val chNum = safeChannelIndex + 1
-    var selectedSfFilter by remember { mutableStateOf<String?>(null) }
 
-    val sfFiles = remember(options) {
-        options
-            .map { it.sfLabel.trim() }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase() }
-            .sortedBy { it.lowercase() }
-    }
+    // null = TODOS | SINGLE_TIMBRES_FOLDER_KEY = pasta de timbres únicos | nome do arquivo = SF2 com vários timbres
+    var selectedGroupKey by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(options, safeChannelIndex, sfFiles) {
-        val currentFilter = selectedSfFilter
-        if (currentFilter != null && sfFiles.none { it.equals(currentFilter, ignoreCase = true) }) {
-            selectedSfFilter = null
-        }
-    }
-
-    val presetCountBySf = remember(options) {
+    val optionsBySf = remember(options) {
         options
             .filter { it.sfLabel.isNotBlank() }
             .groupBy { it.sfLabel.trim().lowercase() }
-            .mapValues { it.value.size }
     }
 
-    val visibleOptions = remember(options, selectedSfFilter, startInsideGroup, currentSfLabel) {
-        val activeFilter = selectedSfFilter
-            ?: if (startInsideGroup && currentSfLabel.isNotBlank()) currentSfLabel else null
+    // Arquivos com 2 ou mais timbres viram abas próprias; arquivos com 1 timbre vão para a pasta de avulsos
+    val multiTimbreSfFiles = remember(optionsBySf) {
+        optionsBySf.entries
+            .filter { it.value.size > 1 }
+            .map { it.value.first().sfLabel.trim() }
+            .sortedBy { it.lowercase() }
+    }
 
-        if (activeFilter != null) {
-            options.filter { it.sfLabel.trim().equals(activeFilter.trim(), ignoreCase = true) }
-        } else {
-            options
+    val singleTimbreOptions = remember(options, optionsBySf) {
+        options.filter { opt ->
+            val key = opt.sfLabel.trim().lowercase()
+            key.isBlank() || (optionsBySf[key]?.size ?: 1) <= 1
+        }
+    }
+
+    LaunchedEffect(options, multiTimbreSfFiles, singleTimbreOptions) {
+        val currentFilter = selectedGroupKey
+        if (currentFilter != null && currentFilter != SINGLE_TIMBRES_FOLDER_KEY) {
+            val stillMulti = multiTimbreSfFiles.any { it.equals(currentFilter, ignoreCase = true) }
+            if (!stillMulti) {
+                selectedGroupKey = if (singleTimbreOptions.isNotEmpty()) SINGLE_TIMBRES_FOLDER_KEY else null
+            }
+        } else if (currentFilter == SINGLE_TIMBRES_FOLDER_KEY && singleTimbreOptions.isEmpty()) {
+            selectedGroupKey = null
+        }
+    }
+
+    val visibleOptions = remember(
+        options,
+        multiTimbreSfFiles,
+        singleTimbreOptions,
+        selectedGroupKey,
+        startInsideGroup,
+        currentSfLabel
+    ) {
+        val activeFilter = selectedGroupKey
+            ?: if (startInsideGroup && currentSfLabel.isNotBlank()) {
+                val isMulti = multiTimbreSfFiles.any { it.equals(currentSfLabel.trim(), ignoreCase = true) }
+                if (isMulti) currentSfLabel.trim() else SINGLE_TIMBRES_FOLDER_KEY
+            } else {
+                null
+            }
+
+        when (activeFilter) {
+            null -> options
+            SINGLE_TIMBRES_FOLDER_KEY -> singleTimbreOptions
+            else -> options.filter { it.sfLabel.trim().equals(activeFilter, ignoreCase = true) }
         }
     }
 
@@ -190,7 +217,7 @@ fun TimbreSelectorModal(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val allSelected = selectedSfFilter == null
+                val allSelected = selectedGroupKey == null
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
@@ -200,7 +227,7 @@ fun TimbreSelectorModal(
                             if (allSelected) ModalGreen else ModalBorder,
                             RoundedCornerShape(6.dp)
                         )
-                        .clickable { selectedSfFilter = null }
+                        .clickable { selectedGroupKey = null }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -212,10 +239,36 @@ fun TimbreSelectorModal(
                     )
                 }
 
-                sfFiles.forEach { fileLabel ->
-                    val isFilterActive = selectedSfFilter.equals(fileLabel, ignoreCase = true)
-                    val innerCount = presetCountBySf[fileLabel.lowercase()] ?: 1
-                    val labelText = if (innerCount > 1) "$fileLabel ($innerCount)" else fileLabel
+                if (singleTimbreOptions.isNotEmpty()) {
+                    val isSinglesSelected = selectedGroupKey == SINGLE_TIMBRES_FOLDER_KEY
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isSinglesSelected) ModalAmber else ModalWell)
+                            .border(
+                                1.dp,
+                                ModalAmber,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable {
+                                selectedGroupKey = if (isSinglesSelected) null else SINGLE_TIMBRES_FOLDER_KEY
+                            }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "AVULSOS (${singleTimbreOptions.size})",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (isSinglesSelected) ModalInk else ModalAmber,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                multiTimbreSfFiles.forEach { fileLabel ->
+                    val isFilterActive = selectedGroupKey.equals(fileLabel, ignoreCase = true)
+                    val innerCount = optionsBySf[fileLabel.lowercase()]?.size ?: 0
 
                     Box(
                         modifier = Modifier
@@ -227,12 +280,12 @@ fun TimbreSelectorModal(
                                 RoundedCornerShape(6.dp)
                             )
                             .clickable {
-                                selectedSfFilter = if (isFilterActive) null else fileLabel
+                                selectedGroupKey = if (isFilterActive) null else fileLabel
                             }
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = labelText,
+                            text = "$fileLabel ($innerCount)",
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
