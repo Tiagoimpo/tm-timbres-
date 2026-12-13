@@ -8,14 +8,19 @@
 #include <oboe/Oboe.h>
 #include "tsf.h"
 
-constexpr int kEngineNumLayers = 12;
-constexpr int kEngineMaxVoicesTotal = 64;
+namespace tmtimbres {
+
+constexpr int kNumLayers = 12;
+constexpr int kMaxTotalVoices = 64;
 
 struct LayerRuntime {
     tsf* soundFont = nullptr;
-    int presetIndex = 0;
     bool enabled = true;
-    float volume = 0.85f;
+    int presetIndex = 0;
+    int minKey = 0;
+    int maxKey = 127;
+    int transposeSemitones = 0;
+    float gain = 0.85f;
     float pan = 0.0f;
     float brightness = 0.5f;
     float bass = 0.5f;
@@ -27,7 +32,7 @@ struct LayerRuntime {
 class TmTimbresEngine : public oboe::AudioStreamDataCallback,
                         public oboe::AudioStreamErrorCallback {
 public:
-    static constexpr int kMaxLayers = kEngineNumLayers;
+    static constexpr int kMaxLayers = kNumLayers;
 
     TmTimbresEngine();
     ~TmTimbresEngine() override;
@@ -35,19 +40,13 @@ public:
     bool startAudio();
     void stopAudio();
     bool setAudioOutputConfig(int deviceId, int bufferBursts);
-    float getEstimatedLatencyMs() const;
-
-    void openStream(int requestedDeviceId, int multiplier, int mode);
-    void closeStream();
+    bool configureStream(int deviceId, int bufferMultiplier, int qualityMode);
     void releaseAll();
 
     bool loadLayerSoundFont(int layerIndex, const char* path);
-    bool loadSoundFont(int slotIndex, const char* path, int presetIndex);
     int getLayerPresetCount(int layerIndex) const;
     std::string getLayerPresetName(int layerIndex, int presetIndex) const;
 
-    void setLayerPreset(int slotIndex, int presetIndex);
-    void setLayerEnabled(int slotIndex, bool enabled);
     void setLayerConfig(
         int layerIndex,
         bool enabled,
@@ -56,20 +55,11 @@ public:
         float pan,
         int lowNote,
         int highNote,
-        int transpose
+        int transposeSemitones
     );
+
     void setLayerToneFx(
         int layerIndex,
-        float brightness,
-        float bass,
-        float mid,
-        float treble,
-        float reverb
-    );
-    void setLayerParams(
-        int slotIndex,
-        float volume,
-        float pan,
         float brightness,
         float bass,
         float mid,
@@ -80,13 +70,13 @@ public:
     void noteOn(int note, float velocity);
     void noteOff(int note);
     void allNotesOff();
+
     void setPitchBend(float bend);
     void setSustain(bool enabled);
     void setMuted(bool muted);
     void setMasterGain(float gain);
-    void setMasterVolume(float volume);
 
-    float getLatencyMs() const;
+    float getEstimatedLatencyMs() const;
     int getSampleRate() const;
 
     oboe::DataCallbackResult onAudioReady(
@@ -98,11 +88,12 @@ public:
     bool onError(oboe::AudioStream* audioStream, oboe::Result error) override;
 
 private:
-    void configureSoundFontLocked(LayerRuntime& layer, int sr);
+    void configureSoundFontLocked(LayerRuntime& layer, int sr) const;
     void reconfigureAllSoundFontsLocked(int sr);
     void updateBufferSizeLocked();
     void updateLatencyEstimateLocked();
     void closeStreamLocked();
+    void releaseAllSoundFontsLocked();
 
     mutable std::mutex stateMutex;
     std::shared_ptr<oboe::AudioStream> stream;
@@ -110,15 +101,17 @@ private:
 
     std::atomic<bool> muted{false};
     std::atomic<bool> sustain{false};
-    std::atomic<float> masterVolume{0.75f};
+    std::atomic<float> masterGain{0.75f};
     std::atomic<float> pitchBend{0.0f};
     std::atomic<int> sampleRate{48000};
     std::atomic<int> framesPerBurst{192};
     std::atomic<int> bufferMultiplier{4};
     std::atomic<int> qualityMode{1};
     std::atomic<int> deviceId{oboe::kUnspecified};
-    std::atomic<float> currentLatencyMs{0.0f};
+    std::atomic<float> estimatedLatencyMs{0.0f};
 
     std::vector<float> mixBuffer;
     std::vector<float> layerBuffer;
 };
+
+} // namespace tmtimbres
