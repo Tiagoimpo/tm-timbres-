@@ -5,9 +5,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.tmtimbres.app.ui.tabs.TimbrePresetOption
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.json.JSONArray
@@ -158,10 +158,93 @@ object Sf2LibraryManager {
 
     private fun readPresetsFromSf2File(file: File, sfLabel: String): List<TimbrePresetOption> {
         return runCatching<List<TimbrePresetOption>> {
-            FileInputStream(file).use { fis ->
-                readPresetsFromStream(fis, sfLabel)
+            RandomAccessFile(file, "r").use { raf ->
+                val fileLen = raf.length()
+                if (fileLen < 16L) return emptyList()
+
+                val header = ByteArray(12)
+                raf.readFully(header)
+                val riffId = ascii4(header, 0)
+                val formType = ascii4(header, 8)
+                if (!riffId.equals("RIFF", ignoreCase = true) || !formType.equals("sfbk", ignoreCase = true)) {
+                    return emptyList()
+                }
+
+                val chunkHdr = ByteArray(8)
+                val leBuf = ByteBuffer.wrap(chunkHdr).order(ByteOrder.LITTLE_ENDIAN)
+                var pos = 12L
+
+                while (pos + 8L <= fileLen) {
+                    raf.seek(pos)
+                    raf.readFully(chunkHdr)
+                    val chunkId = ascii4(chunkHdr, 0)
+                    val rawSize = leBuf.getInt(4).toLong() and 0xFFFFFFFFL
+                    val dataStart = pos + 8L
+                    if (dataStart >= fileLen) break
+
+                    val chunkEnd = (dataStart + rawSize).coerceAtMost(fileLen)
+                    val paddedNext = (dataStart + rawSize + (rawSize and 1L)).coerceAtMost(fileLen)
+
+                    if (chunkId.equals("LIST", ignoreCase = true) && dataStart + 4L <= fileLen) {
+                        val listTypeBytes = ByteArray(4)
+                        raf.readFully(listTypeBytes)
+                        val listType = ascii4(listTypeBytes, 0)
+                        if (listType.equals("pdta", ignoreCase = true)) {
+                            val presets = parsePhdrFromRaf(raf, dataStart + 4L, chunkEnd, sfLabel)
+                            if (presets.isNotEmpty()) {
+                                return presets
+                            }
+                        }
+                    }
+
+                    if (paddedNext <= pos) break
+                    pos = paddedNext
+                }
+                emptyList()
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun parsePhdrFromRaf(
+        raf: RandomAccessFile,
+        start: Long,
+        end: Long,
+        sfLabel: String
+    ): List<TimbrePresetOption> {
+        val subHdr = ByteArray(8)
+        val leBuf = ByteBuffer.wrap(subHdr).order(ByteOrder.LITTLE_ENDIAN)
+        var pos = start
+
+        while (pos + 8L <= end) {
+            raf.seek(pos)
+            raf.readFully(subHdr)
+            val subId = ascii4(subHdr, 0)
+            val subSize = leBuf.getInt(4).toLong() and 0xFFFFFFFFL
+            val subDataStart = pos + 8L
+            if (subDataStart > end) break
+
+            val subEnd = (subDataStart + subSize).coerceAtMost(end)
+            val subNext = (subDataStart + subSize + (subSize and 1L)).coerceAtMost(end)
+
+            if (subId.equals("phdr", ignoreCase = true)) {
+                val totalBytes = (subEnd - subDataStart).coerceAtLeast(0L)
+                val recordSize = 38L
+                val totalRecords = (totalBytes / recordSize).toInt()
+                if (totalRecords <= 0) return emptyList()
+
+                val phdrBytes = ByteArray((totalRecords * recordSize.toInt()).coerceAtMost(totalBytes.toInt()))
+                raf.seek(subDataStart)
+                val readBytes = raf.read(phdrBytes)
+                if (readBytes <= 0) return emptyList()
+
+                val buf = ByteBuffer.wrap(phdrBytes, 0, readBytes).order(ByteOrder.LITTLE_ENDIAN)
+                return extractPresetsFromPhdrSlice(phdrBytes, buf, 0, readBytes, sfLabel)
+            }
+
+            if (subNext <= pos) break
+            pos = subNext
+        }
+        return emptyList()
     }
 
     private fun readPresetsFromStream(input: InputStream, sfLabel: String): List<TimbrePresetOption> {
@@ -202,9 +285,7 @@ object Sf2LibraryManager {
             if (paddedNext <= offset) break
             offset = paddedNext
         }
-
-        // Busca de segurança caso o chunk pdta tenha deslocamento incomum
-        return scanDirectPhdrFallback(bytes, buf, sfLabel)
+        return emptyList()
     }
 
     private fun parsePhdrFromPdta(
@@ -235,34 +316,6 @@ object Sf2LibraryManager {
 
             if (subNext <= pos) break
             pos = subNext
-        }
-        return emptyList()
-    }
-
-    private fun scanDirectPhdrFallback(
-        bytes: ByteArray,
-        buf: ByteBuffer,
-        sfLabel: String
-    ): List<TimbrePresetOption> {
-        val limit = bytes.size - 8
-        var i = 12
-        while (i < limit) {
-            if (bytes[i] == 'p'.code.toByte() &&
-                bytes[i + 1] == 'h'.code.toByte() &&
-                bytes[i + 2] == 'd'.code.toByte() &&
-                bytes[i + 3] == 'r'.code.toByte()
-            ) {
-                val subSize = buf.getInt(i + 4).toLong() and 0xFFFFFFFFL
-                val dataStart = i + 8
-                val dataEnd = (dataStart.toLong() + subSize).coerceAtMost(bytes.size.toLong()).toInt()
-                if (dataEnd - dataStart >= 38) {
-                    val presets = extractPresetsFromPhdrSlice(bytes, buf, dataStart, dataEnd, sfLabel)
-                    if (presets.isNotEmpty()) {
-                        return presets
-                    }
-                }
-            }
-            i++
         }
         return emptyList()
     }
@@ -371,7 +424,7 @@ object Sf2LibraryManager {
     private fun writeStreamToFile(input: InputStream, outFile: File): File? {
         val tmpFile = File(outFile.parentFile, "${outFile.name}.part")
         FileOutputStream(tmpFile).use { output ->
-            val buffer = ByteArray(16 * 1024)
+            val buffer = ByteArray(32 * 1024)
             while (true) {
                 val read = input.read(buffer)
                 if (read <= 0) break
