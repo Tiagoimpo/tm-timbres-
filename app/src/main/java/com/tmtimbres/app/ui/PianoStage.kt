@@ -29,8 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -904,11 +902,12 @@ internal fun ColorfulPianoStage(
                 }
             }
 
+            // Faixa de timbres acima do teclado (aumentada)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 for (i in 0 until activeLayersCount) {
@@ -922,16 +921,16 @@ internal fun ColorfulPianoStage(
 
                     Column(
                         modifier = Modifier
-                            .width(138.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .width(176.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(if (isActive) Color(0xFF101D34) else StageCard)
                             .border(
-                                width = if (isActive) 1.3.dp else 0.9.dp,
+                                width = if (isActive) 1.5.dp else 1.dp,
                                 color = if (isActive) accent else StageBorder,
-                                shape = RoundedCornerShape(9.dp)
+                                shape = RoundedCornerShape(11.dp)
                             )
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -940,15 +939,15 @@ internal fun ColorfulPianoStage(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(RoundedCornerShape(5.dp))
                                     .background(StageWell)
-                                    .border(0.7.dp, StageCyan.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                                    .border(0.9.dp, StageCyan.copy(alpha = 0.8f), RoundedCornerShape(5.dp))
                                     .clickable { onGoToFadersTab(layer.index) }
-                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
                             ) {
                                 Text(
                                     text = "IR P/ FADER",
-                                    fontSize = 6.8.sp,
+                                    fontSize = 9.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontFamily = FontFamily.Monospace,
                                     color = StageCyan
@@ -957,15 +956,15 @@ internal fun ColorfulPianoStage(
 
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(RoundedCornerShape(5.dp))
                                     .background(StageWell)
-                                    .border(0.7.dp, StageAmber.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+                                    .border(0.9.dp, StageAmber.copy(alpha = 0.9f), RoundedCornerShape(5.dp))
                                     .clickable { fxDialogSlotIndex = layer.index }
-                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
                             ) {
                                 Text(
                                     text = "EFEITOS",
-                                    fontSize = 6.8.sp,
+                                    fontSize = 9.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontFamily = FontFamily.Monospace,
                                     color = StageAmber
@@ -976,12 +975,12 @@ internal fun ColorfulPianoStage(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(if (isActive) accent.copy(alpha = 0.22f) else StageWell)
                                 .border(
-                                    width = 1.dp,
+                                    width = 1.1.dp,
                                     color = if (isActive) accent else StageBorder,
-                                    shape = RoundedCornerShape(6.dp)
+                                    shape = RoundedCornerShape(7.dp)
                                 )
                                 .clickable {
                                     if (layer.sfLabel.isBlank() && !isActive) {
@@ -990,29 +989,29 @@ internal fun ColorfulPianoStage(
                                         onLayerChanged(layer.copy(enabled = !isActive))
                                     }
                                 }
-                                .padding(horizontal = 6.dp, vertical = 5.dp)
+                                .padding(horizontal = 8.dp, vertical = 7.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(7.dp)
+                                        .size(9.dp)
                                         .clip(CircleShape)
                                         .background(if (isActive) StageGreen else StageMuted)
                                 )
                                 Text(
                                     text = "P$chNum",
-                                    fontSize = 8.5.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontFamily = FontFamily.Monospace,
                                     color = accent
                                 )
                                 Text(
                                     text = presetDisplayName,
-                                    fontSize = 8.5.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = if (isActive) StageText else StageMuted,
                                     maxLines = 1,
@@ -1025,16 +1024,16 @@ internal fun ColorfulPianoStage(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(RoundedCornerShape(5.dp))
                                 .background(StageWell)
-                                .border(0.6.dp, StageBorder, RoundedCornerShape(4.dp))
+                                .border(0.8.dp, StageBorder, RoundedCornerShape(5.dp))
                                 .clickable { onOpenTimbreGallery(layer.index) }
-                                .padding(vertical = 2.dp),
+                                .padding(vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "GALERIA DE TIMBRES",
-                                fontSize = 6.8.sp,
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 color = StageText
