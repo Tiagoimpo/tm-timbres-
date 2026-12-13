@@ -128,15 +128,22 @@ object Sf2LibraryManager {
         val parsedFromFile: List<TimbrePresetOption> = if (localFile.exists() && localFile.length() > 0L) {
             readPresetsFromSf2File(localFile, entry.displayName)
         } else {
+            emptyList()
+        }
+
+        val parsedFromUri: List<TimbrePresetOption> = if (parsedFromFile.isEmpty()) {
             runCatching<List<TimbrePresetOption>> {
                 context.contentResolver.openInputStream(entry.uri)?.use { stream ->
                     readPresetsFromStream(stream, entry.displayName)
                 } ?: emptyList()
             }.getOrDefault(emptyList())
+        } else {
+            emptyList()
         }
 
-        if (parsedFromFile.isNotEmpty()) {
-            return parsedFromFile
+        val bestParsed = if (parsedFromFile.size >= parsedFromUri.size) parsedFromFile else parsedFromUri
+        if (bestParsed.isNotEmpty()) {
+            return bestParsed
         }
 
         val fallbackName = entry.displayName.substringBeforeLast('.').ifBlank { "Timbre SF2" }
@@ -159,38 +166,45 @@ object Sf2LibraryManager {
 
     private fun readPresetsFromStream(input: InputStream, sfLabel: String): List<TimbrePresetOption> {
         val bytes = input.readBytes()
-        if (bytes.size < 12) return emptyList()
+        if (bytes.size < 16) return emptyList()
 
-        val riffId = String(bytes, 0, 4, Charsets.US_ASCII)
-        val formType = String(bytes, 8, 4, Charsets.US_ASCII)
-        if (riffId != "RIFF" || formType != "sfbk") return emptyList()
+        val riffId = ascii4(bytes, 0)
+        val formType = ascii4(bytes, 8)
+        if (!riffId.equals("RIFF", ignoreCase = true) || !formType.equals("sfbk", ignoreCase = true)) {
+            return emptyList()
+        }
 
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        var offset = 12
         val limit = bytes.size
+        var offset = 12
 
         while (offset + 8 <= limit) {
-            val chunkId = String(bytes, offset, 4, Charsets.US_ASCII)
-            val chunkSize = buf.getInt(offset + 4).toLong() and 0xFFFFFFFFL
+            val chunkId = ascii4(bytes, offset)
+            val rawSize = buf.getInt(offset + 4).toLong() and 0xFFFFFFFFL
             val dataStart = offset + 8
-            val paddedSize = chunkSize + (chunkSize and 1L)
-            val nextOffset = (dataStart.toLong() + paddedSize).coerceAtMost(limit.toLong()).toInt()
+            if (dataStart >= limit) break
 
-            if (chunkId == "LIST" && dataStart + 4 <= limit) {
-                val listType = String(bytes, dataStart, 4, Charsets.US_ASCII)
-                if (listType == "pdta") {
-                    val subStart = dataStart + 4
-                    val presets = parsePhdrFromPdta(bytes, buf, subStart, nextOffset, sfLabel)
+            val chunkEnd = (dataStart.toLong() + rawSize).coerceAtMost(limit.toLong()).toInt()
+            val paddedNext = (dataStart.toLong() + rawSize + (rawSize and 1L))
+                .coerceAtMost(limit.toLong())
+                .toInt()
+
+            if (chunkId.equals("LIST", ignoreCase = true) && dataStart + 4 <= limit) {
+                val listType = ascii4(bytes, dataStart)
+                if (listType.equals("pdta", ignoreCase = true)) {
+                    val presets = parsePhdrFromPdta(bytes, buf, dataStart + 4, chunkEnd, sfLabel)
                     if (presets.isNotEmpty()) {
                         return presets
                     }
                 }
             }
 
-            if (nextOffset <= offset) break
-            offset = nextOffset
+            if (paddedNext <= offset) break
+            offset = paddedNext
         }
-        return emptyList()
+
+        // Busca de segurança caso o chunk pdta tenha deslocamento incomum
+        return scanDirectPhdrFallback(bytes, buf, sfLabel)
     }
 
     private fun parsePhdrFromPdta(
@@ -202,53 +216,116 @@ object Sf2LibraryManager {
     ): List<TimbrePresetOption> {
         var pos = start
         while (pos + 8 <= end) {
-            val subId = String(bytes, pos, 4, Charsets.US_ASCII)
+            val subId = ascii4(bytes, pos)
             val subSize = buf.getInt(pos + 4).toLong() and 0xFFFFFFFFL
             val subDataStart = pos + 8
-            val padded = subSize + (subSize and 1L)
-            val subNext = (subDataStart.toLong() + padded).coerceAtMost(end.toLong()).toInt()
+            if (subDataStart > end) break
 
-            if (subId == "phdr") {
-                val recordSize = 38
-                val totalRecords = ((subNext - subDataStart) / recordSize).coerceAtLeast(0)
-                if (totalRecords <= 1) return emptyList()
+            val subEnd = (subDataStart.toLong() + subSize).coerceAtMost(end.toLong()).toInt()
+            val subNext = (subDataStart.toLong() + subSize + (subSize and 1L))
+                .coerceAtMost(end.toLong())
+                .toInt()
 
-                val list = mutableListOf<TimbrePresetOption>()
-                val usableCount = totalRecords - 1
-                for (i in 0 until usableCount) {
-                    val recOffset = subDataStart + (i * recordSize)
-                    if (recOffset + 24 > subNext) break
-
-                    val rawNameBytes = bytes.copyOfRange(recOffset, recOffset + 20)
-                    val nullIdx = rawNameBytes.indexOf(0.toByte()).let { if (it < 0) 20 else it }
-                    val cleanName = String(rawNameBytes, 0, nullIdx, Charsets.ISO_8859_1)
-                        .trim()
-                        .ifBlank { "Preset ${i + 1}" }
-
-                    val presetNum = buf.getShort(recOffset + 20).toInt() and 0xFFFF
-                    val bankNum = buf.getShort(recOffset + 22).toInt() and 0xFFFF
-
-                    val displayPresetName = if (bankNum > 0) {
-                        "$cleanName (B$bankNum:P$presetNum)"
-                    } else {
-                        cleanName
-                    }
-
-                    list.add(
-                        TimbrePresetOption(
-                            presetIndex = i,
-                            presetName = displayPresetName,
-                            sfLabel = sfLabel
-                        )
-                    )
+            if (subId.equals("phdr", ignoreCase = true)) {
+                val extracted = extractPresetsFromPhdrSlice(bytes, buf, subDataStart, subEnd, sfLabel)
+                if (extracted.isNotEmpty()) {
+                    return extracted
                 }
-                return list
             }
 
             if (subNext <= pos) break
             pos = subNext
         }
         return emptyList()
+    }
+
+    private fun scanDirectPhdrFallback(
+        bytes: ByteArray,
+        buf: ByteBuffer,
+        sfLabel: String
+    ): List<TimbrePresetOption> {
+        val limit = bytes.size - 8
+        var i = 12
+        while (i < limit) {
+            if (bytes[i] == 'p'.code.toByte() &&
+                bytes[i + 1] == 'h'.code.toByte() &&
+                bytes[i + 2] == 'd'.code.toByte() &&
+                bytes[i + 3] == 'r'.code.toByte()
+            ) {
+                val subSize = buf.getInt(i + 4).toLong() and 0xFFFFFFFFL
+                val dataStart = i + 8
+                val dataEnd = (dataStart.toLong() + subSize).coerceAtMost(bytes.size.toLong()).toInt()
+                if (dataEnd - dataStart >= 38) {
+                    val presets = extractPresetsFromPhdrSlice(bytes, buf, dataStart, dataEnd, sfLabel)
+                    if (presets.isNotEmpty()) {
+                        return presets
+                    }
+                }
+            }
+            i++
+        }
+        return emptyList()
+    }
+
+    private fun extractPresetsFromPhdrSlice(
+        bytes: ByteArray,
+        buf: ByteBuffer,
+        start: Int,
+        end: Int,
+        sfLabel: String
+    ): List<TimbrePresetOption> {
+        val recordSize = 38
+        val availableBytes = (end - start).coerceAtLeast(0)
+        val totalRecords = availableBytes / recordSize
+        if (totalRecords <= 0) return emptyList()
+
+        val list = mutableListOf<TimbrePresetOption>()
+        for (i in 0 until totalRecords) {
+            val recOffset = start + (i * recordSize)
+            if (recOffset + 24 > end) break
+
+            val rawNameBytes = bytes.copyOfRange(recOffset, recOffset + 20)
+            val nullIdx = rawNameBytes.indexOf(0.toByte()).let { if (it < 0) 20 else it }
+            val cleanName = String(rawNameBytes, 0, nullIdx, Charsets.ISO_8859_1)
+                .filter { ch -> ch.code in 32..126 || ch.code >= 160 }
+                .trim()
+
+            val presetNum = buf.getShort(recOffset + 20).toInt() and 0xFFFF
+            val bankNum = buf.getShort(recOffset + 22).toInt() and 0xFFFF
+
+            val isLastRecord = (i == totalRecords - 1)
+            val isEopMarker = cleanName.equals("EOP", ignoreCase = true) &&
+                (presetNum == 255 || presetNum == 0)
+
+            if (isLastRecord && isEopMarker) {
+                continue
+            }
+
+            if (cleanName.isBlank() && isLastRecord && presetNum == 0 && bankNum == 0) {
+                continue
+            }
+
+            val resolvedName = cleanName.ifBlank { "Preset ${i + 1}" }
+            val displayPresetName = if (bankNum > 0) {
+                "$resolvedName (B$bankNum:P$presetNum)"
+            } else {
+                resolvedName
+            }
+
+            list.add(
+                TimbrePresetOption(
+                    presetIndex = i,
+                    presetName = displayPresetName,
+                    sfLabel = sfLabel
+                )
+            )
+        }
+        return list
+    }
+
+    private fun ascii4(bytes: ByteArray, offset: Int): String {
+        if (offset < 0 || offset + 4 > bytes.size) return ""
+        return String(bytes, offset, 4, Charsets.US_ASCII)
     }
 
     fun saveLibraryToDisk(context: Context, options: List<TimbrePresetOption>) {
