@@ -176,7 +176,7 @@ class TmPlaybackController(
             if (transposed in layer.minKey..layer.maxKey) {
                 runCatching {
                     audioEngine.noteOn(
-                        key = transposed,
+                        note = transposed,
                         velocity = vel
                     )
                 }
@@ -187,7 +187,7 @@ class TmPlaybackController(
     fun releaseNoteOnLayers(layerCount: Int, note: Int) {
         val safeKey = note.coerceIn(0, 127)
         runCatching {
-            audioEngine.noteOff(key = safeKey)
+            audioEngine.noteOff(note = safeKey)
         }
     }
 }
