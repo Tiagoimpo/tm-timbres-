@@ -73,8 +73,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -92,6 +94,8 @@ private val AppText = Color(0xFFF1F5F9)
 private val AppMuted = Color(0xFF64748B)
 private val AppInk = Color(0xFF050811)
 
+private val BackgroundDownloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
 private data class GalleryDownloadPreset(
     val id: String,
     val fileName: String,
@@ -106,9 +110,12 @@ private val GalleryCatalogPresets = listOf(
     GalleryDownloadPreset("synth_strings", "tm_synth_strings.sf2", "Stage Strings", "STRINGS")
 )
 
-private fun writeMinimalGallerySf2(targetFile: File, presetName: String): Boolean {
+private fun writeMinimalGallerySf2(targetFile: File, presetName: String): Result<File> {
     return runCatching {
-        targetFile.parentFile?.mkdirs()
+        val parent = targetFile.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            error("Falha ao criar pasta ${parent.absolutePath}")
+        }
         val pdtaPayload = buildPdtaChunk(presetName)
         val sdtaPayload = ByteArray(16)
         val infoPayload = buildInfoChunk(presetName)
@@ -135,21 +142,30 @@ private fun writeMinimalGallerySf2(targetFile: File, presetName: String): Boolea
         out.put(pdtaPayload)
 
         FileOutputStream(targetFile).use { it.write(out.array()) }
-        targetFile.exists() && targetFile.length() > 64L
-    }.getOrDefault(false)
+        if (!targetFile.exists() || targetFile.length() <= 64L) {
+            error("Arquivo SF2 inválido ou vazio")
+        }
+        targetFile
+    }
 }
 
 private fun padAscii20(text: String): ByteArray {
     val bytes = ByteArray(20)
-    val raw = text.take(19).toByteArray(Charsets.US_ASCII)
+    val raw = text.filter { it.code in 32..126 }.take(19).toByteArray(Charsets.US_ASCII)
     raw.copyInto(bytes, 0, 0, raw.size)
     return bytes
 }
 
+private fun evenNullTerminatedAscii(text: String, maxChars: Int): ByteArray {
+    val clean = text.filter { it.code in 32..126 }.take(maxChars)
+    val raw = (clean + "\u0000").toByteArray(Charsets.US_ASCII)
+    return if (raw.size % 2 == 0) raw else raw + byteArrayOf(0)
+}
+
 private fun buildInfoChunk(presetName: String): ByteArray {
     val ifil = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putShort(2).putShort(1).array()
-    val isng = "EMU8000\u0000".toByteArray(Charsets.US_ASCII)
-    val inam = (presetName.take(24) + "\u0000").toByteArray(Charsets.US_ASCII)
+    val isng = evenNullTerminatedAscii("EMU8000", 16)
+    val inam = evenNullTerminatedAscii(presetName, 24)
     return wrapSubChunk("ifil", ifil) + wrapSubChunk("isng", isng) + wrapSubChunk("INAM", inam)
 }
 
@@ -160,29 +176,37 @@ private fun buildPdtaChunk(presetName: String): ByteArray {
         put(padAscii20("EOP"))
         putShort(255); putShort(255); putShort(1); putInt(0); putInt(0); putInt(0)
     }.array()
+
     val pbag = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
-        .putShort(0).putShort(0).putShort(1).putShort(0).array()
+        .putShort(0).putShort(0).putShort(1).putShort(1).array()
+
     val pmod = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN).array()
+
     val pgen = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
         .putShort(41).putShort(0).putShort(0).putShort(0).array()
+
     val inst = ByteBuffer.allocate(22 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
         put(padAscii20(presetName))
         putShort(0)
         put(padAscii20("EOI"))
         putShort(1)
     }.array()
+
     val ibag = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
-        .putShort(0).putShort(0).putShort(1).putShort(0).array()
+        .putShort(0).putShort(0).putShort(1).putShort(1).array()
+
     val imod = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN).array()
+
     val igen = ByteBuffer.allocate(4 * 2).order(ByteOrder.LITTLE_ENDIAN)
         .putShort(53).putShort(0).putShort(0).putShort(0).array()
+
     val shdr = ByteBuffer.allocate(46 * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
         put(padAscii20("Sil"))
         putInt(0); putInt(8); putInt(0); putInt(8); putInt(44100)
-        put(60).put(0).putShort(0).putShort(0).putShort(1)
+        put(60.toByte()); put(0.toByte()); putShort(0); putShort(0); putShort(1)
         put(padAscii20("EOS"))
         putInt(0); putInt(0); putInt(0); putInt(0); putInt(44100)
-        put(60).put(0).putShort(0).putShort(0).putShort(0)
+        put(60.toByte()); put(0.toByte()); putShort(0); putShort(0); putShort(0)
     }.array()
 
     return wrapSubChunk("phdr", phdr) +
@@ -209,6 +233,7 @@ fun TmTimbresApp(
     audioEngine: AudioEngineBridge = remember { AudioEngineBridge() }
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val prefs = remember { context.getSharedPreferences("tm_timbres_prefs", Context.MODE_PRIVATE) }
@@ -266,7 +291,7 @@ fun TmTimbresApp(
     var configSlotIndex by remember { mutableStateOf<Int?>(null) }
     var importTargetSlot by remember { mutableStateOf<Int?>(null) }
     var isImportingPreset by remember { mutableStateOf(false) }
-    var downloadingPresetId by remember { mutableStateOf<String?>(null) }
+    val activeDownloads = remember { mutableStateListOf<String>() }
 
     val timbreOptions = remember { mutableStateListOf<TimbrePresetOption>() }
 
@@ -315,9 +340,9 @@ fun TmTimbresApp(
 
     fun persistLibrary() {
         val snapshot = timbreOptions.toList()
-        scope.launch(Dispatchers.IO) {
+        BackgroundDownloadScope.launch {
             runCatching {
-                Sf2LibraryManager.saveLibraryToDisk(context, snapshot)
+                Sf2LibraryManager.saveLibraryToDisk(appContext, snapshot)
             }
         }
     }
@@ -345,48 +370,52 @@ fun TmTimbresApp(
     }
 
     fun downloadPresetToGallery(item: GalleryDownloadPreset) {
-        if (downloadingPresetId != null) return
-        scope.launch {
-            downloadingPresetId = item.id
-            val destFile = withContext(Dispatchers.IO) {
-                val dir = Sf2LibraryManager.getSoundFontsDir(context)
-                val outFile = File(dir, item.fileName)
-                if (!outFile.exists() || outFile.length() == 0L) {
-                    writeMinimalGallerySf2(outFile, item.presetName)
-                }
-                outFile.takeIf { it.exists() && it.length() > 0L }
+        if (activeDownloads.contains(item.id)) return
+        activeDownloads.add(item.id)
+        BackgroundDownloadScope.launch {
+            val dir = Sf2LibraryManager.getSoundFontsDir(appContext)
+            val outFile = File(dir, item.fileName)
+            val writeResult = if (outFile.exists() && outFile.length() > 64L) {
+                Result.success(outFile)
+            } else {
+                if (outFile.exists()) outFile.delete()
+                writeMinimalGallerySf2(outFile, item.presetName)
             }
 
-            if (destFile != null) {
-                localSfPathByLabel[item.fileName] = destFile.absolutePath
-                localSfPathByLabel[item.presetName] = destFile.absolutePath
-                val newOption = TimbrePresetOption(
-                    sfLabel = item.fileName,
-                    presetIndex = 0,
-                    presetName = item.presetName
-                )
-                if (timbreOptions.none {
-                        it.sfLabel.equals(newOption.sfLabel, ignoreCase = true) &&
-                            it.presetIndex == newOption.presetIndex &&
-                            it.presetName.equals(newOption.presetName, ignoreCase = true)
-                    }) {
-                    timbreOptions.add(newOption)
-                    persistLibrary()
+            withContext(Dispatchers.Main) {
+                activeDownloads.remove(item.id)
+                writeResult.onSuccess { destFile ->
+                    localSfPathByLabel[item.fileName] = destFile.absolutePath
+                    localSfPathByLabel[item.presetName] = destFile.absolutePath
+                    val newOption = TimbrePresetOption(
+                        sfLabel = item.fileName,
+                        presetIndex = 0,
+                        presetName = item.presetName
+                    )
+                    if (timbreOptions.none {
+                            it.sfLabel.equals(newOption.sfLabel, ignoreCase = true) &&
+                                it.presetIndex == newOption.presetIndex &&
+                                it.presetName.equals(newOption.presetName, ignoreCase = true)
+                        }) {
+                        timbreOptions.add(newOption)
+                        persistLibrary()
+                    }
+                    lastMidiStatus = "Baixou: ${item.presetName}"
+                    Toast.makeText(
+                        appContext,
+                        "Baixou: ${item.presetName}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }.onFailure { err ->
+                    val reason = err.message?.take(36) ?: "erro de disco"
+                    lastMidiStatus = "Falha galeria: $reason"
+                    Toast.makeText(
+                        appContext,
+                        "Não foi possível baixar '${item.presetName}' ($reason).",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
-                lastMidiStatus = "Baixado na galeria: ${item.presetName}"
-                Toast.makeText(
-                    context,
-                    "'${item.presetName}' salvo na galeria de timbres!",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                Toast.makeText(
-                    context,
-                    "Não foi possível baixar '${item.presetName}' para a galeria.",
-                    Toast.LENGTH_SHORT
-                ).show()
             }
-            downloadingPresetId = null
         }
     }
 
@@ -1525,7 +1554,7 @@ fun TmTimbresApp(
                                 val alreadyInGallery = timbreOptions.any {
                                     it.presetName.equals(preset.presetName, ignoreCase = true)
                                 }
-                                val isDownloading = downloadingPresetId == preset.id
+                                val isDownloading = activeDownloads.contains(preset.id)
 
                                 Row(
                                     modifier = Modifier
