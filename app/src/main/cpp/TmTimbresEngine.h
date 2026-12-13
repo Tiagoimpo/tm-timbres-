@@ -7,8 +7,6 @@
 #include <oboe/Oboe.h>
 #include "tsf.h"
 
-namespace tmtimbres {
-
 constexpr int kEngineNumLayers = 12;
 constexpr int kEngineMaxVoicesTotal = 64;
 
@@ -28,6 +26,8 @@ struct LayerRuntime {
 class TmTimbresEngine : public oboe::AudioStreamDataCallback,
                         public oboe::AudioStreamErrorCallback {
 public:
+    static constexpr int kMaxLayers = kEngineNumLayers;
+
     TmTimbresEngine();
     ~TmTimbresEngine() override;
 
@@ -75,7 +75,7 @@ private:
 
     mutable std::mutex stateMutex;
     std::shared_ptr<oboe::AudioStream> stream;
-    std::vector<LayerRuntime> layers{kEngineNumLayers};
+    std::vector<LayerRuntime> layers{kMaxLayers};
 
     std::atomic<bool> muted{false};
     std::atomic<bool> sustain{false};
@@ -90,5 +90,3 @@ private:
     std::vector<float> mixBuffer;
     std::vector<float> layerBuffer;
 };
-
-} // namespace tmtimbres
