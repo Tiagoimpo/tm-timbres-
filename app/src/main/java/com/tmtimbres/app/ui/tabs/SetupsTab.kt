@@ -25,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tmtimbres.app.gallery.GalleryDownloadPreset
 
 internal val AppBg = Color(0xFF050811)
 internal val AppCard = Color(0xFF0B1120)

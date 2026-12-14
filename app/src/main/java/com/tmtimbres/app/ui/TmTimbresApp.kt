@@ -1556,6 +1556,10 @@ fun TmTimbresApp(
         )
     }
 
+                }
+            }
+        }
+    }
     val activeCfgSlot = configSlotIndex
     if (activeCfgSlot != null && activeCfgSlot in layers.indices) {
         SlotConfigDialog(
