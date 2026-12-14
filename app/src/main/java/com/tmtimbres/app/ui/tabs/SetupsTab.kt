@@ -25,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tmtimbres.app.gallery.GalleryCatalogPresets
 import com.tmtimbres.app.gallery.GalleryDownloadPreset
 
 internal val AppBg = Color(0xFF050811)
@@ -45,11 +44,8 @@ internal fun SetupsTab(
     activeSceneName: String,
     savedScenesCount: Int,
     soundFontsDirPath: String,
-    activeDownloadIds: List<String>,
-    isPresetInGallery: (String) -> Boolean,
     onImportSingleSf2: () -> Unit,
     onPickSf2Folder: () -> Unit,
-    onDownloadPreset: (GalleryDownloadPreset) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -152,70 +148,7 @@ internal fun SetupsTab(
                 color = AppAmber
             )
 
-            GalleryCatalogPresets.forEach { preset ->
-                val alreadyInGallery = isPresetInGallery(preset.presetName)
-                val isDownloading = activeDownloadIds.contains(preset.id)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(AppWell)
-                        .border(0.8.dp, AppBorder, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = preset.presetName,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AppText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${preset.category} · ${preset.fileName}",
-                            fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (alreadyInGallery) AppWell else AppAmber)
-                            .border(
-                                0.9.dp,
-                                if (alreadyInGallery) AppGreen else AppAmber,
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable(enabled = !isDownloading) {
-                                onDownloadPreset(preset)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = when {
-                                isDownloading -> "BAIXANDO..."
-                                alreadyInGallery -> "NA GALERIA"
-                                else -> "BAIXAR P/ GALERIA"
-                            },
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (alreadyInGallery) AppGreen else AppInk
-                        )
-                    }
-                }
-            }
+            
         }
     }
 }
