@@ -1,5 +1,4 @@
-package com.tmtimbres.app.ui
-
+package com.tmtimbres.app.ui.instrument
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable

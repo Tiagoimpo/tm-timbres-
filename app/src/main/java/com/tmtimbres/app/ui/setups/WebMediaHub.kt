@@ -1,5 +1,4 @@
-package com.tmtimbres.app.ui
-
+package com.tmtimbres.app.ui.setups
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap

@@ -1,5 +1,4 @@
-package com.tmtimbres.app.ui
-
+package com.tmtimbres.app.ui.setups
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

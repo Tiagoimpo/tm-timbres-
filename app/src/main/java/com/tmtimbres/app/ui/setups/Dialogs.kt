@@ -1,5 +1,4 @@
-package com.tmtimbres.app.ui
-
+package com.tmtimbres.app.ui.setups
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background

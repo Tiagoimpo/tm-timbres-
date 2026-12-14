@@ -1,7 +1,5 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-
-package com.tmtimbres.app.ui.tabs
-
+package com.tmtimbres.app.ui.instrument
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable

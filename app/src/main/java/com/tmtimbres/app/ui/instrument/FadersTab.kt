@@ -1,5 +1,4 @@
-package com.tmtimbres.app.ui.tabs
-
+package com.tmtimbres.app.ui.instrument
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
-import com.tmtimbres.app.ui.ChunkyVerticalFader
+import com.tmtimbres.app.ui.instrument.ChunkyVerticalFader
 import kotlin.math.log10
 import kotlin.math.roundToInt
 

@@ -1,5 +1,4 @@
 package com.tmtimbres.app.ui.theme
-
 import androidx.compose.ui.graphics.Color
 
 internal val AppBg = Color(0xFF050811)

@@ -1,7 +1,5 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-
-package com.tmtimbres.app.ui.tabs
-
+package com.tmtimbres.app.ui.instrument
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
