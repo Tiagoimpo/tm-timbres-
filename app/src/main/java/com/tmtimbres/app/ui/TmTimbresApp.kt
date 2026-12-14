@@ -1,8 +1,6 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.tmtimbres.app.ui
-import com.tmtimbres.app.ui.instrument.SlotConfigDialog
-import com.tmtimbres.app.ui.setups.AudioMidiDialog
 
 import android.app.Activity
 import android.content.Context
@@ -70,9 +68,11 @@ import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.instrument.FadersTab
-import com.tmtimbres.app.ui.setups.SetupsTab
-import com.tmtimbres.app.ui.tabs.TimbrePresetOption
+import com.tmtimbres.app.ui.instrument.SlotConfigDialog
+import com.tmtimbres.app.ui.instrument.TimbrePresetOption
 import com.tmtimbres.app.ui.instrument.TimbreSelectorModal
+import com.tmtimbres.app.ui.setups.AudioMidiDialog
+import com.tmtimbres.app.ui.setups.SetupsTab
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
