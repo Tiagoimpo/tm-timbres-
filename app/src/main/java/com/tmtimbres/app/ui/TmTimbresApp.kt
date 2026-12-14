@@ -227,7 +227,7 @@ fun TmTimbresApp(
 
     fun persistLibrary() {
         val snapshot = timbreOptions.toList()
-        BackgroundDownloadScope.launch {
+        scope.launch {
             runCatching {
                 Sf2LibraryManager.saveLibraryToDisk(appContext, snapshot)
             }
@@ -1197,34 +1197,13 @@ fun TmTimbresApp(
                     }
 
                     2 -> {
-                        ColorfulPianoStage(
-                            layers = layers,
-                            visibleFaders = visibleFaders,
-                            midiMap = midiMap,
-                            pressedNotes = pressedNotes,
-                            sustain = sustain,
-                            onToggleSustain = {
-                                sustain = !sustain
-                                runCatching { audioEngine.setSustain(sustain) }
-                            },
-                            onLayerChanged = { updated ->
-                                applyLayerToEngine(updated)
-                            },
-                            onGoToFadersTab = {
-                                activeTab = 0
-                            },
-                            onSaveAll = {
-                                prefs.edit().putFloat("master_vol", masterVol).apply()
-                                saveMidiMapToPrefs()
-                                saveCurrentSceneSnapshot(activeSceneName)
-                                Toast.makeText(context, "Configuração e cena guardadas!", Toast.LENGTH_SHORT).show()
-                            },
-                            onRequestMapTarget = { target ->
-                                startMidiLearnFlow(target.key, target.title)
-                            },
-                            onPressNote = ::pressNote,
-                            onReleaseNote = ::releaseNote
-                        )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            sustain = !sustain
+                            runCatching { audioEngine.setSustain(sustain) }
+                            val updated = layers
+                            applyLayerToEngine(updated)
+                            activeTab = 0
+                        }
                     }
 
                     3 -> {
