@@ -53,14 +53,6 @@ private val ModalInk = Color(0xFF04070D)
 
 private const val SINGLE_TIMBRES_FOLDER_KEY = "__SINGLE_TIMBRES_FOLDER__"
 
-data class TimbrePresetOption(
-    val presetIndex: Int,
-    val presetName: String,
-    val sfLabel: String
-) {
-    val stableKey: String
-        get() = "${sfLabel.trim().lowercase()}#${presetIndex}#${presetName.trim().lowercase()}"
-}
 
 @Composable
 fun TimbreSelectorModal(

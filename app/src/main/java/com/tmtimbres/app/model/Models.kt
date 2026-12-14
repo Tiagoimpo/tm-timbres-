@@ -1,26 +1,7 @@
 package com.tmtimbres.app.model
 
-import android.media.midi.MidiDeviceInfo
 import androidx.compose.ui.graphics.Color
 
-data class LayerUiState(
-    val index: Int,
-    val enabled: Boolean = false,
-    val sfPath: String = "",
-    val sfLabel: String = "",
-    val presetIndex: Int = -1,
-    val presetName: String = "",
-    val minKey: Int = 0,
-    val maxKey: Int = 127,
-    val octaveOffset: Int = 0,
-    val volume01: Float = 1.0f,
-    val pan: Float = 0f,
-    val brightness01: Float = 0.55f,
-    val bass01: Float = 0.5f,
-    val mid01: Float = 0.5f,
-    val treble01: Float = 0.5f,
-    val reverb01: Float = 0.25f
-)
 
 data class SavedSfItem(val category: String, val name: String, val path: String)
 
@@ -69,14 +50,7 @@ data class LayerSfLoadResult(
     val presets: List<String>
 )
 
-data class MidiDeviceEntry(val id: Int, val name: String, val info: MidiDeviceInfo)
 
-data class AudioDeviceEntry(
-    val id: Int,
-    val label: String,
-    val typeName: String,
-    val isUsbPlate: Boolean = false
-)
 
 data class AiChatMessage(val role: String, val text: String)
 

@@ -1,4 +1,6 @@
 package com.tmtimbres.app.ui.setups
+
+import com.tmtimbres.app.model.MidiPortOption
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,10 +58,6 @@ private val TextMain = Color(0xFFF1F5F9)
 private val TextSub = Color(0xFF64748B)
 private val InkDark = Color(0xFF050811)
 
-data class MidiPortOption(
-    val id: Int,
-    val label: String
-)
 
 private fun isInternalCallOrEarpiece(dev: AudioDeviceEntry): Boolean {
     val combined = "${dev.label} ${dev.typeName}".lowercase(Locale.ROOT)

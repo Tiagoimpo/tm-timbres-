@@ -2,6 +2,8 @@
 
 package com.tmtimbres.app.ui
 
+import com.tmtimbres.app.model.MidiPortOption
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
