@@ -259,7 +259,7 @@ fun TmTimbresApp(
             ?: ""
     }
 
-        fun updateFaderCount(newCount: Int) {
+    fun updateFaderCount(newCount: Int) {
         val clamped = newCount.coerceIn(1, layers.size)
         visibleFaders = clamped
         prefs.edit().putInt("visible_faders", clamped).apply()
@@ -1197,7 +1197,13 @@ fun TmTimbresApp(
                     }
 
                     2 -> {
-                        Text("Timbres", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = AppAmber)
+                        Text(
+                            "Timbres",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = AppAmber
+                        )
                     }
 
                     3 -> {
@@ -1212,14 +1218,13 @@ fun TmTimbresApp(
                             activeSceneName = activeSceneName,
                             savedScenesCount = savedScenes.size,
                             soundFontsDirPath = File(context.filesDir, "soundfonts").absolutePath,
-                            },
                             onImportSingleSf2 = {
                                 importTargetSlot = null
                                 singleSfPickerLauncher.launch(arrayOf("*/*"))
                             },
                             onPickSf2Folder = {
                                 folderPickerLauncher.launch(null)
-                            },
+                            }
                         )
                     }
                 }
@@ -1518,7 +1523,7 @@ fun TmTimbresApp(
                 singleSfPickerLauncher.launch(arrayOf("*/*"))
             },
             onPickSfFolder = {
-                folderPickerLauncher.Launch(null)
+                folderPickerLauncher.launch(null)
             },
             onSelectPreset = { option ->
                 val updated = buildLayerWithPreset(currentLayer, option)
