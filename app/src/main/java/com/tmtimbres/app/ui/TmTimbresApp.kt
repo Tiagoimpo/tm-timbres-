@@ -1197,13 +1197,7 @@ fun TmTimbresApp(
                     }
 
                     2 -> {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            sustain = !sustain
-                            runCatching { audioEngine.setSustain(sustain) }
-                            val updated = layers
-                            applyLayerToEngine(updated)
-                            activeTab = 0
-                        }
+                        Text("Timbres", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = AppAmber)
                     }
 
                     3 -> {
@@ -1556,10 +1550,6 @@ fun TmTimbresApp(
         )
     }
 
-                }
-            }
-        }
-    }
     val activeCfgSlot = configSlotIndex
     if (activeCfgSlot != null && activeCfgSlot in layers.indices) {
         SlotConfigDialog(
