@@ -2,6 +2,12 @@
 
 package com.tmtimbres.app.ui
 
+import androidx.compose.material3.OutlinedTextField
+
+import androidx.compose.foundation.lazy.itemsIndexed
+
+import androidx.compose.foundation.lazy.LazyColumn
+
 import com.tmtimbres.app.model.MidiPortOption
 
 import android.app.Activity
@@ -1204,14 +1210,104 @@ fun TmTimbresApp(
                     }
 
                     2 -> {
-                        Text(
-                            "Timbres",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = AppAmber
-                        )
+                    var timbreSearch by remember { mutableStateOf("") }
+                    val filteredTimbres = remember(timbreOptions.size, timbreSearch) {
+                        val q = timbreSearch.trim().lowercase()
+                        if (q.isEmpty()) timbreOptions.toList()
+                        else timbreOptions.filter {
+                            it.presetName.lowercase().contains(q) ||
+                                it.sfLabel.lowercase().contains(q) ||
+                                it.presetIndex.toString().contains(q)
+                        }
                     }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Timbres baixados (${filteredTimbres.size}/${timbreOptions.size})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = AppAmber
+                            )
+                            Button(
+                                onClick = { activeTab = 0 }
+                            ) {
+                                Text("Voltar ao Piano / Faders", fontSize = 12.sp)
+                            }
+                        }
+                        OutlinedTextField(
+                            value = timbreSearch,
+                            onValueChange = { timbreSearch = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            singleLine = true,
+                            placeholder = { Text("Filtrar por nome, pasta/SF2 ou índice...") }
+                        )
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            itemsIndexed(
+                                items = filteredTimbres,
+                                key = { idx, opt -> "${opt.stableKey}#$idx" }
+                            ) { idx, opt ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(AppTopBar)
+                                        .clickable {
+                                            val targetSlot = layers.indexOfFirst { it.enabled }.takeIf { it >= 0 } ?: 0
+                                            val current = layers[targetSlot]
+                                            val updated = current.copy(
+                                                enabled = true,
+                                                sfLabel = opt.sfLabel,
+                                                sfPath = localSfPathByLabel[opt.sfLabel] ?: current.sfPath,
+                                                presetIndex = opt.presetIndex,
+                                                presetName = opt.presetName
+                                            )
+                                            loadAndApplySoundFontLayer(
+                                                updated,
+                                                uriOverride = sfUriByLabel[opt.sfLabel]
+                                            )
+                                            activeTab = 0
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${idx + 1}. ${opt.presetName}",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                            color = AppCyan
+                                        )
+                                        Text(
+                                            text = "${opt.sfLabel} · #${opt.presetIndex}",
+                                            fontSize = 11.sp,
+                                            color = Color.LightGray
+                                        )
+                                    }
+                                    Text(
+                                        text = "USAR",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = AppAmber
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                     3 -> {
                         WebMediaHubScreen(
