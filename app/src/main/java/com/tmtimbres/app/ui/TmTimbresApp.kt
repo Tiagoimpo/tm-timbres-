@@ -973,6 +973,7 @@ fun TmTimbresApp(
         }
         val loadedScenes = withContext(Dispatchers.IO) {
             runCatching { ScenesLibraryManager.loadScenes(context) }
+        }
         val savedItems = withContext(Dispatchers.IO) {
             runCatching { Sf2LibraryManager.loadLibraryFromDisk(context) }.getOrDefault(emptyList<TimbrePresetOption>()).getOrDefault(emptyList<TimbrePresetOption>())
                 
