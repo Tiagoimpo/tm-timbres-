@@ -75,8 +75,6 @@ import com.tmtimbres.app.ui.setups.AudioMidiDialog
 import com.tmtimbres.app.ui.setups.SetupsTab
 import com.tmtimbres.app.ui.setups.StartupAudioMidiConfirmDialog
 import com.tmtimbres.app.ui.setups.WebMediaHubScreen
-import com.tmtimbres.app.ui.setups.StartupAudioMidiConfirmDialog
-import com.tmtimbres.app.ui.setups.WebMediaHubScreen
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -975,8 +973,10 @@ fun TmTimbresApp(
             runCatching { ScenesLibraryManager.loadScenes(context) }.getOrDefault(emptyList())
         }
         val savedItems = withContext(Dispatchers.IO) {
-            runCatching { Sf2LibraryManager.loadLibraryFromDisk(context) }.getOrDefault(emptyList<TimbrePresetOption>()).getOrDefault(emptyList<TimbrePresetOption>())
-                
+            runCatching { Sf2LibraryManager.loadLibraryFromDisk(context) }
+                .getOrDefault(emptyList<TimbrePresetOption>())
+        }
+
         if (savedItems.isNotEmpty() && timbreOptions.isEmpty()) {
             timbreOptions.addAll(savedItems)
             lastMidiStatus = "Guardados na app: ${timbreOptions.size} timbres ($localCount SF2)"
