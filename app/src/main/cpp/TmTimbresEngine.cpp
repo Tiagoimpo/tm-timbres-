@@ -452,9 +452,9 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         float effectiveGain = std::clamp(layer.gain, 0.0f, 1.25f);
         if (effectiveGain <= 0.0005f) continue;
 
-        tsf_set_pitchwheel(layer.soundFont, wheelVal);
         std::fill(layerBuffer.begin(), layerBuffer.begin() + totalSamples, 0.0f);
         tsf_render_float(layer.soundFont, layerBuffer.data(), numFrames, 0);
+        (void)wheelVal;
 
         float panNorm = std::clamp(layer.pan, -1.0f, 1.0f);
         float angle = (panNorm + 1.0f) * 0.25f * kPi;
