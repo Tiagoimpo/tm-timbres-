@@ -65,9 +65,6 @@ import com.tmtimbres.app.audio.SavedScenePreset
 import com.tmtimbres.app.audio.ScenesLibraryManager
 import com.tmtimbres.app.audio.Sf2LibraryManager
 import com.tmtimbres.app.audio.TmPlaybackController
-import com.tmtimbres.app.gallery.BackgroundDownloadScope
-import com.tmtimbres.app.gallery.GalleryDownloadPreset
-import com.tmtimbres.app.gallery.writeMinimalGallerySf2
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.tabs.FadersTab
@@ -262,62 +259,7 @@ fun TmTimbresApp(
             ?: ""
     }
 
-    fun downloadPresetToGallery(item: GalleryDownloadPreset) {
-        if (activeDownloads.contains(item.id)) return
-        activeDownloads.add(item.id)
-        BackgroundDownloadScope.launch {
-            val dir = Sf2LibraryManager.getSoundFontsDir(appContext)
-            val categoryFolder = File(dir, item.category.lowercase()).apply {
-                if (!exists()) mkdirs()
-            }
-            val outFile = File(categoryFolder, item.fileName)
-            val writeResult = if (outFile.exists() && outFile.length() > 128L) {
-                Result.success(outFile)
-            } else {
-                if (outFile.exists()) outFile.delete()
-                writeMinimalGallerySf2(outFile, item.presetName)
-            }
-
-            withContext(Dispatchers.Main) {
-                activeDownloads.remove(item.id)
-                writeResult.onSuccess { destFile ->
-                    val labelKey = "${item.category.lowercase()}/${item.fileName}"
-                    localSfPathByLabel[labelKey] = destFile.absolutePath
-                    localSfPathByLabel[item.fileName] = destFile.absolutePath
-                    localSfPathByLabel[item.presetName] = destFile.absolutePath
-                    val newOption = TimbrePresetOption(
-                        sfLabel = labelKey,
-                        presetIndex = 0,
-                        presetName = item.presetName
-                    )
-                    if (timbreOptions.none {
-                            it.sfLabel.equals(newOption.sfLabel, ignoreCase = true) &&
-                                it.presetIndex == newOption.presetIndex &&
-                                it.presetName.equals(newOption.presetName, ignoreCase = true)
-                        }) {
-                        timbreOptions.add(newOption)
-                        persistLibrary()
-                    }
-                    lastMidiStatus = "Baixou: ${item.presetName}"
-                    Toast.makeText(
-                        appContext,
-                        "Baixou: ${item.presetName}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }.onFailure { err ->
-                    val reason = err.message?.take(36) ?: "erro de disco"
-                    lastMidiStatus = "Falha galeria: $reason"
-                    Toast.makeText(
-                        appContext,
-                        "Não foi possível baixar '${item.presetName}' ($reason).",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        }
-    }
-
-    fun updateFaderCount(newCount: Int) {
+        fun updateFaderCount(newCount: Int) {
         val clamped = newCount.coerceIn(1, layers.size)
         visibleFaders = clamped
         prefs.edit().putInt("visible_faders", clamped).apply()
@@ -1268,9 +1210,6 @@ fun TmTimbresApp(
                             onLayerChanged = { updated ->
                                 applyLayerToEngine(updated)
                             },
-                            onOpenTimbreGallery = { slotIdx ->
-                                sfSelectorSlot = slotIdx
-                            },
                             onGoToFadersTab = {
                                 activeTab = 0
                             },
@@ -1300,9 +1239,6 @@ fun TmTimbresApp(
                             activeSceneName = activeSceneName,
                             savedScenesCount = savedScenes.size,
                             soundFontsDirPath = File(context.filesDir, "soundfonts").absolutePath,
-                            activeDownloadIds = activeDownloads.toList(),
-                            isPresetInGallery = { presetName ->
-                                timbreOptions.any { it.presetName.equals(presetName, ignoreCase = true) }
                             },
                             onImportSingleSf2 = {
                                 importTargetSlot = null
@@ -1311,9 +1247,6 @@ fun TmTimbresApp(
                             onPickSf2Folder = {
                                 folderPickerLauncher.launch(null)
                             },
-                            onDownloadPreset = { preset ->
-                                downloadPresetToGallery(preset)
-                            }
                         )
                     }
                 }
