@@ -2,6 +2,7 @@
 
 package com.tmtimbres.app.ui
 
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -123,7 +124,6 @@ fun TmTimbresApp(
     val prefs = remember { context.getSharedPreferences("tm_timbres_prefs", Context.MODE_PRIVATE) }
     val prefStore = remember { context.getSharedPreferences("tm_timbres_audio_midi_pref", Context.MODE_PRIVATE) }
     val playback = remember(context, audioEngine) { TmPlaybackController(context, audioEngine) }
-    val webHubController = rememberPersistentWebHubController()
 
     val layers = remember {
         mutableStateListOf<LayerUiState>().apply {
@@ -1310,9 +1310,7 @@ fun TmTimbresApp(
                 }
 
                     3 -> {
-                        WebMediaHubScreen(
-                            controller = webHubController
-                        )
+                        WebMediaHubScreen()
                     }
 
                     else -> {
