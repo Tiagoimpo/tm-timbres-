@@ -131,6 +131,9 @@ bool TmTimbresEngine::configureStream(int requestedDeviceId, int multiplier, int
     std::lock_guard<std::mutex> lock(stateMutex);
     closeStreamLocked();
 
+    sustain.store(false);
+    muted.store(false);
+
     deviceId.store(requestedDeviceId);
     bufferMultiplier.store(std::clamp(multiplier, 1, 8));
     qualityMode.store(std::clamp(mode, 0, 2));
