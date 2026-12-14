@@ -34,17 +34,22 @@ int clampMidiNote(int note) {
 }
 
 int computeEffectiveNote(const LayerRuntime& layer, int rawNote) {
-    int transposed = rawNote + layer.transposeSemitones;
-    return clampMidiNote(transposed);
+    return clampMidiNote(rawNote + layer.transposeSemitones);
 }
 
 bool isNoteInRange(const LayerRuntime& layer, int rawNote) {
-    int low = std::clamp(layer.minKey, 0, 127);
-    int high = std::clamp(layer.maxKey, 0, 127);
+    int low = clampMidiNote(layer.minKey);
+    int high = clampMidiNote(layer.maxKey);
     if (low > high) {
         std::swap(low, high);
     }
     return rawNote >= low && rawNote <= high;
+}
+
+int bendFloatToMidiWheel(float bend) {
+    float clamped = std::clamp(bend, -1.0f, 1.0f);
+    int wheel = static_cast<int>(std::lround(((clamped + 1.0f) * 0.5f) * 16383.0f));
+    return std::clamp(wheel, 0, 16383);
 }
 
 } // namespace
@@ -55,17 +60,24 @@ TmTimbresEngine::~TmTimbresEngine() {
     releaseAll();
 }
 
-void TmTimbresEngine::configureSoundFontLocked(LayerRuntime& layer, int sr) const {
+void TmTimbresEngine::configureSoundFontLocked(LayerRuntime& layer, int sr, int activeLayerCount) const {
     if (!layer.soundFont) return;
     int safeSr = sr > 0 ? sr : 48000;
     tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, safeSr, -4.5f);
-    int perLayerVoices = std::max(8, kMaxTotalVoices / kMaxLayers);
+    int divisor = std::max(1, activeLayerCount);
+    int perLayerVoices = std::clamp(kMaxTotalVoices / divisor, 16, 64);
     tsf_set_max_voices(layer.soundFont, perLayerVoices);
 }
 
 void TmTimbresEngine::reconfigureAllSoundFontsLocked(int sr) {
+    int activeCount = 0;
+    for (const auto& l : layers) {
+        if (l.soundFont && l.enabled && l.gain > 0.0005f) {
+            ++activeCount;
+        }
+    }
     for (auto& layer : layers) {
-        configureSoundFontLocked(layer, sr);
+        configureSoundFontLocked(layer, sr, activeCount);
     }
 }
 
@@ -249,7 +261,7 @@ bool TmTimbresEngine::loadLayerSoundFont(int layerIndex, const char* path) {
         layer.presetIndex = 0;
     }
 
-    configureSoundFontLocked(layer, sampleRate.load());
+    reconfigureAllSoundFontsLocked(sampleRate.load());
     return true;
 }
 
@@ -311,6 +323,7 @@ void TmTimbresEngine::setLayerConfig(
     if (!layer.enabled && layer.soundFont) {
         tsf_note_off_all(layer.soundFont);
     }
+    reconfigureAllSoundFontsLocked(sampleRate.load());
 }
 
 void TmTimbresEngine::setLayerToneFx(
@@ -430,6 +443,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
     std::fill(mixBuffer.begin(), mixBuffer.begin() + totalSamples, 0.0f);
 
     const float master = std::clamp(masterGain.load(), 0.0f, 1.2f);
+    const int wheelVal = bendFloatToMidiWheel(pitchBend.load());
 
     for (int i = 0; i < kMaxLayers; ++i) {
         LayerRuntime& layer = layers[i];
@@ -438,6 +452,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         float effectiveGain = std::clamp(layer.gain, 0.0f, 1.25f);
         if (effectiveGain <= 0.0005f) continue;
 
+        tsf_set_pitchwheel(layer.soundFont, wheelVal);
         std::fill(layerBuffer.begin(), layerBuffer.begin() + totalSamples, 0.0f);
         tsf_render_float(layer.soundFont, layerBuffer.data(), numFrames, 0);
 

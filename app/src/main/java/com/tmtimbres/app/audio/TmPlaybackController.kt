@@ -169,18 +169,20 @@ class TmPlaybackController(
         muted: Boolean
     ) {
         if (muted) return
+        val safeKey = note.coerceIn(0, 127)
         val vel = velocity.coerceIn(0.05f, 1f)
-        layers.forEach { layer ->
-            if (!layer.enabled || layer.volume01 <= 0.001f) return@forEach
-            val transposed = (note + (layer.octaveOffset * 12)).coerceIn(0, 127)
-            if (transposed in layer.minKey..layer.maxKey) {
-                runCatching {
-                    audioEngine.noteOn(
-                        note = transposed,
-                        velocity = vel
-                    )
-                }
-            }
+        val hasActiveLayer = layers.any { layer ->
+            val low = layer.minKey.coerceIn(0, 127)
+            val high = layer.maxKey.coerceIn(low, 127)
+            layer.enabled && layer.volume01 > 0.001f && safeKey in low..high
+        }
+        if (!hasActiveLayer) return
+
+        runCatching {
+            audioEngine.noteOn(
+                note = safeKey,
+                velocity = vel
+            )
         }
     }
 

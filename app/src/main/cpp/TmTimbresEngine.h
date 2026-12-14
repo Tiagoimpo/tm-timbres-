@@ -11,7 +11,7 @@
 namespace tmtimbres {
 
 constexpr int kNumLayers = 12;
-constexpr int kMaxTotalVoices = 64;
+constexpr int kMaxTotalVoices = 128;
 
 struct LayerRuntime {
     tsf* soundFont = nullptr;
@@ -88,7 +88,7 @@ public:
     bool onError(oboe::AudioStream* audioStream, oboe::Result error) override;
 
 private:
-    void configureSoundFontLocked(LayerRuntime& layer, int sr) const;
+    void configureSoundFontLocked(LayerRuntime& layer, int sr, int activeLayerCount) const;
     void reconfigureAllSoundFontsLocked(int sr);
     void updateBufferSizeLocked();
     void updateLatencyEstimateLocked();
