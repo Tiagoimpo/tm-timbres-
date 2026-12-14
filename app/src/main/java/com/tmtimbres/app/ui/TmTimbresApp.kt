@@ -1518,7 +1518,7 @@ fun TmTimbresApp(
                 singleSfPickerLauncher.launch(arrayOf("*/*"))
             },
             onPickSfFolder = {
-                folderPickerLauncher.launch(null)
+                folderPickerLauncher.Launch(null)
             },
             onSelectPreset = { option ->
                 val updated = buildLayerWithPreset(currentLayer, option)
@@ -1550,7 +1550,6 @@ fun TmTimbresApp(
         )
     }
 
-            }
     val activeCfgSlot = configSlotIndex
     if (activeCfgSlot != null && activeCfgSlot in layers.indices) {
         SlotConfigDialog(
