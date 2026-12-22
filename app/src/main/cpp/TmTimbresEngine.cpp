@@ -371,8 +371,8 @@ void TmTimbresEngine::noteOn(int note, float velocity) {
 }
 
 void TmTimbresEngine::noteOff(int note) {
-    if (sustain.load()) return;
-
+    // Always forward note-off: TinySoundFont's channel sustain controller
+    // decides whether the released voice is held or allowed to decay.
     int rawNote = clampMidiNote(note);
 
     std::lock_guard<std::mutex> lock(stateMutex);
