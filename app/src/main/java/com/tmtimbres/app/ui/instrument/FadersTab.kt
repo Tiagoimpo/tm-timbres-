@@ -23,7 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +60,10 @@ private fun FaderMiniKnob(
     val TabSilver = palette.muted
     val safeVal = value01.coerceIn(0f, 1f)
     val pct = (safeVal * 100f).roundToInt()
+    var dragValue by remember { mutableFloatStateOf(safeVal) }
+    val latestSafeValue by rememberUpdatedState(safeVal)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnDragFinished by rememberUpdatedState(onDragFinished)
 
     Column(
         modifier = Modifier
@@ -77,14 +83,16 @@ private fun FaderMiniKnob(
                     }
                 )
             }
-            .pointerInput(safeVal, ringColor) {
+            .pointerInput(ringColor) {
                 detectDragGestures(
-                    onDragEnd = { onDragFinished() },
-                    onDragCancel = { onDragFinished() }
+                    onDragStart = { dragValue = latestSafeValue },
+                    onDragEnd = { latestOnDragFinished() },
+                    onDragCancel = { latestOnDragFinished() }
                 ) { change, dragAmount ->
                     change.consume()
                     val delta = (dragAmount.x - dragAmount.y) / 140f
-                    onValueChange((safeVal + delta).coerceIn(0f, 1f))
+                    dragValue = (dragValue + delta).coerceIn(0f, 1f)
+                    latestOnValueChange(dragValue)
                 }
             },
         horizontalAlignment = Alignment.CenterHorizontally,
