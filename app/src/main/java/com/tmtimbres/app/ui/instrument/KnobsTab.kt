@@ -2,7 +2,7 @@ package com.tmtimbres.app.ui.instrument
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,7 +37,7 @@ fun KnobsTab(
         Text("KNOBS DE CONTROLE", color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Black)
         Text("Arraste para ajustar. Toque duas vezes ou segure para mapear no controlador MIDI.", color = palette.muted, fontSize = 10.sp)
         Column(
-            modifier = Modifier.fillMaxSize().horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             layers.forEach { layer ->
@@ -54,13 +54,13 @@ fun KnobsTab(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         ColorLedEncoderKnob("VOLUME", layer.volume01, palette.accent, knobSize = 48.dp,
                             onChange01 = { onLayerChanged(layer.copy(volume01 = it)) },
-                            onRequestMap = { onStartMidiLearn("slot_${index}_volume", "P$index VOLUME") })
+                            onRequestMap = { onStartMidiLearn("slot_${index}_vol", "P$index VOLUME") })
                         ColorLedEncoderKnob("PAN", (layer.pan + 1f) / 2f, palette.secondary, knobSize = 48.dp,
                             onChange01 = { onLayerChanged(layer.copy(pan = it * 2f - 1f)) },
                             onRequestMap = { onStartMidiLearn("slot_${index}_pan", "P$index PAN") })
                         ColorLedEncoderKnob("BRILHO", layer.brightness01, palette.green, knobSize = 48.dp,
                             onChange01 = { onLayerChanged(layer.copy(brightness01 = it)) },
-                            onRequestMap = { onStartMidiLearn("slot_${index}_brightness", "P$index BRILHO") })
+                            onRequestMap = { onStartMidiLearn("slot_${index}_tone", "P$index BRILHO") })
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         ColorLedEncoderKnob("GRAVE", layer.bass01, palette.secondary, knobSize = 48.dp,
@@ -73,7 +73,7 @@ fun KnobsTab(
                             onChange01 = { onLayerChanged(layer.copy(treble01 = it)) },
                             onRequestMap = { onStartMidiLearn("slot_${index}_treble", "P$index AGUDO") })
                     }
-                    val mapped = listOf("volume", "pan", "brightness", "bass", "mid", "treble").count { key -> midiMap.containsKey("slot_${index}_$key") }
+                    val mapped = listOf("vol", "pan", "tone", "bass", "mid", "treble").count { key -> midiMap.containsKey("slot_${index}_$key") }
                     Text("$mapped controles com MIDI mapeado", color = palette.muted, fontSize = 9.sp)
                 }
             }
