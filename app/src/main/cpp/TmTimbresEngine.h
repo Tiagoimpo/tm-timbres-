@@ -3,6 +3,7 @@
 #include <atomic>
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -94,13 +95,13 @@ private:
 
     // Bounded MPMC queue: MIDI can arrive from the USB receiver and the
     // on-screen keyboard at the same time. No producer touches TinySoundFont.
-    enum class MidiEventType : uint8_t { NoteOn, NoteOff, AllNotesOff, PitchBend, Sustain };
+    enum class MidiEventType : std::uint8_t { NoteOn, NoteOff, AllNotesOff, PitchBend, Sustain };
     struct MidiEvent {
         MidiEventType type = MidiEventType::AllNotesOff;
         int note = 0;
         float value = 0.0f;
     };
-    static constexpr size_t kMidiQueueCapacity = 256;
+    static constexpr std::size_t kMidiQueueCapacity = 256;
     struct MidiQueueCell {
         std::atomic<size_t> sequence{0};
         MidiEvent event{};
@@ -117,7 +118,7 @@ private:
             for (;;) {
                 MidiQueueCell& cell = cells[pos & (kMidiQueueCapacity - 1)];
                 size_t seq = cell.sequence.load(std::memory_order_acquire);
-                intptr_t diff = static_cast<intptr_t>(seq) - static_cast<intptr_t>(pos);
+                std::intptr_t diff = static_cast<intptr_t>(seq) - static_cast<intptr_t>(pos);
                 if (diff == 0) {
                     if (enqueuePos.compare_exchange_weak(pos, pos + 1,
                             std::memory_order_relaxed)) {
@@ -185,7 +186,7 @@ private:
     std::atomic<bool> midiPanic{false};
     std::atomic<bool> pitchBendPending{false};
     std::atomic<bool> sustainPending{false};
-    std::atomic<uint64_t> droppedMidiEvents{0};
+    std::atomic<std::uint64_t> droppedMidiEvents{0};
 
     std::vector<float> mixBuffer;
     std::vector<float> layerBuffer;
