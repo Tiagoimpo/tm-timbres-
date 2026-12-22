@@ -530,12 +530,17 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
     // Pitch bend is stored for the synth integration path; conversion is kept
     // out of the callback until the SF2 engine applies per-channel bend safely.
 
+    float reverbSendWeighted = 0.0f;
+    float reverbWeight = 0.0f;
+
     for (int i = 0; i < kMaxLayers; ++i) {
         LayerRuntime& layer = layers[i];
         if (!layer.soundFont || !layer.enabled) continue;
 
         float effectiveGain = std::clamp(layer.gain, 0.0f, 1.25f);
         if (effectiveGain <= 0.0005f) continue;
+        reverbSendWeighted += std::clamp(layer.reverb, 0.0f, 1.0f) * effectiveGain;
+        reverbWeight += effectiveGain;
 
         std::fill(layerBuffer.begin(), layerBuffer.begin() + totalSamples, 0.0f);
         tsf_render_float(layer.soundFont, layerBuffer.data(), numFrames, 0);
@@ -558,6 +563,55 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
             mixBuffer[f * 2] += lSample;
             mixBuffer[f * 2 + 1] += rSample;
         }
+    }
+
+    // Four parallel feedback-comb lines create a compact room-style reverb.
+    // All delay memory is preallocated; this path performs no allocation or locking.
+    const float reverbAmount = reverbWeight > 0.0005f
+        ? std::clamp(reverbSendWeighted / reverbWeight, 0.0f, 1.0f)
+        : 0.0f;
+    const float reverbWet = reverbAmount * 0.42f;
+    const int sr = std::max(sampleRate.load(std::memory_order_relaxed), 8000);
+    const int reverbDelayLengths[4] = {
+        std::clamp(static_cast<int>(sr * 0.0297f), 1, static_cast<int>(kReverbBufferSize)),
+        std::clamp(static_cast<int>(sr * 0.0371f), 1, static_cast<int>(kReverbBufferSize)),
+        std::clamp(static_cast<int>(sr * 0.0411f), 1, static_cast<int>(kReverbBufferSize)),
+        std::clamp(static_cast<int>(sr * 0.0437f), 1, static_cast<int>(kReverbBufferSize))
+    };
+    const float reverbFeedback[4] = {0.73f, 0.71f, 0.69f, 0.67f};
+
+    for (int frame = 0; frame < numFrames; ++frame) {
+        const float dryLeft = mixBuffer[frame * 2];
+        const float dryRight = mixBuffer[frame * 2 + 1];
+        float wetLeft = 0.0f;
+        float wetRight = 0.0f;
+
+        for (int comb = 0; comb < 4; ++comb) {
+            const int delayLength = reverbDelayLengths[comb];
+            const int leftSlot = comb * 2;
+            const int rightSlot = leftSlot + 1;
+
+            std::size_t leftIndex = reverbWriteIndices[leftSlot];
+            if (leftIndex >= static_cast<std::size_t>(delayLength)) leftIndex = 0;
+            const float leftDelayed = reverbDelayBuffers[leftSlot][leftIndex];
+            const float leftDamped = leftDelayed * 0.72f + reverbDampState[leftSlot] * 0.28f;
+            reverbDampState[leftSlot] = leftDamped;
+            reverbDelayBuffers[leftSlot][leftIndex] = dryLeft * 0.18f + leftDamped * reverbFeedback[comb];
+            reverbWriteIndices[leftSlot] = (leftIndex + 1) % static_cast<std::size_t>(delayLength);
+            wetLeft += leftDelayed;
+
+            std::size_t rightIndex = reverbWriteIndices[rightSlot];
+            if (rightIndex >= static_cast<std::size_t>(delayLength)) rightIndex = 0;
+            const float rightDelayed = reverbDelayBuffers[rightSlot][rightIndex];
+            const float rightDamped = rightDelayed * 0.72f + reverbDampState[rightSlot] * 0.28f;
+            reverbDampState[rightSlot] = rightDamped;
+            reverbDelayBuffers[rightSlot][rightIndex] = dryRight * 0.18f + rightDamped * reverbFeedback[comb];
+            reverbWriteIndices[rightSlot] = (rightIndex + 1) % static_cast<std::size_t>(delayLength);
+            wetRight += rightDelayed;
+        }
+
+        mixBuffer[frame * 2] = dryLeft * (1.0f - reverbWet) + (wetLeft * 0.25f) * reverbWet;
+        mixBuffer[frame * 2 + 1] = dryRight * (1.0f - reverbWet) + (wetRight * 0.25f) * reverbWet;
     }
 
     for (int s = 0; s < totalSamples; ++s) {
