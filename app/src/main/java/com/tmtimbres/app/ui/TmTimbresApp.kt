@@ -77,6 +77,8 @@ import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.instrument.FadersTab
+import com.tmtimbres.app.ui.theme.TmPalette
+import com.tmtimbres.app.ui.theme.TmThemeProvider
 import com.tmtimbres.app.ui.instrument.SlotConfigDialog
 import com.tmtimbres.app.ui.instrument.TimbrePresetOption
 import com.tmtimbres.app.ui.instrument.TimbreSelectorModal
@@ -90,19 +92,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val AppBg = Color(0xFF050811)
-private val AppTopBar = Color(0xFF0B1120)
-private val AppScanBanner = Color(0xFF142238)
-private val AppWell = Color(0xFF070B14)
-private val AppBorder = Color(0xFF1E2B42)
-private val AppCyan = Color(0xFF00E5FF)
-private val AppAmber = Color(0xFFFFB300)
-private val AppGreen = Color(0xFF00E676)
-private val AppRedSoft = Color(0xFFFF6B6B)
-private val AppText = Color(0xFFF1F5F9)
-private val AppMuted = Color(0xFF64748B)
-private val AppInk = Color(0xFF050811)
 
 private fun Context.findActivity(): Activity? {
     var curr: Context? = this
@@ -145,6 +134,20 @@ fun TmTimbresApp(
 
     var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceIn(1, 12)) }
     var activeTab by remember { mutableIntStateOf(0) }
+    var selectedThemeId by remember { mutableStateOf(prefs.getString("ui_theme", "studio") ?: "studio") }
+    val selectedPalette = TmPalette.fromId(selectedThemeId)
+    val AppBg = selectedPalette.bg
+    val AppTopBar = selectedPalette.topBar
+    val AppScanBanner = selectedPalette.scanBanner
+    val AppWell = selectedPalette.well
+    val AppBorder = selectedPalette.border
+    val AppCyan = selectedPalette.accent
+    val AppAmber = selectedPalette.secondary
+    val AppGreen = selectedPalette.green
+    val AppRedSoft = selectedPalette.red
+    val AppText = selectedPalette.text
+    val AppMuted = selectedPalette.muted
+    val AppInk = selectedPalette.ink
     var showQuickMenu by remember { mutableStateOf(false) }
     var showAudioMidi by remember { mutableStateOf(false) }
     var showStartupConfirm by remember { mutableStateOf(false) }
@@ -1029,6 +1032,7 @@ fun TmTimbresApp(
         }
     }
 
+    TmThemeProvider(selectedPalette) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -1098,6 +1102,7 @@ fun TmTimbresApp(
                         0 -> "FADERS · $visibleFaders/${layers.size}"
                         2 -> "PIANO"
                         3 -> "Apenas YouTube"
+                        4 -> "APARÊNCIA"
                         else -> "SETUPS"
                     },
                     fontSize = 9.sp,
@@ -1336,6 +1341,15 @@ fun TmTimbresApp(
                         WebMediaHubScreen(controller = webHubController)
                     }
 
+                    4 -> {
+                        AppearanceTab(
+                            selectedThemeId = selectedThemeId,
+                            onSelectTheme = { id ->
+                                selectedThemeId = id
+                                prefs.edit().putString("ui_theme", id).apply()
+                            }
+                        )
+                    }
                     else -> {
                         SetupsTab(
                             timbreCount = timbreOptions.size,
@@ -1422,7 +1436,8 @@ fun TmTimbresApp(
                             0 to "FADERS",
                             2 to "PIANO",
                             1 to "SETUPS",
-                            3 to "Apenas YouTube"
+                            3 to "Apenas YouTube",
+                            4 to "APARÊNCIA"
                         ).forEach { (tabIdx, tabTitle) ->
                             val selected = activeTab == tabIdx
                             Box(
@@ -1687,4 +1702,6 @@ fun TmTimbresApp(
             onDismiss = { configSlotIndex = null }
         )
     }
+    }
+
 }
