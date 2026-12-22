@@ -14,7 +14,7 @@
 namespace tmtimbres {
 
 constexpr int kNumLayers = 12;
-constexpr int kMaxTotalVoices = 128;
+constexpr int kMaxTotalVoices = 512;
 
 struct LayerRuntime {
     tsf* soundFont = nullptr;
