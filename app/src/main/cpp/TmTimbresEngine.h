@@ -181,6 +181,12 @@ private:
     std::atomic<int> deviceId{oboe::kUnspecified};
     std::atomic<float> estimatedLatencyMs{0.0f};
 
+    MidiEventQueue midiEvents;
+    std::atomic<bool> midiPanic{false};
+    std::atomic<bool> pitchBendPending{false};
+    std::atomic<bool> sustainPending{false};
+    std::atomic<uint64_t> droppedMidiEvents{0};
+
     std::vector<float> mixBuffer;
     std::vector<float> layerBuffer;
 };
