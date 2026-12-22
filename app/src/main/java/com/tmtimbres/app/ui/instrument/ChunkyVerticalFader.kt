@@ -31,7 +31,7 @@ import com.tmtimbres.app.ui.theme.LocalTmPalette
 fun ChunkyVerticalFader(
     value01: Float? = null,
     value: Float? = null,
-    accentColor: Color = FaderBlueBright,
+    accentColor: Color = Color(0xFF38BDF8),
     isMuted: Boolean = false,
     onValueChange: (Float) -> Unit,
     onDragFinished: (() -> Unit)? = null,
