@@ -59,9 +59,9 @@ TmTimbresEngine::~TmTimbresEngine() {
 void TmTimbresEngine::configureSoundFontLocked(LayerRuntime& layer, int sr, int activeLayerCount) const {
     if (!layer.soundFont) return;
     int safeSr = sr > 0 ? sr : 48000;
-    tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, safeSr, -4.5f);
+    tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, safeSr, -9.0f);
     int divisor = std::max(1, activeLayerCount);
-    int perLayerVoices = std::clamp(kMaxTotalVoices / divisor, 8, kMaxTotalVoices);
+    int perLayerVoices = std::clamp(kMaxTotalVoices / divisor, 32, kMaxTotalVoices);
     tsf_set_max_voices(layer.soundFont, perLayerVoices);
 
     // Prepare the channel before the audio callback starts using this SF2.
@@ -532,6 +532,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
 
     float reverbSendWeighted = 0.0f;
     float reverbWeight = 0.0f;
+    int renderedLayerCount = 0;
 
     for (int i = 0; i < kMaxLayers; ++i) {
         LayerRuntime& layer = layers[i];
@@ -539,6 +540,7 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
 
         float effectiveGain = std::clamp(layer.gain, 0.0f, 1.25f);
         if (effectiveGain <= 0.0005f) continue;
+        ++renderedLayerCount;
         reverbSendWeighted += std::clamp(layer.reverb, 0.0f, 1.0f) * effectiveGain;
         reverbWeight += effectiveGain;
 
@@ -614,12 +616,23 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         mixBuffer[frame * 2 + 1] = dryRight * (1.0f - reverbWet) + (wetRight * 0.25f) * reverbWet;
     }
 
+    const float layerHeadroom = renderedLayerCount > 1
+        ? 1.0f / std::sqrt(static_cast<float>(renderedLayerCount))
+        : 1.0f;
+
+    // Smooth soft-knee peak control avoids abrupt clipping on summed layers.
+    constexpr float limiterKnee = 0.78f;
+    constexpr float limiterRange = 0.22f;
     for (int s = 0; s < totalSamples; ++s) {
-        float x = mixBuffer[s];
-        if (x > 0.92f || x < -0.92f) {
-            x = std::tanh(x);
+        const float x = mixBuffer[s] * layerHeadroom;
+        const float magnitude = std::fabs(x);
+        if (magnitude <= limiterKnee) {
+            out[s] = x;
+        } else {
+            const float compressed = limiterKnee + limiterRange *
+                std::tanh((magnitude - limiterKnee) / limiterRange);
+            out[s] = std::copysign(std::min(compressed, 0.999f), x);
         }
-        out[s] = std::clamp(x, -1.0f, 1.0f);
     }
 
     return oboe::DataCallbackResult::Continue;
