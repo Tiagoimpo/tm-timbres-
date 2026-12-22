@@ -35,23 +35,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tmtimbres.app.ui.theme.LocalTmPalette
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.instrument.ChunkyVerticalFader
 import kotlin.math.log10
 import kotlin.math.roundToInt
-
-private val TabBg = Color(0xFF050811)
-private val TabBarBg = Color(0xFF0B1120)
-private val TabPanelBg = Color(0xFF060A14)
-private val TabWellBg = Color(0xFF0E172A)
-private val TabBorder = Color(0xFF23324D)
-private val TabBlue = Color(0xFF38BDF8)
-private val TabBlueDeep = Color(0xFF1D4ED8)
-private val TabRed = Color(0xFFFF4D4F)
-private val TabWhite = Color(0xFFF8FAFC)
-private val TabSilver = Color(0xFFCBD5E1)
-private val TabInk = Color(0xFF050811)
 
 @Composable
 private fun FaderMiniKnob(
@@ -62,6 +51,11 @@ private fun FaderMiniKnob(
     onDragFinished: () -> Unit,
     onLongPress: () -> Unit
 ) {
+    val palette = LocalTmPalette.current
+    val TabWellBg = palette.well
+    val TabPanelBg = palette.card
+    val TabWhite = palette.text
+    val TabSilver = palette.muted
     val safeVal = value01.coerceIn(0f, 1f)
     val pct = (safeVal * 100f).roundToInt()
 
@@ -170,6 +164,18 @@ fun FadersTab(
     onSelectAudioDevice: (Int, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalTmPalette.current
+    val TabBg = palette.bg
+    val TabBarBg = palette.topBar
+    val TabPanelBg = palette.card
+    val TabWellBg = palette.well
+    val TabBorder = palette.border
+    val TabBlue = palette.accent
+    val TabBlueDeep = palette.accent.copy(alpha = 0.35f)
+    val TabRed = palette.red
+    val TabWhite = palette.text
+    val TabSilver = palette.muted
+    val TabInk = palette.ink
     val activeCount = visibleFaders.coerceIn(1, layers.size)
     var soloSlotIndex by remember { mutableStateOf<Int?>(null) }
 
