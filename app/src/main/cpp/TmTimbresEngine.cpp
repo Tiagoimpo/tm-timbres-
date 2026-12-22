@@ -401,12 +401,6 @@ void TmTimbresEngine::setSustain(bool enabled) {
 }
 
 void TmTimbresEngine::processPendingMidiEventsLocked() {
-    if (midiPanic.exchange(false, std::memory_order_acq_rel)) {
-        for (LayerRuntime& layer : layers) {
-            if (layer.soundFont) tsf_channel_note_off_all(layer.soundFont, 0);
-        }
-    }
-
     MidiEvent event;
     while (midiEvents.pop(event)) {
         switch (event.type) {
@@ -450,6 +444,14 @@ void TmTimbresEngine::processPendingMidiEventsLocked() {
                     }
                 }
                 break;
+        }
+    }
+
+    // Apply panic after draining queued events so no older pending Note On
+    // can retrigger a voice immediately after the emergency release.
+    if (midiPanic.exchange(false, std::memory_order_acq_rel)) {
+        for (LayerRuntime& layer : layers) {
+            if (layer.soundFont) tsf_channel_note_off_all(layer.soundFont, 0);
         }
     }
 
