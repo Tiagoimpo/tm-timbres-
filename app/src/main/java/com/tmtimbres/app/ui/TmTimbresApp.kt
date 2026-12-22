@@ -124,6 +124,7 @@ fun TmTimbresApp(
     val prefs = remember { context.getSharedPreferences("tm_timbres_prefs", Context.MODE_PRIVATE) }
     val prefStore = remember { context.getSharedPreferences("tm_timbres_audio_midi_pref", Context.MODE_PRIVATE) }
     val playback = remember(context, audioEngine) { TmPlaybackController(context, audioEngine) }
+    val webHubController = remember { PersistentWebHubController() }
 
     val layers = remember {
         mutableStateListOf<LayerUiState>().apply {
@@ -1310,7 +1311,7 @@ fun TmTimbresApp(
                 }
 
                     3 -> {
-                        WebMediaHubScreen()
+                        WebMediaHubScreen(controller = webHubController)
                     }
 
                     else -> {
