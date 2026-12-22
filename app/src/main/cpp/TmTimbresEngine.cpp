@@ -63,6 +63,17 @@ void TmTimbresEngine::configureSoundFontLocked(LayerRuntime& layer, int sr, int 
     int divisor = std::max(1, activeLayerCount);
     int perLayerVoices = std::clamp(kMaxTotalVoices / divisor, 16, 64);
     tsf_set_max_voices(layer.soundFont, perLayerVoices);
+
+    // Prepare the channel before the audio callback starts using this SF2.
+    tsf_channel_set_presetindex(layer.soundFont, 0, layer.presetIndex);
+    tsf_channel_set_pitchrange(layer.soundFont, 0, 2.0f);
+    const float bend = std::clamp(pitchBend.load(), -1.0f, 1.0f);
+    const int wheel = std::clamp(
+        static_cast<int>(std::lround((bend + 1.0f) * 0.5f * 16383.0f)),
+        0, 16383
+    );
+    tsf_channel_set_pitchwheel(layer.soundFont, 0, wheel);
+    tsf_channel_set_sustain(layer.soundFont, 0, sustain.load() ? 1 : 0);
 }
 
 void TmTimbresEngine::reconfigureAllSoundFontsLocked(int sr) {
@@ -128,7 +139,7 @@ void TmTimbresEngine::closeStreamLocked() {
 void TmTimbresEngine::releaseAllSoundFontsLocked() {
     for (auto& layer : layers) {
         if (layer.soundFont) {
-            tsf_note_off_all(layer.soundFont);
+            tsf_channel_note_off_all(layer.soundFont, 0);
             tsf_close(layer.soundFont);
             layer.soundFont = nullptr;
         }
@@ -311,13 +322,16 @@ void TmTimbresEngine::setLayerConfig(
             safePreset = std::clamp(safePreset, 0, count - 1);
         }
         if (safePreset != layer.presetIndex) {
-            tsf_note_off_all(layer.soundFont);
+            tsf_channel_note_off_all(layer.soundFont, 0);
         }
     }
     layer.presetIndex = safePreset;
+    if (layer.soundFont) {
+        tsf_channel_set_presetindex(layer.soundFont, 0, layer.presetIndex);
+    }
 
     if (!layer.enabled && layer.soundFont) {
-        tsf_note_off_all(layer.soundFont);
+        tsf_channel_note_off_all(layer.soundFont, 0);
     }
     reconfigureAllSoundFontsLocked(sampleRate.load());
 }
@@ -352,7 +366,7 @@ void TmTimbresEngine::noteOn(int note, float velocity) {
         if (!layer.soundFont || !layer.enabled || layer.gain <= 0.0005f) continue;
         if (!isNoteInRange(layer, rawNote)) continue;
         int effNote = computeEffectiveNote(layer, rawNote);
-        tsf_note_on(layer.soundFont, layer.presetIndex, effNote, vel);
+        tsf_channel_note_on(layer.soundFont, 0, effNote, vel);
     }
 }
 
@@ -365,9 +379,9 @@ void TmTimbresEngine::noteOff(int note) {
     for (LayerRuntime& layer : layers) {
         if (!layer.soundFont) continue;
         int effNote = computeEffectiveNote(layer, rawNote);
-        tsf_note_off(layer.soundFont, layer.presetIndex, effNote);
+        tsf_channel_note_off(layer.soundFont, 0, effNote);
         if (effNote != rawNote) {
-            tsf_note_off(layer.soundFont, layer.presetIndex, rawNote);
+            tsf_channel_note_off(layer.soundFont, 0, rawNote);
         }
     }
 }
@@ -376,19 +390,36 @@ void TmTimbresEngine::allNotesOff() {
     std::lock_guard<std::mutex> lock(stateMutex);
     for (LayerRuntime& layer : layers) {
         if (layer.soundFont) {
-            tsf_note_off_all(layer.soundFont);
+            tsf_channel_note_off_all(layer.soundFont, 0);
         }
     }
 }
 
 void TmTimbresEngine::setPitchBend(float bend) {
-    pitchBend.store(std::clamp(bend, -1.0f, 1.0f));
+    const float safeBend = std::clamp(bend, -1.0f, 1.0f);
+    pitchBend.store(safeBend);
+
+    const int wheel = std::clamp(
+        static_cast<int>(std::lround((safeBend + 1.0f) * 0.5f * 16383.0f)),
+        0, 16383
+    );
+
+    std::lock_guard<std::mutex> lock(stateMutex);
+    for (LayerRuntime& layer : layers) {
+        if (layer.soundFont) {
+            tsf_channel_set_pitchwheel(layer.soundFont, 0, wheel);
+        }
+    }
 }
 
 void TmTimbresEngine::setSustain(bool enabled) {
+    std::lock_guard<std::mutex> lock(stateMutex);
     sustain.store(enabled);
-    if (!enabled) {
-        allNotesOff();
+    for (LayerRuntime& layer : layers) {
+        if (layer.soundFont) {
+            // TinySoundFont releases only notes held by the sustain pedal.
+            tsf_channel_set_sustain(layer.soundFont, 0, enabled ? 1 : 0);
+        }
     }
 }
 
