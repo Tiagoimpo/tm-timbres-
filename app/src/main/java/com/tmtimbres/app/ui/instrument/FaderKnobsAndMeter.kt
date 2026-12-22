@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +71,9 @@ fun ColorLedEncoderKnob(
     val KnobMuted = palette.muted
     val clampedValue = value01.coerceIn(0f, 1f)
     var isDragging by remember { mutableStateOf(false) }
-    var dragAccumulator by remember(clampedValue) { mutableFloatStateOf(clampedValue) }
+    var dragAccumulator by remember { mutableFloatStateOf(clampedValue) }
+    val latestValue by rememberUpdatedState(clampedValue)
+    val latestOnChange by rememberUpdatedState(onChange01)
 
     val animatedLevel by animateFloatAsState(
         targetValue = clampedValue,
@@ -119,7 +122,7 @@ fun ColorLedEncoderKnob(
                     detectVerticalDragGestures(
                         onDragStart = {
                             isDragging = true
-                            dragAccumulator = clampedValue
+                            dragAccumulator = latestValue
                         },
                         onDragEnd = { isDragging = false },
                         onDragCancel = { isDragging = false },
@@ -127,7 +130,7 @@ fun ColorLedEncoderKnob(
                             change.consume()
                             val deltaNorm = (-dragAmount / 110f)
                             dragAccumulator = (dragAccumulator + deltaNorm).coerceIn(0f, 1f)
-                            onChange01(dragAccumulator)
+                            latestOnChange(dragAccumulator)
                         }
                     )
                 },
