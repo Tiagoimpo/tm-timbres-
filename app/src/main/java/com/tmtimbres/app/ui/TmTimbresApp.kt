@@ -176,6 +176,7 @@ fun TmTimbresApp(
     val sfUriByLabel = remember { mutableStateMapOf<String, Uri>() }
     val localSfPathByLabel = remember { mutableStateMapOf<String, String>() }
     val layerLoadJobs = remember { mutableMapOf<Int, Job>() }
+    var sceneLoadJob by remember { mutableStateOf<Job?>(null) }
     val layerLoadVersion = remember { mutableMapOf<Int, Long>() }
     val lastNoteTriggerMs = remember { mutableMapOf<String, Long>() }
 
@@ -448,25 +449,33 @@ fun TmTimbresApp(
             .putFloat("master_vol", masterVol)
             .apply()
 
-        preset.layers.forEach { savedLayer ->
-            if (savedLayer.index in layers.indices) {
-                val restored = savedLayer.copy(
-                    sfPath = savedLayer.sfPath.ifBlank {
-                        resolveLocalPathForLabel(savedLayer.sfLabel)
-                    }
-                )
-                val shouldLoadSf = (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) &&
-                    (loadInactiveLayers || (restored.enabled && restored.volume01 > 0.001f))
-                if (shouldLoadSf) {
-                    loadAndApplySoundFontLayer(
-                        updatedLayer = restored,
-                        uriOverride = sfUriByLabel[restored.sfLabel],
-                        showErrorToast = false
+        // Load scene SF2 files one at a time to keep native memory use bounded.
+        sceneLoadJob?.cancel()
+        layerLoadJobs.values.toList().forEach { it.cancel() }
+        sceneLoadJob = scope.launch {
+            preset.layers.forEach { savedLayer ->
+                val idx = savedLayer.index
+                if (idx in layers.indices) {
+                    val restored = savedLayer.copy(
+                        sfPath = savedLayer.sfPath.ifBlank {
+                            resolveLocalPathForLabel(savedLayer.sfLabel)
+                        }
                     )
-                } else {
-                    applyFxAndStateOnly(restored)
+                    val shouldLoadSf = (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) &&
+                        (loadInactiveLayers || (restored.enabled && restored.volume01 > 0.001f))
+                    if (shouldLoadSf) {
+                        loadAndApplySoundFontLayer(
+                            updatedLayer = restored,
+                            uriOverride = sfUriByLabel[restored.sfLabel],
+                            showErrorToast = false
+                        )
+                        layerLoadJobs[idx]?.join()
+                    } else {
+                        applyFxAndStateOnly(restored)
+                    }
                 }
             }
+            lastMidiStatus = "Cena carregada: ${preset.name}"
         }
 
         lastMidiStatus = "Cena carregada: ${preset.name}"
