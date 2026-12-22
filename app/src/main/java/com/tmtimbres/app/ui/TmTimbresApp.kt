@@ -77,6 +77,7 @@ import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.instrument.FadersTab
+import com.tmtimbres.app.ui.instrument.KnobsTab
 import com.tmtimbres.app.ui.theme.TmPalette
 import com.tmtimbres.app.ui.theme.TmThemeProvider
 import com.tmtimbres.app.ui.instrument.SlotConfigDialog
@@ -1103,6 +1104,7 @@ fun TmTimbresApp(
                         2 -> "PIANO"
                         3 -> "Apenas YouTube"
                         4 -> "APARÊNCIA"
+                        5 -> "KNOBS"
                         else -> "SETUPS"
                     },
                     fontSize = 9.sp,
@@ -1341,6 +1343,14 @@ fun TmTimbresApp(
                         WebMediaHubScreen(controller = webHubController)
                     }
 
+                    5 -> {
+                        KnobsTab(
+                            layers = layers.take(visibleFaders),
+                            onLayerChanged = { updated -> applyLayerToEngine(updated) },
+                            onStartMidiLearn = { key, label -> startMidiLearnFlow(key, label) },
+                            midiMap = midiMap
+                        )
+                    }
                     4 -> {
                         AppearanceTab(
                             selectedThemeId = selectedThemeId,
@@ -1437,7 +1447,8 @@ fun TmTimbresApp(
                             2 to "PIANO",
                             1 to "SETUPS",
                             3 to "Apenas YouTube",
-                            4 to "APARÊNCIA"
+                            4 to "APARÊNCIA",
+                            5 to "KNOBS"
                         ).forEach { (tabIdx, tabTitle) ->
                             val selected = activeTab == tabIdx
                             Box(
