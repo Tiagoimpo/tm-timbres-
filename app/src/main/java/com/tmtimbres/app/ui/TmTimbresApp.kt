@@ -77,31 +77,23 @@ import com.tmtimbres.app.audio.TmPlaybackController
 import com.tmtimbres.app.model.AudioDeviceEntry
 import com.tmtimbres.app.model.LayerUiState
 import com.tmtimbres.app.ui.instrument.FadersTab
+import com.tmtimbres.app.ui.instrument.KnobsTab
+import com.tmtimbres.app.ui.instrument.StudioFxTab
+import com.tmtimbres.app.ui.theme.TmPalette
+import com.tmtimbres.app.ui.theme.TmThemeProvider
 import com.tmtimbres.app.ui.instrument.SlotConfigDialog
 import com.tmtimbres.app.ui.instrument.TimbrePresetOption
 import com.tmtimbres.app.ui.instrument.TimbreSelectorModal
 import com.tmtimbres.app.ui.setups.AudioMidiDialog
 import com.tmtimbres.app.ui.setups.SetupsTab
 import com.tmtimbres.app.ui.setups.StartupAudioMidiConfirmDialog
+import com.tmtimbres.app.ui.setups.PersistentWebHubController
 import com.tmtimbres.app.ui.setups.WebMediaHubScreen
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val AppBg = Color(0xFF050811)
-private val AppTopBar = Color(0xFF0B1120)
-private val AppScanBanner = Color(0xFF142238)
-private val AppWell = Color(0xFF070B14)
-private val AppBorder = Color(0xFF1E2B42)
-private val AppCyan = Color(0xFF00E5FF)
-private val AppAmber = Color(0xFFFFB300)
-private val AppGreen = Color(0xFF00E676)
-private val AppRedSoft = Color(0xFFFF6B6B)
-private val AppText = Color(0xFFF1F5F9)
-private val AppMuted = Color(0xFF64748B)
-private val AppInk = Color(0xFF050811)
 
 private fun Context.findActivity(): Activity? {
     var curr: Context? = this
@@ -124,6 +116,7 @@ fun TmTimbresApp(
     val prefs = remember { context.getSharedPreferences("tm_timbres_prefs", Context.MODE_PRIVATE) }
     val prefStore = remember { context.getSharedPreferences("tm_timbres_audio_midi_pref", Context.MODE_PRIVATE) }
     val playback = remember(context, audioEngine) { TmPlaybackController(context, audioEngine) }
+    val webHubController = remember { PersistentWebHubController() }
 
     val layers = remember {
         mutableStateListOf<LayerUiState>().apply {
@@ -143,6 +136,20 @@ fun TmTimbresApp(
 
     var visibleFaders by remember { mutableIntStateOf(prefs.getInt("visible_faders", 4).coerceIn(1, 12)) }
     var activeTab by remember { mutableIntStateOf(0) }
+    var selectedThemeId by remember { mutableStateOf(prefs.getString("ui_theme", "studio") ?: "studio") }
+    val selectedPalette = TmPalette.fromId(selectedThemeId)
+    val AppBg = selectedPalette.bg
+    val AppTopBar = selectedPalette.topBar
+    val AppScanBanner = selectedPalette.scanBanner
+    val AppWell = selectedPalette.well
+    val AppBorder = selectedPalette.border
+    val AppCyan = selectedPalette.accent
+    val AppAmber = selectedPalette.secondary
+    val AppGreen = selectedPalette.green
+    val AppRedSoft = selectedPalette.red
+    val AppText = selectedPalette.text
+    val AppMuted = selectedPalette.muted
+    val AppInk = selectedPalette.ink
     var showQuickMenu by remember { mutableStateOf(false) }
     var showAudioMidi by remember { mutableStateOf(false) }
     var showStartupConfirm by remember { mutableStateOf(false) }
@@ -169,6 +176,7 @@ fun TmTimbresApp(
     val sfUriByLabel = remember { mutableStateMapOf<String, Uri>() }
     val localSfPathByLabel = remember { mutableStateMapOf<String, String>() }
     val layerLoadJobs = remember { mutableMapOf<Int, Job>() }
+    var sceneLoadJob by remember { mutableStateOf<Job?>(null) }
     val layerLoadVersion = remember { mutableMapOf<Int, Long>() }
     val lastNoteTriggerMs = remember { mutableMapOf<String, Long>() }
 
@@ -441,25 +449,33 @@ fun TmTimbresApp(
             .putFloat("master_vol", masterVol)
             .apply()
 
-        preset.layers.forEach { savedLayer ->
-            if (savedLayer.index in layers.indices) {
-                val restored = savedLayer.copy(
-                    sfPath = savedLayer.sfPath.ifBlank {
-                        resolveLocalPathForLabel(savedLayer.sfLabel)
-                    }
-                )
-                val shouldLoadSf = (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) &&
-                    (loadInactiveLayers || (restored.enabled && restored.volume01 > 0.001f))
-                if (shouldLoadSf) {
-                    loadAndApplySoundFontLayer(
-                        updatedLayer = restored,
-                        uriOverride = sfUriByLabel[restored.sfLabel],
-                        showErrorToast = false
+        // Load scene SF2 files one at a time to keep native memory use bounded.
+        sceneLoadJob?.cancel()
+        layerLoadJobs.values.toList().forEach { it.cancel() }
+        sceneLoadJob = scope.launch {
+            preset.layers.forEach { savedLayer ->
+                val idx = savedLayer.index
+                if (idx in layers.indices) {
+                    val restored = savedLayer.copy(
+                        sfPath = savedLayer.sfPath.ifBlank {
+                            resolveLocalPathForLabel(savedLayer.sfLabel)
+                        }
                     )
-                } else {
-                    applyFxAndStateOnly(restored)
+                    val shouldLoadSf = (restored.sfLabel.isNotBlank() || restored.sfPath.isNotBlank()) &&
+                        (loadInactiveLayers || (restored.enabled && restored.volume01 > 0.001f))
+                    if (shouldLoadSf) {
+                        loadAndApplySoundFontLayer(
+                            updatedLayer = restored,
+                            uriOverride = sfUriByLabel[restored.sfLabel],
+                            showErrorToast = false
+                        )
+                        layerLoadJobs[idx]?.join()
+                    } else {
+                        applyFxAndStateOnly(restored)
+                    }
                 }
             }
+            lastMidiStatus = "Cena carregada: ${preset.name}"
         }
 
         lastMidiStatus = "Cena carregada: ${preset.name}"
@@ -598,6 +614,12 @@ fun TmTimbresApp(
                                 val ccVal = msg[i + 2].toInt() and 0x7F
                                 val norm = (ccVal / 127f).coerceIn(0f, 1f)
                                 val tag = "cc_$ccNum"
+                                // Pedal sustain is a performance-critical MIDI event.
+                                // Apply it on the MIDI callback thread instead of waiting
+                                // for the Compose main thread.
+                                if (ccNum == 64) {
+                                    runCatching { audioEngine.setSustain(ccVal >= 64) }
+                                }
                                 mainHandler.post {
                                     handleIncomingMidiControl(tag, norm)
                                 }
@@ -609,17 +631,20 @@ fun TmTimbresApp(
                         0x90 -> {
                             if (i + 2 < end) {
                                 val note = msg[i + 1].toInt() and 0x7F
-                                val vel = msg[i + 2].toInt() and 0x7F
-                                if (vel > 0) {
+                                val velocity = msg[i + 2].toInt() and 0x7F
+                                val isNoteOn = velocity > 0
+                                if (isNoteOn) {
                                     val tag = "note_$note"
+                                    val normalizedVelocity = (velocity / 127f).coerceIn(0.05f, 1f)
+                                    // Send the note to the native synth immediately from
+                                    // the MIDI receiver thread, without waiting for Compose.
+                                    if (!muted) {
+                                        audioEngine.noteOn(note, normalizedVelocity)
+                                    }
                                     mainHandler.post {
-                                        val now = SystemClock.elapsedRealtime()
-                                        val prev = lastNoteTriggerMs[tag] ?: 0L
                                         if (isListeningMidi && midiLearnKey != null) {
-                                            lastNoteTriggerMs[tag] = now
-                                            handleIncomingMidiControl(tag, 1f)
-                                        } else if (now - prev > 80L) {
-                                            lastNoteTriggerMs[tag] = now
+                                            handleIncomingMidiControl(tag, normalizedVelocity)
+                                        } else {
                                             val mappedKey = midiMap.entries.find {
                                                 it.value.equals(tag, ignoreCase = true)
                                             }?.key
@@ -629,10 +654,17 @@ fun TmTimbresApp(
                                                         mappedKey.endsWith("_preset")
                                                     )
                                             ) {
-                                                handleIncomingMidiControl(tag, 1f)
+                                                val now = SystemClock.elapsedRealtime()
+                                                val prev = lastNoteTriggerMs[tag] ?: 0L
+                                                if (now - prev > 80L) {
+                                                    lastNoteTriggerMs[tag] = now
+                                                    handleIncomingMidiControl(tag, 1f)
+                                                }
                                             }
                                         }
                                     }
+                                } else {
+                                    audioEngine.noteOff(note)
                                 }
                                 i += 3
                             } else {
@@ -645,16 +677,21 @@ fun TmTimbresApp(
                                 val msb = msg[i + 2].toInt() and 0x7F
                                 val bend14 = ((msb shl 7) or lsb).coerceIn(0, 16383)
                                 val bendFloat = ((bend14 - 8192) / 8192f).coerceIn(-1f, 1f)
-                                mainHandler.post {
-                                    runCatching { audioEngine.setPitchBend(bendFloat) }
-                                }
+                                // Apply pitch bend immediately; do not queue it behind UI work.
+                                runCatching { audioEngine.setPitchBend(bendFloat) }
                                 i += 3
                             } else {
                                 break
                             }
                         }
                         0x80 -> {
-                            if (i + 2 < end) i += 3 else break
+                            if (i + 2 < end) {
+                                val note = msg[i + 1].toInt() and 0x7F
+                                i += 3
+                                audioEngine.noteOff(note)
+                            } else {
+                                break
+                            }
                         }
                         0xC0, 0xD0 -> {
                             if (i + 1 < end) i += 2 else break
@@ -1006,6 +1043,7 @@ fun TmTimbresApp(
         }
     }
 
+    TmThemeProvider(selectedPalette) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -1075,6 +1113,9 @@ fun TmTimbresApp(
                         0 -> "FADERS · $visibleFaders/${layers.size}"
                         2 -> "PIANO"
                         3 -> "Apenas YouTube"
+                        4 -> "APARÊNCIA"
+                        5 -> "KNOBS"
+                        6 -> "STUDIO FX"
                         else -> "SETUPS"
                     },
                     fontSize = 9.sp,
@@ -1310,9 +1351,34 @@ fun TmTimbresApp(
                 }
 
                     3 -> {
-                        WebMediaHubScreen()
+                        WebMediaHubScreen(controller = webHubController)
                     }
 
+                    6 -> {
+                        StudioFxTab(
+                            layers = layers.take(visibleFaders),
+                            onLayerChanged = { updated -> applyLayerToEngine(updated) },
+                            onStartMidiLearn = { key, label -> startMidiLearnFlow(key, label) },
+                            midiMap = midiMap
+                        )
+                    }
+                    5 -> {
+                        KnobsTab(
+                            layers = layers.take(visibleFaders),
+                            onLayerChanged = { updated -> applyLayerToEngine(updated) },
+                            onStartMidiLearn = { key, label -> startMidiLearnFlow(key, label) },
+                            midiMap = midiMap
+                        )
+                    }
+                    4 -> {
+                        AppearanceTab(
+                            selectedThemeId = selectedThemeId,
+                            onSelectTheme = { id ->
+                                selectedThemeId = id
+                                prefs.edit().putString("ui_theme", id).apply()
+                            }
+                        )
+                    }
                     else -> {
                         SetupsTab(
                             timbreCount = timbreOptions.size,
@@ -1336,7 +1402,7 @@ fun TmTimbresApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xCC050811))
+                    .background(AppBg.copy(alpha = 0.82f))
                     .clickable { showQuickMenu = false }
                     .padding(16.dp),
                 contentAlignment = Alignment.Center
@@ -1399,7 +1465,10 @@ fun TmTimbresApp(
                             0 to "FADERS",
                             2 to "PIANO",
                             1 to "SETUPS",
-                            3 to "Apenas YouTube"
+                            3 to "Apenas YouTube",
+                            4 to "APARÊNCIA",
+                            5 to "KNOBS",
+                            6 to "STUDIO FX"
                         ).forEach { (tabIdx, tabTitle) ->
                             val selected = activeTab == tabIdx
                             Box(
@@ -1664,4 +1733,6 @@ fun TmTimbresApp(
             onDismiss = { configSlotIndex = null }
         )
     }
+    }
+
 }

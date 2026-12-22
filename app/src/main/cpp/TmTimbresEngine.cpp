@@ -46,15 +46,11 @@ bool isNoteInRange(const LayerRuntime& layer, int rawNote) {
     return rawNote >= low && rawNote <= high;
 }
 
-int bendFloatToMidiWheel(float bend) {
-    float clamped = std::clamp(bend, -1.0f, 1.0f);
-    int wheel = static_cast<int>(std::lround(((clamped + 1.0f) * 0.5f) * 16383.0f));
-    return std::clamp(wheel, 0, 16383);
-}
-
 } // namespace
 
-TmTimbresEngine::TmTimbresEngine() = default;
+TmTimbresEngine::TmTimbresEngine()
+    : mixBuffer(kMaxCallbackFrames * 2, 0.0f),
+      layerBuffer(kMaxCallbackFrames * 2, 0.0f) {}
 
 TmTimbresEngine::~TmTimbresEngine() {
     releaseAll();
@@ -63,10 +59,21 @@ TmTimbresEngine::~TmTimbresEngine() {
 void TmTimbresEngine::configureSoundFontLocked(LayerRuntime& layer, int sr, int activeLayerCount) const {
     if (!layer.soundFont) return;
     int safeSr = sr > 0 ? sr : 48000;
-    tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, safeSr, -4.5f);
+    tsf_set_output(layer.soundFont, TSF_STEREO_INTERLEAVED, safeSr, -9.0f);
     int divisor = std::max(1, activeLayerCount);
-    int perLayerVoices = std::clamp(kMaxTotalVoices / divisor, 16, 64);
+    int perLayerVoices = std::clamp(kMaxTotalVoices / divisor, 32, kMaxTotalVoices);
     tsf_set_max_voices(layer.soundFont, perLayerVoices);
+
+    // Prepare the channel before the audio callback starts using this SF2.
+    tsf_channel_set_presetindex(layer.soundFont, 0, layer.presetIndex);
+    tsf_channel_set_pitchrange(layer.soundFont, 0, 2.0f);
+    const float bend = std::clamp(pitchBend.load(), -1.0f, 1.0f);
+    const int wheel = std::clamp(
+        static_cast<int>(std::lround((bend + 1.0f) * 0.5f * 16383.0f)),
+        0, 16383
+    );
+    tsf_channel_set_pitchwheel(layer.soundFont, 0, wheel);
+    tsf_channel_set_sustain(layer.soundFont, 0, sustain.load() ? 1 : 0);
 }
 
 void TmTimbresEngine::reconfigureAllSoundFontsLocked(int sr) {
@@ -132,7 +139,7 @@ void TmTimbresEngine::closeStreamLocked() {
 void TmTimbresEngine::releaseAllSoundFontsLocked() {
     for (auto& layer : layers) {
         if (layer.soundFont) {
-            tsf_note_off_all(layer.soundFont);
+            tsf_channel_note_off_all(layer.soundFont, 0);
             tsf_close(layer.soundFont);
             layer.soundFont = nullptr;
         }
@@ -315,13 +322,16 @@ void TmTimbresEngine::setLayerConfig(
             safePreset = std::clamp(safePreset, 0, count - 1);
         }
         if (safePreset != layer.presetIndex) {
-            tsf_note_off_all(layer.soundFont);
+            tsf_channel_note_off_all(layer.soundFont, 0);
         }
     }
     layer.presetIndex = safePreset;
+    if (layer.soundFont) {
+        tsf_channel_set_presetindex(layer.soundFont, 0, layer.presetIndex);
+    }
 
     if (!layer.enabled && layer.soundFont) {
-        tsf_note_off_all(layer.soundFont);
+        tsf_channel_note_off_all(layer.soundFont, 0);
     }
     reconfigureAllSoundFontsLocked(sampleRate.load());
 }
@@ -346,53 +356,118 @@ void TmTimbresEngine::setLayerToneFx(
 }
 
 void TmTimbresEngine::noteOn(int note, float velocity) {
-    if (muted.load()) return;
-
-    int rawNote = clampMidiNote(note);
-    float vel = std::clamp(velocity, 0.05f, 1.0f);
-
-    std::lock_guard<std::mutex> lock(stateMutex);
-    for (LayerRuntime& layer : layers) {
-        if (!layer.soundFont || !layer.enabled || layer.gain <= 0.0005f) continue;
-        if (!isNoteInRange(layer, rawNote)) continue;
-        int effNote = computeEffectiveNote(layer, rawNote);
-        tsf_note_on(layer.soundFont, layer.presetIndex, effNote, vel);
+    if (muted.load(std::memory_order_relaxed)) return;
+    MidiEvent event{MidiEventType::NoteOn, clampMidiNote(note),
+                    std::clamp(velocity, 0.05f, 1.0f)};
+    if (!midiEvents.push(event)) {
+        droppedMidiEvents.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
 void TmTimbresEngine::noteOff(int note) {
-    if (sustain.load()) return;
-
-    int rawNote = clampMidiNote(note);
-
-    std::lock_guard<std::mutex> lock(stateMutex);
-    for (LayerRuntime& layer : layers) {
-        if (!layer.soundFont) continue;
-        int effNote = computeEffectiveNote(layer, rawNote);
-        tsf_note_off(layer.soundFont, layer.presetIndex, effNote);
-        if (effNote != rawNote) {
-            tsf_note_off(layer.soundFont, layer.presetIndex, rawNote);
-        }
+    MidiEvent event{MidiEventType::NoteOff, clampMidiNote(note), 0.0f};
+    if (!midiEvents.push(event)) {
+        // A lost Note Off can leave a voice hanging. Panic is consumed by the
+        // audio callback and safely releases every layer on the synth thread.
+        midiPanic.store(true, std::memory_order_release);
+        droppedMidiEvents.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
 void TmTimbresEngine::allNotesOff() {
-    std::lock_guard<std::mutex> lock(stateMutex);
-    for (LayerRuntime& layer : layers) {
-        if (layer.soundFont) {
-            tsf_note_off_all(layer.soundFont);
-        }
+    MidiEvent event{MidiEventType::AllNotesOff, 0, 0.0f};
+    if (!midiEvents.push(event)) {
+        midiPanic.store(true, std::memory_order_release);
     }
 }
 
 void TmTimbresEngine::setPitchBend(float bend) {
-    pitchBend.store(std::clamp(bend, -1.0f, 1.0f));
+    const float safeBend = std::clamp(bend, -1.0f, 1.0f);
+    pitchBend.store(safeBend, std::memory_order_relaxed);
+    MidiEvent event{MidiEventType::PitchBend, 0, safeBend};
+    if (!midiEvents.push(event)) {
+        // Latest-value fallback prevents a dropped wheel event from leaving
+        // the instrument permanently bent.
+        pitchBendPending.store(true, std::memory_order_release);
+    }
 }
 
 void TmTimbresEngine::setSustain(bool enabled) {
-    sustain.store(enabled);
-    if (!enabled) {
-        allNotesOff();
+    sustain.store(enabled, std::memory_order_relaxed);
+    MidiEvent event{MidiEventType::Sustain, 0, enabled ? 1.0f : 0.0f};
+    if (!midiEvents.push(event)) {
+        sustainPending.store(true, std::memory_order_release);
+    }
+}
+
+void TmTimbresEngine::processPendingMidiEventsLocked() {
+    MidiEvent event;
+    while (midiEvents.pop(event)) {
+        switch (event.type) {
+            case MidiEventType::NoteOn:
+                if (!muted.load(std::memory_order_relaxed)) {
+                    for (LayerRuntime& layer : layers) {
+                        if (!layer.soundFont || !layer.enabled || layer.gain <= 0.0005f) continue;
+                        if (!isNoteInRange(layer, event.note)) continue;
+                        tsf_channel_note_on(layer.soundFont, 0,
+                            computeEffectiveNote(layer, event.note), event.value);
+                    }
+                }
+                break;
+            case MidiEventType::NoteOff:
+                for (LayerRuntime& layer : layers) {
+                    if (!layer.soundFont) continue;
+                    int effectiveNote = computeEffectiveNote(layer, event.note);
+                    tsf_channel_note_off(layer.soundFont, 0, effectiveNote);
+                    if (effectiveNote != event.note) {
+                        tsf_channel_note_off(layer.soundFont, 0, event.note);
+                    }
+                }
+                break;
+            case MidiEventType::AllNotesOff:
+                for (LayerRuntime& layer : layers) {
+                    if (layer.soundFont) tsf_channel_note_off_all(layer.soundFont, 0);
+                }
+                break;
+            case MidiEventType::PitchBend: {
+                int wheel = std::clamp(static_cast<int>(std::lround(
+                    (event.value + 1.0f) * 0.5f * 16383.0f)), 0, 16383);
+                for (LayerRuntime& layer : layers) {
+                    if (layer.soundFont) tsf_channel_set_pitchwheel(layer.soundFont, 0, wheel);
+                }
+                break;
+            }
+            case MidiEventType::Sustain:
+                for (LayerRuntime& layer : layers) {
+                    if (layer.soundFont) {
+                        tsf_channel_set_sustain(layer.soundFont, 0, event.value >= 0.5f ? 1 : 0);
+                    }
+                }
+                break;
+        }
+    }
+
+    // Apply panic after draining queued events so no older pending Note On
+    // can retrigger a voice immediately after the emergency release.
+    if (midiPanic.exchange(false, std::memory_order_acq_rel)) {
+        for (LayerRuntime& layer : layers) {
+            if (layer.soundFont) tsf_channel_note_off_all(layer.soundFont, 0);
+        }
+    }
+
+    if (pitchBendPending.exchange(false, std::memory_order_acq_rel)) {
+        float bend = pitchBend.load(std::memory_order_relaxed);
+        int wheel = std::clamp(static_cast<int>(std::lround(
+            (bend + 1.0f) * 0.5f * 16383.0f)), 0, 16383);
+        for (LayerRuntime& layer : layers) {
+            if (layer.soundFont) tsf_channel_set_pitchwheel(layer.soundFont, 0, wheel);
+        }
+    }
+    if (sustainPending.exchange(false, std::memory_order_acq_rel)) {
+        bool enabled = sustain.load(std::memory_order_relaxed);
+        for (LayerRuntime& layer : layers) {
+            if (layer.soundFont) tsf_channel_set_sustain(layer.soundFont, 0, enabled ? 1 : 0);
+        }
     }
 }
 
@@ -432,18 +507,32 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         return oboe::DataCallbackResult::Continue;
     }
 
-    std::lock_guard<std::mutex> lock(stateMutex);
-    if (mixBuffer.size() < static_cast<size_t>(totalSamples)) {
-        mixBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
-    }
-    if (layerBuffer.size() < static_cast<size_t>(totalSamples)) {
-        layerBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
+    // Never wait for control-thread work inside the real-time audio callback.
+    // If a configuration/load operation owns the state lock, this block stays silent
+    // instead of blocking the audio thread and risking an underrun or stop deadlock.
+    std::unique_lock<std::mutex> lock(stateMutex, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        return oboe::DataCallbackResult::Continue;
     }
 
+    // Buffers are allocated once in the constructor. Do not allocate or resize here.
+    if (totalSamples > static_cast<int>(mixBuffer.size()) ||
+        totalSamples > static_cast<int>(layerBuffer.size())) {
+        return oboe::DataCallbackResult::Continue;
+    }
+
+    // Consume MIDI on the audio thread only: TinySoundFont state is never
+    // mutated concurrently by the USB receiver or UI thread.
+    processPendingMidiEventsLocked();
     std::fill(mixBuffer.begin(), mixBuffer.begin() + totalSamples, 0.0f);
 
     const float master = std::clamp(masterGain.load(), 0.0f, 1.2f);
-    const int wheelVal = bendFloatToMidiWheel(pitchBend.load());
+    // Pitch bend is stored for the synth integration path; conversion is kept
+    // out of the callback until the SF2 engine applies per-channel bend safely.
+
+    float reverbSendWeighted = 0.0f;
+    float reverbWeight = 0.0f;
+    int renderedLayerCount = 0;
 
     for (int i = 0; i < kMaxLayers; ++i) {
         LayerRuntime& layer = layers[i];
@@ -451,10 +540,12 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
 
         float effectiveGain = std::clamp(layer.gain, 0.0f, 1.25f);
         if (effectiveGain <= 0.0005f) continue;
+        ++renderedLayerCount;
+        reverbSendWeighted += std::clamp(layer.reverb, 0.0f, 1.0f) * effectiveGain;
+        reverbWeight += effectiveGain;
 
         std::fill(layerBuffer.begin(), layerBuffer.begin() + totalSamples, 0.0f);
         tsf_render_float(layer.soundFont, layerBuffer.data(), numFrames, 0);
-        (void)wheelVal;
 
         float panNorm = std::clamp(layer.pan, -1.0f, 1.0f);
         float angle = (panNorm + 1.0f) * 0.25f * kPi;
@@ -476,17 +567,74 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         }
     }
 
-    for (int s = 0; s < totalSamples; ++s) {
-        float x = mixBuffer[s];
-        if (x > 0.92f || x < -0.92f) {
-            x = std::tanh(x);
+    // Four parallel feedback-comb lines create a compact room-style reverb.
+    // All delay memory is preallocated; this path performs no allocation or locking.
+    const float reverbAmount = reverbWeight > 0.0005f
+        ? std::clamp(reverbSendWeighted / reverbWeight, 0.0f, 1.0f)
+        : 0.0f;
+    const float reverbWet = reverbAmount * 0.42f;
+    const int sr = std::max(sampleRate.load(std::memory_order_relaxed), 8000);
+    const int reverbDelayLengths[4] = {
+        std::clamp(static_cast<int>(sr * 0.0297f), 1, static_cast<int>(kReverbBufferSize)),
+        std::clamp(static_cast<int>(sr * 0.0371f), 1, static_cast<int>(kReverbBufferSize)),
+        std::clamp(static_cast<int>(sr * 0.0411f), 1, static_cast<int>(kReverbBufferSize)),
+        std::clamp(static_cast<int>(sr * 0.0437f), 1, static_cast<int>(kReverbBufferSize))
+    };
+    const float reverbFeedback[4] = {0.73f, 0.71f, 0.69f, 0.67f};
+
+    for (int frame = 0; frame < numFrames; ++frame) {
+        const float dryLeft = mixBuffer[frame * 2];
+        const float dryRight = mixBuffer[frame * 2 + 1];
+        float wetLeft = 0.0f;
+        float wetRight = 0.0f;
+
+        for (int comb = 0; comb < 4; ++comb) {
+            const int delayLength = reverbDelayLengths[comb];
+            const int leftSlot = comb * 2;
+            const int rightSlot = leftSlot + 1;
+
+            std::size_t leftIndex = reverbWriteIndices[leftSlot];
+            if (leftIndex >= static_cast<std::size_t>(delayLength)) leftIndex = 0;
+            const float leftDelayed = reverbDelayBuffers[leftSlot][leftIndex];
+            const float leftDamped = leftDelayed * 0.72f + reverbDampState[leftSlot] * 0.28f;
+            reverbDampState[leftSlot] = leftDamped;
+            reverbDelayBuffers[leftSlot][leftIndex] = dryLeft * 0.18f + leftDamped * reverbFeedback[comb];
+            reverbWriteIndices[leftSlot] = (leftIndex + 1) % static_cast<std::size_t>(delayLength);
+            wetLeft += leftDelayed;
+
+            std::size_t rightIndex = reverbWriteIndices[rightSlot];
+            if (rightIndex >= static_cast<std::size_t>(delayLength)) rightIndex = 0;
+            const float rightDelayed = reverbDelayBuffers[rightSlot][rightIndex];
+            const float rightDamped = rightDelayed * 0.72f + reverbDampState[rightSlot] * 0.28f;
+            reverbDampState[rightSlot] = rightDamped;
+            reverbDelayBuffers[rightSlot][rightIndex] = dryRight * 0.18f + rightDamped * reverbFeedback[comb];
+            reverbWriteIndices[rightSlot] = (rightIndex + 1) % static_cast<std::size_t>(delayLength);
+            wetRight += rightDelayed;
         }
-        out[s] = std::clamp(x, -1.0f, 1.0f);
+
+        mixBuffer[frame * 2] = dryLeft * (1.0f - reverbWet) + (wetLeft * 0.25f) * reverbWet;
+        mixBuffer[frame * 2 + 1] = dryRight * (1.0f - reverbWet) + (wetRight * 0.25f) * reverbWet;
     }
 
-    if (audioStream != nullptr) {
-        updateLatencyEstimateLocked();
+    const float layerHeadroom = renderedLayerCount > 1
+        ? 1.0f / std::sqrt(static_cast<float>(renderedLayerCount))
+        : 1.0f;
+
+    // Smooth soft-knee peak control avoids abrupt clipping on summed layers.
+    constexpr float limiterKnee = 0.78f;
+    constexpr float limiterRange = 0.22f;
+    for (int s = 0; s < totalSamples; ++s) {
+        const float x = mixBuffer[s] * layerHeadroom;
+        const float magnitude = std::fabs(x);
+        if (magnitude <= limiterKnee) {
+            out[s] = x;
+        } else {
+            const float compressed = limiterKnee + limiterRange *
+                std::tanh((magnitude - limiterKnee) / limiterRange);
+            out[s] = std::copysign(std::min(compressed, 0.999f), x);
+        }
     }
+
     return oboe::DataCallbackResult::Continue;
 }
 

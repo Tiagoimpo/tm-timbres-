@@ -25,21 +25,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-
-private val FaderTrackBg = Color(0xFF0E172A)
-private val FaderBorder = Color(0xFF23324D)
-private val FaderBlueBright = Color(0xFF38BDF8)
-private val FaderBlueDeep = Color(0xFF1D4ED8)
-private val FaderRedBright = Color(0xFFFF4D4F)
-private val FaderRedDeep = Color(0xFFB91C1C)
-private val FaderWhite = Color(0xFFF8FAFC)
-private val FaderDarkInk = Color(0xFF070B14)
+import com.tmtimbres.app.ui.theme.LocalTmPalette
 
 @Composable
 fun ChunkyVerticalFader(
     value01: Float? = null,
     value: Float? = null,
-    accentColor: Color = FaderBlueBright,
+    accentColor: Color = Color(0xFF38BDF8),
     isMuted: Boolean = false,
     onValueChange: (Float) -> Unit,
     onDragFinished: (() -> Unit)? = null,
@@ -50,6 +42,14 @@ fun ChunkyVerticalFader(
     knobHeight: Dp = 18.dp,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalTmPalette.current
+    val FaderTrackBg = palette.well
+    val FaderBorder = palette.border
+    val FaderBlueDeep = palette.accent.copy(alpha = 0.42f)
+    val FaderRedBright = palette.red
+    val FaderRedDeep = palette.red.copy(alpha = 0.55f)
+    val FaderWhite = palette.text
+    val FaderDarkInk = palette.ink
     val rawVal = value01 ?: value ?: 0f
     val safeValue = rawVal.coerceIn(0f, 1f)
     val finishCallback = onDragFinished ?: onDragEnd
