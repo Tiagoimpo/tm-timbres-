@@ -88,6 +88,8 @@ public:
     bool onError(oboe::AudioStream* audioStream, oboe::Result error) override;
 
 private:
+    static constexpr int kMaxCallbackFrames = 4096;
+
     void configureSoundFontLocked(LayerRuntime& layer, int sr, int activeLayerCount) const;
     void reconfigureAllSoundFontsLocked(int sr);
     void updateBufferSizeLocked();
