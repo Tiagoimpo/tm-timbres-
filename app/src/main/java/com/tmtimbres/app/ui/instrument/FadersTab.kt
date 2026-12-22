@@ -345,7 +345,7 @@ fun FadersTab(
 
                 Column(
                     modifier = Modifier
-                        .width(176.dp)
+                        .width(160.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
                         .background(TabPanelBg)
