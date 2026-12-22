@@ -484,9 +484,6 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         out[s] = std::clamp(x, -1.0f, 1.0f);
     }
 
-    if (audioStream != nullptr) {
-        updateLatencyEstimateLocked();
-    }
     return oboe::DataCallbackResult::Continue;
 }
 
