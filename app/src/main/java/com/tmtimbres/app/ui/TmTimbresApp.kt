@@ -611,17 +611,17 @@ fun TmTimbresApp(
                         0x90 -> {
                             if (i + 2 < end) {
                                 val note = msg[i + 1].toInt() and 0x7F
-                                val vel = msg[i + 2].toInt() and 0x7F
-                                if (vel > 0) {
+                                val velocity = msg[i + 2].toInt() and 0x7F
+                                val isNoteOn = velocity > 0
+                                if (isNoteOn) {
                                     val tag = "note_$note"
+                                    val normalizedVelocity = (velocity / 127f).coerceIn(0.05f, 1f)
                                     mainHandler.post {
-                                        val now = SystemClock.elapsedRealtime()
-                                        val prev = lastNoteTriggerMs[tag] ?: 0L
                                         if (isListeningMidi && midiLearnKey != null) {
-                                            lastNoteTriggerMs[tag] = now
-                                            handleIncomingMidiControl(tag, 1f)
-                                        } else if (now - prev > 80L) {
-                                            lastNoteTriggerMs[tag] = now
+                                            handleIncomingMidiControl(tag, normalizedVelocity)
+                                        } else {
+                                            // Forward real keyboard notes to the SF2 playback engine.
+                                            pressNote(note, normalizedVelocity)
                                             val mappedKey = midiMap.entries.find {
                                                 it.value.equals(tag, ignoreCase = true)
                                             }?.key
@@ -631,10 +631,17 @@ fun TmTimbresApp(
                                                         mappedKey.endsWith("_preset")
                                                     )
                                             ) {
-                                                handleIncomingMidiControl(tag, 1f)
+                                                val now = SystemClock.elapsedRealtime()
+                                                val prev = lastNoteTriggerMs[tag] ?: 0L
+                                                if (now - prev > 80L) {
+                                                    lastNoteTriggerMs[tag] = now
+                                                    handleIncomingMidiControl(tag, 1f)
+                                                }
                                             }
                                         }
                                     }
+                                } else {
+                                    mainHandler.post { releaseNote(note) }
                                 }
                                 i += 3
                             } else {
@@ -656,7 +663,13 @@ fun TmTimbresApp(
                             }
                         }
                         0x80 -> {
-                            if (i + 2 < end) i += 3 else break
+                            if (i + 2 < end) {
+                                val note = msg[i + 1].toInt() and 0x7F
+                                i += 3
+                                mainHandler.post { releaseNote(note) }
+                            } else {
+                                break
+                            }
                         }
                         0xC0, 0xD0 -> {
                             if (i + 1 < end) i += 2 else break
