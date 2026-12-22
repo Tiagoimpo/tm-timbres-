@@ -47,13 +47,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
-
-private val KnobBg = Color(0xFF070B14)
-private val KnobCap = Color(0xFF101828)
-private val KnobBorder = Color(0xFF24344D)
-private val KnobGreen = Color(0xFF00E676)
-private val KnobText = Color(0xFFF1F5F9)
-private val KnobMuted = Color(0xFF94A3B8)
+import com.tmtimbres.app.ui.theme.LocalTmPalette
 
 @Composable
 fun ColorLedEncoderKnob(
@@ -67,6 +61,13 @@ fun ColorLedEncoderKnob(
     onRequestMap: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalTmPalette.current
+    val KnobBg = palette.well
+    val KnobCap = palette.card
+    val KnobBorder = palette.border
+    val KnobGreen = palette.green
+    val KnobText = palette.text
+    val KnobMuted = palette.muted
     val clampedValue = value01.coerceIn(0f, 1f)
     var isDragging by remember { mutableStateOf(false) }
     var dragAccumulator by remember(clampedValue) { mutableFloatStateOf(clampedValue) }
