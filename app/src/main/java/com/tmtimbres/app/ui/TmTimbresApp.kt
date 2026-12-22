@@ -1393,7 +1393,7 @@ fun TmTimbresApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xCC050811))
+                    .background(AppBg.copy(alpha = 0.82f))
                     .clickable { showQuickMenu = false }
                     .padding(16.dp),
                 contentAlignment = Alignment.Center
