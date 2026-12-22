@@ -622,15 +622,15 @@ fun TmTimbresApp(
                                 if (isNoteOn) {
                                     val tag = "note_$note"
                                     val normalizedVelocity = (velocity / 127f).coerceIn(0.05f, 1f)
+                                    // Send the note to the native synth immediately from
+                                    // the MIDI receiver thread, without waiting for Compose.
+                                    if (!muted) {
+                                        audioEngine.noteOn(note, normalizedVelocity)
+                                    }
                                     mainHandler.post {
                                         if (isListeningMidi && midiLearnKey != null) {
                                             handleIncomingMidiControl(tag, normalizedVelocity)
                                         } else {
-                                            // Keep MIDI note events off the UI thread for lower
-                                            // playing latency and more consistent note timing.
-                                            if (!muted) {
-                                                audioEngine.noteOn(note, normalizedVelocity)
-                                            }
                                             val mappedKey = midiMap.entries.find {
                                                 it.value.equals(tag, ignoreCase = true)
                                             }?.key
@@ -674,7 +674,7 @@ fun TmTimbresApp(
                             if (i + 2 < end) {
                                 val note = msg[i + 1].toInt() and 0x7F
                                 i += 3
-                                mainHandler.post { releaseNote(note) }
+                                audioEngine.noteOff(note)
                             } else {
                                 break
                             }
