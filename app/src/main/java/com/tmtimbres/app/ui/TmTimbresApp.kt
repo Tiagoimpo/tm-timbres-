@@ -600,6 +600,12 @@ fun TmTimbresApp(
                                 val ccVal = msg[i + 2].toInt() and 0x7F
                                 val norm = (ccVal / 127f).coerceIn(0f, 1f)
                                 val tag = "cc_$ccNum"
+                                // Pedal sustain is a performance-critical MIDI event.
+                                // Apply it on the MIDI callback thread instead of waiting
+                                // for the Compose main thread.
+                                if (ccNum == 64) {
+                                    runCatching { audioEngine.setSustain(ccVal >= 64) }
+                                }
                                 mainHandler.post {
                                     handleIncomingMidiControl(tag, norm)
                                 }
@@ -620,8 +626,11 @@ fun TmTimbresApp(
                                         if (isListeningMidi && midiLearnKey != null) {
                                             handleIncomingMidiControl(tag, normalizedVelocity)
                                         } else {
-                                            // Forward real keyboard notes to the SF2 playback engine.
-                                            pressNote(note, normalizedVelocity)
+                                            // Keep MIDI note events off the UI thread for lower
+                                            // playing latency and more consistent note timing.
+                                            if (!muted) {
+                                                audioEngine.noteOn(note, normalizedVelocity)
+                                            }
                                             val mappedKey = midiMap.entries.find {
                                                 it.value.equals(tag, ignoreCase = true)
                                             }?.key
@@ -641,7 +650,7 @@ fun TmTimbresApp(
                                         }
                                     }
                                 } else {
-                                    mainHandler.post { releaseNote(note) }
+                                    audioEngine.noteOff(note)
                                 }
                                 i += 3
                             } else {
@@ -654,9 +663,8 @@ fun TmTimbresApp(
                                 val msb = msg[i + 2].toInt() and 0x7F
                                 val bend14 = ((msb shl 7) or lsb).coerceIn(0, 16383)
                                 val bendFloat = ((bend14 - 8192) / 8192f).coerceIn(-1f, 1f)
-                                mainHandler.post {
-                                    runCatching { audioEngine.setPitchBend(bendFloat) }
-                                }
+                                // Apply pitch bend immediately; do not queue it behind UI work.
+                                runCatching { audioEngine.setPitchBend(bendFloat) }
                                 i += 3
                             } else {
                                 break
