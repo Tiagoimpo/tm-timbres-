@@ -190,6 +190,12 @@ private:
 
     std::vector<float> mixBuffer;
     std::vector<float> layerBuffer;
+
+    // Preallocated stereo feedback-comb network for low-cost room reverb.
+    static constexpr std::size_t kReverbBufferSize = 8192;
+    std::array<std::array<float, kReverbBufferSize>, 8> reverbDelayBuffers{};
+    std::array<std::size_t, 8> reverbWriteIndices{};
+    std::array<float, 8> reverbDampState{};
 };
 
 } // namespace tmtimbres
