@@ -54,7 +54,9 @@ int bendFloatToMidiWheel(float bend) {
 
 } // namespace
 
-TmTimbresEngine::TmTimbresEngine() = default;
+TmTimbresEngine::TmTimbresEngine()
+    : mixBuffer(kMaxCallbackFrames * 2, 0.0f),
+      layerBuffer(kMaxCallbackFrames * 2, 0.0f) {}
 
 TmTimbresEngine::~TmTimbresEngine() {
     releaseAll();
@@ -432,18 +434,25 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
         return oboe::DataCallbackResult::Continue;
     }
 
-    std::lock_guard<std::mutex> lock(stateMutex);
-    if (mixBuffer.size() < static_cast<size_t>(totalSamples)) {
-        mixBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
+    // Never wait for control-thread work inside the real-time audio callback.
+    // If a configuration/load operation owns the state lock, this block stays silent
+    // instead of blocking the audio thread and risking an underrun or stop deadlock.
+    std::unique_lock<std::mutex> lock(stateMutex, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        return oboe::DataCallbackResult::Continue;
     }
-    if (layerBuffer.size() < static_cast<size_t>(totalSamples)) {
-        layerBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
+
+    // Buffers are allocated once in the constructor. Do not allocate or resize here.
+    if (totalSamples > static_cast<int>(mixBuffer.size()) ||
+        totalSamples > static_cast<int>(layerBuffer.size())) {
+        return oboe::DataCallbackResult::Continue;
     }
 
     std::fill(mixBuffer.begin(), mixBuffer.begin() + totalSamples, 0.0f);
 
     const float master = std::clamp(masterGain.load(), 0.0f, 1.2f);
-    const int wheelVal = bendFloatToMidiWheel(pitchBend.load());
+    // Pitch bend is stored for the synth integration path; conversion is kept
+    // out of the callback until the SF2 engine applies per-channel bend safely.
 
     for (int i = 0; i < kMaxLayers; ++i) {
         LayerRuntime& layer = layers[i];
@@ -454,7 +463,6 @@ oboe::DataCallbackResult TmTimbresEngine::onAudioReady(
 
         std::fill(layerBuffer.begin(), layerBuffer.begin() + totalSamples, 0.0f);
         tsf_render_float(layer.soundFont, layerBuffer.data(), numFrames, 0);
-        (void)wheelVal;
 
         float panNorm = std::clamp(layer.pan, -1.0f, 1.0f);
         float angle = (panNorm + 1.0f) * 0.25f * kPi;
