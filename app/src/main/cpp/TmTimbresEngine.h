@@ -1,6 +1,8 @@
 #pragma once
 
 #include <atomic>
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -89,6 +91,73 @@ public:
 
 private:
     static constexpr int kMaxCallbackFrames = 4096;
+
+    // Bounded MPMC queue: MIDI can arrive from the USB receiver and the
+    // on-screen keyboard at the same time. No producer touches TinySoundFont.
+    enum class MidiEventType : uint8_t { NoteOn, NoteOff, AllNotesOff, PitchBend, Sustain };
+    struct MidiEvent {
+        MidiEventType type = MidiEventType::AllNotesOff;
+        int note = 0;
+        float value = 0.0f;
+    };
+    static constexpr size_t kMidiQueueCapacity = 256;
+    struct MidiQueueCell {
+        std::atomic<size_t> sequence{0};
+        MidiEvent event{};
+    };
+    class MidiEventQueue {
+    public:
+        MidiEventQueue() {
+            for (size_t i = 0; i < kMidiQueueCapacity; ++i) {
+                cells[i].sequence.store(i, std::memory_order_relaxed);
+            }
+        }
+        bool push(const MidiEvent& event) {
+            size_t pos = enqueuePos.load(std::memory_order_relaxed);
+            for (;;) {
+                MidiQueueCell& cell = cells[pos & (kMidiQueueCapacity - 1)];
+                size_t seq = cell.sequence.load(std::memory_order_acquire);
+                intptr_t diff = static_cast<intptr_t>(seq) - static_cast<intptr_t>(pos);
+                if (diff == 0) {
+                    if (enqueuePos.compare_exchange_weak(pos, pos + 1,
+                            std::memory_order_relaxed)) {
+                        cell.event = event;
+                        cell.sequence.store(pos + 1, std::memory_order_release);
+                        return true;
+                    }
+                } else if (diff < 0) {
+                    return false;
+                } else {
+                    pos = enqueuePos.load(std::memory_order_relaxed);
+                }
+            }
+        }
+        bool pop(MidiEvent& event) {
+            size_t pos = dequeuePos.load(std::memory_order_relaxed);
+            for (;;) {
+                MidiQueueCell& cell = cells[pos & (kMidiQueueCapacity - 1)];
+                size_t seq = cell.sequence.load(std::memory_order_acquire);
+                intptr_t diff = static_cast<intptr_t>(seq) - static_cast<intptr_t>(pos + 1);
+                if (diff == 0) {
+                    if (dequeuePos.compare_exchange_weak(pos, pos + 1,
+                            std::memory_order_relaxed)) {
+                        event = cell.event;
+                        cell.sequence.store(pos + kMidiQueueCapacity, std::memory_order_release);
+                        return true;
+                    }
+                } else if (diff < 0) {
+                    return false;
+                } else {
+                    pos = dequeuePos.load(std::memory_order_relaxed);
+                }
+            }
+        }
+    private:
+        std::array<MidiQueueCell, kMidiQueueCapacity> cells{};
+        alignas(64) std::atomic<size_t> enqueuePos{0};
+        alignas(64) std::atomic<size_t> dequeuePos{0};
+    };
+    void processPendingMidiEventsLocked();
 
     void configureSoundFontLocked(LayerRuntime& layer, int sr, int activeLayerCount) const;
     void reconfigureAllSoundFontsLocked(int sr);
