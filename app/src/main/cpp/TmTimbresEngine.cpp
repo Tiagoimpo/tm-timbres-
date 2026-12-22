@@ -46,12 +46,6 @@ bool isNoteInRange(const LayerRuntime& layer, int rawNote) {
     return rawNote >= low && rawNote <= high;
 }
 
-int bendFloatToMidiWheel(float bend) {
-    float clamped = std::clamp(bend, -1.0f, 1.0f);
-    int wheel = static_cast<int>(std::lround(((clamped + 1.0f) * 0.5f) * 16383.0f));
-    return std::clamp(wheel, 0, 16383);
-}
-
 } // namespace
 
 TmTimbresEngine::TmTimbresEngine()
